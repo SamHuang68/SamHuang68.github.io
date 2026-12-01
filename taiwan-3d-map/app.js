@@ -1345,6 +1345,8 @@ function stopOrbit() {
 // path：沿路徑剖面（旅遊專項、落雨順流、自訂 GPX）的標題、統計、標記與點選回呼；直線剖面為 null
 const profile = { picking: false, pts: [], samples: null, token: 0, section: null, path: null, skyline: null, showAt: null };
 const rain = { picking: false, token: 0, samples: null };
+// 海嘯走時模擬：picking＝等著點震源，on＝畫面上有一次模擬結果（程式在 tsunami.js）
+const tsu = { picking: false, on: false };
 
 // 地震目錄開著時，直線剖面加高並多畫一層震源深度
 function syncProfileDepth() {
@@ -1385,7 +1387,9 @@ function stopPicking() {
   profile.picking = false;
   profile.pts = [];
   rain.picking = false;
+  tsu.picking = false;
   $('tRain')?.setAttribute('aria-pressed', 'false');
+  $('tWave')?.setAttribute('aria-pressed', String(tsu.on));
   document.body.classList.remove('map-cursor-pick');
 }
 
@@ -1415,6 +1419,7 @@ function closeProfile() {
   document.body.classList.remove('profile-open', 'map-cursor-pick', 'profile-deep');
   $('tProfile').setAttribute('aria-pressed', 'false');
   $('tRain')?.setAttribute('aria-pressed', 'false');
+  clearTsunami();
   map.getSource('profile').setData(EMPTY);
   map.getSource('cursor').setData(EMPTY);
   map.getSource('skyline')?.setData(EMPTY);
@@ -1480,6 +1485,7 @@ async function openSection(key) {
 
 // 改回直線剖面：清掉路徑剖面的標題與設定，必要時恢復震源層
 function resetPathProfile() {
+  clearTsunami();
   profile.skyline = null;
   profile.meta = null;
   map.getSource('skyline')?.setData(EMPTY);
@@ -2730,8 +2736,12 @@ function showQuakePopup(q) {
   quakePopup?.remove();
   quakePopup = new maplibregl.Popup({ closeButton: false, offset: 10, maxWidth: '260px' })
     .setLngLat([q.lon, q.lat])
-    .setHTML(`<b>M${q.m.toFixed(1)}</b> · 震源深 ${fmtInt(q.d)} km${q.fx ? '（定值，實際深度不確定）' : ''}<br>${quakeTime(q.t)}（台灣時間）<br><a href="https://earthquake.usgs.gov/earthquakes/eventpage/${encodeURIComponent(q.id)}" target="_blank" rel="noopener">USGS 事件頁</a>`)
+    .setHTML(`<b>M${q.m.toFixed(1)}</b> · 震源深 ${fmtInt(q.d)} km${q.fx ? '（定值，實際深度不確定）' : ''}<br>${quakeTime(q.t)}（台灣時間）<br><a href="https://earthquake.usgs.gov/earthquakes/eventpage/${encodeURIComponent(q.id)}" target="_blank" rel="noopener">USGS 事件頁</a> · <button class="pop-link" type="button" data-tsu>海嘯走時</button>`)
     .addTo(map);
+  quakePopup.getElement().querySelector('[data-tsu]').addEventListener('click', () => {
+    quakePopup?.remove();
+    openTsunami((m) => m.runQuake({ ...q, when: quakeTime(q.t) }));
+  });
 }
 
 function flyToLatestQuake() {
@@ -2771,7 +2781,7 @@ const travelEarlyClicks = [];
 function useTravel() {
   if (!travelImport) {
     travelTries++;
-    travelImport = import(`./travel.js?v=2.7.0${travelTries > 1 ? `&retry=${travelTries}` : ''}`).then((m) => {
+    travelImport = import(`./travel.js?v=2.8.0${travelTries > 1 ? `&retry=${travelTries}` : ''}`).then((m) => {
       m.init({ maplibregl, map, $, travel, ride, profile, beacon, cardEl, esc, pathIndex, clamp, fmtInt, isMobile, withTimeout,
         mapReady, viewPadding, relayout, distanceKm, bearingTo, compassWord, nextSunrise, computeHorizonSunrise, alpinePhysics, renderAlpineAtmoHtml, renderPathGradeHtml, clearSpot, closeCard, setPlayIcon, stopTour, stopOrbit,
         stopQuakes, closeProfile, profileForSpot, showPathProfile, setSheet, toast, announceCard, GRADE_STOPS, DIF_COLORS, EMPTY });
@@ -2782,6 +2792,55 @@ function useTravel() {
     travelImport.catch(() => { travelImport = null; travelEarlyClicks.length = 0; });
   }
   return travelImport;
+}
+
+// ---------------------------------------------------------------- 海嘯走時模擬（程式在 tsunami.js，第一次用到時才載入）
+let W = null, tsuImport = null, tsuTries = 0;
+function useTsunami() {
+  if (!tsuImport) {
+    tsuTries++;
+    tsuImport = import(`./tsunami.js?v=2.8.0${tsuTries > 1 ? `&retry=${tsuTries}` : ''}`).then((m) => {
+      m.init({ map, $, esc, fmtInt, clamp, demTile, openProfile, setProfileMessage, setProfileNote, setProfileSummary,
+        prep: prepTsunami, toast, isMobile, setSheet, stopTour, stopOrbit, stopRide, stopQuakes, viewPadding, tsu, reduceMQ, EMPTY });
+      W = m;
+      return m;
+    });
+    tsuImport.catch(() => { tsuImport = null; });
+  }
+  return tsuImport;
+}
+
+// 海嘯模擬借用剖面面板：先收掉直線剖面、震源剖面、落雨與上一次模擬，視窗縮放時才不會重畫舊剖面
+function prepTsunami() {
+  profile.picking = false;
+  profile.pts = [];
+  profile.samples = null;
+  profile.token++;
+  rain.picking = false;
+  rain.token++;
+  clearSection();
+  resetPathProfile();
+  $('tProfile').setAttribute('aria-pressed', 'false');
+  $('tRain').setAttribute('aria-pressed', 'false');
+  map.getSource('profile').setData(EMPTY);
+  map.getSource('cursor').setData(EMPTY);
+  syncProfileDepth();
+}
+
+function clearTsunami() {
+  W?.clear();
+  tsu.picking = false;
+  tsu.on = false;
+  $('tWave')?.setAttribute('aria-pressed', 'false');
+}
+
+function openTsunami(fn) {
+  $('tWave').setAttribute('aria-pressed', 'true');
+  return useTsunami().then(fn, (err) => {
+    console.warn('[tsunami]', err);
+    $('tWave').setAttribute('aria-pressed', String(tsu.on));
+    toast('海嘯走時模擬載入失敗，請稍後再試');
+  });
 }
 
 // 模組還沒載入時不會有旅遊選取或騎乘，這些動作直接略過
@@ -3191,6 +3250,7 @@ function bindUI() {
   $('tOrbit').addEventListener('click', () => (orbit.on ? stopOrbit() : startOrbit()));
   $('tProfile').addEventListener('click', () => (profileEl.hidden || rain.picking ? startPicking() : closeProfile()));
   $('tRain').addEventListener('click', () => (rain.picking ? closeProfile() : startRainPicking()));
+  $('tWave').addEventListener('click', () => (tsu.picking || tsu.on ? closeProfile() : openTsunami((m) => m.startPicking())));
   $('tShot').addEventListener('click', exportShot);
   $('tShare').addEventListener('click', share);
   $('tFull').addEventListener('click', () => {
@@ -3256,6 +3316,7 @@ function bindUI() {
       else if (!cardEl.hidden) closeCard();
       return;
     }
+    if (e.key === ' ' && tsu.on && W && tag !== 'BUTTON' && !profileEl.hidden) { e.preventDefault(); W.togglePlay(); return; }
     if (e.key === ' ' && ride.on && tag !== 'BUTTON') { e.preventDefault(); ride.playing ? T.pauseRide() : T.resumeRide(); return; }
     if (e.key === ' ' && tour.def && tag !== 'BUTTON') { e.preventDefault(); tour.playing ? pauseTour() : resumeTour(); return; }
     if (!onMap && (e.key === 'ArrowRight' || e.key === 'ArrowLeft') && (tour.def || state.current || travel.sel) && tag !== 'BUTTON' && e.target.getAttribute?.('role') !== 'tab') {
@@ -3270,6 +3331,7 @@ function bindUI() {
     else if (k === 'p') $('tPitch').click();
     else if (k === 'o') $('tOrbit').click();
     else if (k === 'r') $('tRain').click();
+    else if (k === 't') $('tWave').click();
     else if (k === 'f') $('tFull').click();
   });
 
@@ -3300,6 +3362,7 @@ function bindMap() {
   }
 
   map.on('click', (e) => {
+    if (tsu.picking) { W?.pick(e.lngLat); return; }
     if (rain.picking) { traceRaindrop(e.lngLat); return; }
     if (profile.picking) { pickPoint(e.lngLat); return; }
     const pad = isMobile() ? 14 : 6;
@@ -3333,7 +3396,7 @@ function bindMap() {
     map.on('mouseenter', layer, () => { if (!profile.picking) map.getCanvas().style.cursor = 'pointer'; });
     map.on('mouseleave', layer, () => { if (hoverId === null) map.getCanvas().style.cursor = ''; });
   }
-  map.on('mousemove', (e) => updateHudPos(e.lngLat));
+  map.on('mousemove', (e) => { updateHudPos(e.lngLat); if (tsu.on) W?.hover(e.lngLat); });
   map.on('move', updateHudCam);
 
   // 使用者動手操作就暫停路線、停止環繞
@@ -3356,6 +3419,11 @@ function applyHash() {
   if (h.has('spot') && byId.has(h.get('spot'))) { selectSpot(byId.get(h.get('spot'))); return true; }
   if (h.has('section') && SECTIONS[h.get('section')]) {
     if (profile.section !== h.get('section')) openSection(h.get('section'));
+    return true;
+  }
+  if (h.has('tsunami')) {
+    const v = h.get('tsunami');
+    openTsunami((m) => m.openHash(v));
     return true;
   }
   if (h.has('bike')) {
@@ -3422,4 +3490,4 @@ map.on('load', () => {
 addEventListener('hashchange', () => applyHash());
 
 // 方便除錯：在 console 存取 map
-window.__tw3d = { map, state, tour, quake, profile, rain, travel, ride, SPOTS, TOURS, elevationAt, sunPosition, nextSunrise, computeHorizonSunrise, computeSolarEnvelope, computeSeismogenicMetrics, alpinePhysics, analyzePathGrades, computeLineOfSight, openSkyline, traceRaindrop, importGpxText, demFixes };
+window.__tw3d = { map, state, tour, quake, profile, rain, tsu, useTsunami, travel, ride, SPOTS, TOURS, elevationAt, sunPosition, nextSunrise, computeHorizonSunrise, computeSolarEnvelope, computeSeismogenicMetrics, alpinePhysics, analyzePathGrades, computeLineOfSight, openSkyline, traceRaindrop, importGpxText, demFixes };
