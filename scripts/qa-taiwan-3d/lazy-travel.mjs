@@ -185,12 +185,14 @@ export default async function run(browser, opts) {
   }
 
   // 10b. 從網址、搜尋、分頁三種入口都碰過之後，旅遊控制項的事件只綁一次（模組只 init 一次）
+  // 只數 travel.js 綁的：2.6.0 起 app.js 啟動時也替 #cardRide 綁了一個處理器（沒有選取時飛覽 GPX，和 travel.js 的單車、步道條件互斥），
+  // 這裡要測的是模組只 init 一次，不是整頁只有一個處理器
   {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     await ctx.addInitScript(() => {
       window.__bind = {};
       const add = EventTarget.prototype.addEventListener;
-      EventTarget.prototype.addEventListener = function (type, fn, o) { if (this.id) { const k = `${this.id}:${type}`; window.__bind[k] = (window.__bind[k] || 0) + 1; } return add.call(this, type, fn, o); };
+      EventTarget.prototype.addEventListener = function (type, fn, o) { if (this.id && /travel\.js/.test(new Error().stack || '')) { const k = `${this.id}:${type}`; window.__bind[k] = (window.__bind[k] || 0) + 1; } return add.call(this, type, fn, o); };
     });
     const page = await ctx.newPage();
     await page.goto(BASE + '#peak=1', { waitUntil: 'load' });

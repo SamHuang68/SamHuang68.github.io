@@ -108,7 +108,9 @@ export default async function run(browser, opts) {
     for (const w of [1280, 1024]) {
       const { ctx, page, errors } = await open(browser, '#spot=yushan', { viewport: { width: w, height: 720 } });
       await page.waitForSelector('#card:not([hidden])');
-      await page.waitForTimeout(600);
+      // 卡片打開時搜尋框以 0.35 秒轉場左移（起點會壓到卡片）。無頭瀏覽器軟體繪圖時動畫時間軸一格一格跳，
+      // 機器忙時固定等 600 ms 會量到轉場中途；改等搜尋框與卡片的轉場都結束再量（getAnimations 會先套用樣式，不會在轉場開始前就放行）
+      await waitFor(page, () => ['.search-trigger', '#card'].every((s) => document.querySelector(s).getAnimations().length === 0), null, 15000);
       const a = await rect(page, '.search-trigger'), b = await rect(page, '#card');
       ok(`7 ${w}px 搜尋框與介紹卡不重疊`, !overlap(a, b), `search ${Math.round(a.l)}–${Math.round(a.r)} card ${Math.round(b.l)}–${Math.round(b.r)}`);
       // 13. 收合面板後 inert
@@ -154,6 +156,21 @@ export default async function run(browser, opts) {
       await page.fill('#searchInput', '玉');
       await page.evaluate(() => document.getElementById('searchInput').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true })));
       ok('12 選字中 Enter 不關閉搜尋', await page.evaluate(() => document.getElementById('search').open));
+      await ctx.close();
+    }
+
+    // 13. 樣式表晚到：WebKit 會先執行 app.js，以未套樣式的容器尺寸建立地圖（例如 1280×304）。
+    //     頁面載入完後畫布要和容器一樣大，不能停在半截（2.8.0 修正；2.7.0 正式站在 WebKit 必定重現）。
+    //     只等 window load，不等地圖圖磚：WebKit 的 route 會卡住 MapLibre worker 的圖磚請求。
+    {
+      const ctx = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+      await ctx.route(/app\.css/, async (route) => { await new Promise((r) => setTimeout(r, 1500)); await route.continue(); });
+      const page = await ctx.newPage();
+      await page.goto(`${BASE}#cam=121,23.7,6.2,0,0`, { waitUntil: 'load' });
+      await waitFor(page, () => window.__tw3d && document.readyState === 'complete', null, 60000);
+      await page.waitForTimeout(1500);
+      const sz = await page.evaluate(() => { const m = window.__tw3d.map, cv = m.getCanvas(), c = m.getContainer(); return { canvas: [cv.clientWidth, cv.clientHeight], box: [c.clientWidth, c.clientHeight] }; });
+      ok('13 樣式表晚到時，載入完後畫布仍和地圖容器一樣大', sz.canvas.join() === sz.box.join() && sz.box.join() === '1280,720', JSON.stringify(sz));
       await ctx.close();
     }
 }
