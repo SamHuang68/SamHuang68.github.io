@@ -552,6 +552,12 @@ body.profile-open .maplibregl-ctrl-bottom-right { bottom: calc(var(--gap) + var(
 .maplibregl-ctrl-attrib.maplibregl-compact { min-height: 22px; }
 .maplibregl-ctrl-attrib-button { filter: invert(.85); }
 body:not(.panel-collapsed) .maplibregl-ctrl-bottom-right { left: calc(var(--inset-l) - 8px); }
+/* 桌面的來源說明靠地圖左下擺放，說明鈕也固定在說明框左下角，展開、收合都在同一點。
+   MapLibre 預設把鈕放在右上角：展開後鈕跟著文字被推到右端，介紹卡開著時落到卡片底下，按不到也收不回 */
+@media (min-width: 761px) {
+  .maplibregl-ctrl-bottom-right .maplibregl-ctrl-attrib-button { top: auto; right: auto; bottom: 0; left: 0; }
+  .maplibregl-ctrl-bottom-right > .maplibregl-ctrl-attrib.maplibregl-compact-show { padding: 2px 8px 2px 28px; }
+}
 .maplibregl-popup-content { background: var(--glass-strong); color: var(--text); border: 1px solid var(--line-strong); border-radius: 10px; padding: 8px 12px; font: 12px/1.5 var(--mono); box-shadow: var(--shadow); }
 .maplibregl-popup-tip { display: none; }
 .maplibregl-popup-content b { color: var(--accent); }

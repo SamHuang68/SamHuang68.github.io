@@ -17,6 +17,27 @@ async function open(browser, hash, opts = {}) {
   return { ctx, page, errors, reqs };
 }
 
+// 來源說明展開後說明鈕不能被蓋住：等第一次 idle 收合，點說明鈕中心展開，量內切圓五點都還在說明鈕上，
+// 再點說明鈕中心要能收合。MapLibre 預設把鈕放在說明框右上角，展開後鈕跟著文字被推到右端，
+// 落到介紹卡或工具列底下；第一次 idle 之前說明也是展開的，所以舊版只在 WebKit 載入慢時失敗
+async function attribExpand(page) {
+  const shown = () => page.evaluate(() => document.querySelector('.maplibregl-ctrl-attrib').classList.contains('maplibregl-compact-show'));
+  const btn = () => page.evaluate(() => {
+    const a = document.querySelector('.maplibregl-ctrl-attrib-button').getBoundingClientRect();
+    const cx = a.left + a.width / 2, cy = a.top + a.height / 2, r = a.width * 0.35;
+    const top = [[cx, cy], [cx - r, cy], [cx + r, cy], [cx, cy - r], [cx, cy + r]].map(([x, y]) => document.elementFromPoint(x, y));
+    const cover = top.find((el) => !el?.closest('.maplibregl-ctrl-attrib-button'));
+    return { center: [Math.round(cx), Math.round(cy)], allOnTop: !cover, cover: cover ? cover.id || cover.className : null };
+  });
+  await waitFor(page, () => !document.querySelector('.maplibregl-ctrl-attrib').classList.contains('maplibregl-compact-show'), null, 120000);
+  await page.mouse.click(...(await btn()).center);
+  await page.waitForTimeout(300);
+  const open = await shown(), at = await btn();
+  await page.mouse.click(...at.center);
+  await page.waitForTimeout(300);
+  return { open, ...at, closed: !(await shown()) };
+}
+
 export default async function run(browser, opts) {
   ({ base: BASE, out: OUT, ok } = opts);
   const engine = browser.browserType().name();
@@ -111,6 +132,8 @@ export default async function run(browser, opts) {
       return { size: [Math.round(a.width), Math.round(a.height)], overlap: !(a.bottom <= p.top || a.top >= p.bottom || a.right <= p.left || a.left >= p.right), top: top?.classList.contains('maplibregl-ctrl-attrib-button') };
     });
     ok('9 剖面開著時來源說明鈕不被剖面蓋住、至少 24 px', !at.overlap && at.top && at.size[0] >= 24 && at.size[1] >= 24, JSON.stringify(at));
+    const ex = await attribExpand(page);
+    ok('9 介紹卡＋剖面開著時展開來源說明：說明鈕五點都點得到，再按一次能收合', ex.open && ex.allOnTop && ex.closed, JSON.stringify(ex));
     ok('8–9 無 JS 錯誤', errors.length === 0, errors.slice(0, 3).join(' | '));
     await ctx.close();
   }
@@ -133,6 +156,8 @@ export default async function run(browser, opts) {
       return { profile: hit(a, box(document.getElementById('profile'))), player: hit(a, box(document.getElementById('player'))), card: !document.getElementById('card').hidden, allOnTop: pts.every(([x, y]) => document.elementFromPoint(x, y)?.closest('.maplibregl-ctrl-attrib-button')) };
     });
     ok('9b 卡片＋剖面＋播放器同時開著：來源說明鈕上下左右與中心都點得到', at.card && !at.profile && !at.player && at.allOnTop, JSON.stringify(at));
+    const ex = await attribExpand(page);
+    ok('9b 同樣三者開著時展開來源說明：說明鈕五點都點得到，再按一次能收合', ex.open && ex.allOnTop && ex.closed, JSON.stringify(ex));
     ok('9b 無 JS 錯誤', errors.length === 0, errors.slice(0, 3).join(' | '));
     await ctx.close();
   }
