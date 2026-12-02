@@ -479,10 +479,11 @@ function renderPanel(src, ports) {
   };
   track.addEventListener('pointerdown', (ev) => { track.setPointerCapture(ev.pointerId); seek(ev); });
   track.addEventListener('pointermove', (ev) => { if (track.hasPointerCapture(ev.pointerId)) seek(ev); });
+  // 處理過的按鍵不再傳給全站的左右鍵切換導覽點（同 app.js 的 profileKey）
   track.addEventListener('keydown', (ev) => {
     const step = { ArrowRight: 60, ArrowUp: 60, ArrowLeft: -60, ArrowDown: -60, PageUp: 600, PageDown: -600 }[ev.key];
-    if (step) { ev.preventDefault(); stopPlay(); setTime(clamp(run.t + step, 0, run.tEnd)); }
-    else if (ev.key === 'Home' || ev.key === 'End') { ev.preventDefault(); stopPlay(); setTime(ev.key === 'Home' ? 0 : run.tEnd); }
+    if (step) { ev.preventDefault(); ev.stopPropagation(); stopPlay(); setTime(clamp(run.t + step, 0, run.tEnd)); }
+    else if (ev.key === 'Home' || ev.key === 'End') { ev.preventDefault(); ev.stopPropagation(); stopPlay(); setTime(ev.key === 'Home' ? 0 : run.tEnd); }
   });
 }
 

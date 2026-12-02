@@ -66,15 +66,30 @@ export default async function run(browser, opts) {
 
     // 4. 游標讀數：海上顯示水深、波速與到達時間
     await page.waitForFunction(() => !window.__tw3d.map.isMoving(), null, { timeout: 30000 });
-    const hp = await page.evaluate(() => window.__tw3d.map.project([123.5, 22.5]));
     // 播放中主執行緒很忙，WebKit 的 mousemove 可能晚到：輕移幾次並等讀數出現
+    const hp = await page.evaluate(() => {
+      const m = window.__tw3d.map, p = m.project([123.5, 22.5]), el = document.elementFromPoint(p.x, p.y);
+      window.__mm = { n: 0, last: null };
+      m.on('mousemove', (e) => { window.__mm.n++; window.__mm.last = [+e.lngLat.lng.toFixed(3), +e.lngLat.lat.toFixed(3)]; });
+      return { x: p.x, y: p.y, el: el ? `${el.tagName}.${[...el.classList].join('.')}` : null };
+    });
     for (let i = 0; i < 6 && !/波速約/.test(await page.textContent('#tsuCursor')); i++) {
       await page.mouse.move(hp.x + i, hp.y + i);
       await page.waitForTimeout(400);
     }
     const hv = await page.textContent('#tsuCursor');
     const kmh = +(/波速約\s*([\d,]+)/.exec(hv)?.[1] || '0').replace(/,/g, ''), depth = +(/水深\s*([\d,]+)/.exec(hv)?.[1] || '0').replace(/,/g, '');
-    ok('4 游標讀數：深海波速與 √(g·h) 一致', depth > 3000 && Math.abs(kmh - Math.sqrt(9.81 * depth) * 3.6) < 2 && /震後/.test(hv), hv);
+    const hoverOk = depth > 3000 && Math.abs(kmh - Math.sqrt(9.81 * depth) * 3.6) < 2 && /震後/.test(hv);
+    // 失敗時附上地圖收到的 mousemove 次數、游標處元素、畫布與容器尺寸，分辨是事件沒到（例如畫布只畫半截）還是讀數錯
+    let why = '';
+    if (!hoverOk) {
+      why = JSON.stringify({ hp: [Math.round(hp.x), Math.round(hp.y)], el: hp.el, ...(await page.evaluate(({ x, y }) => {
+        const m = window.__tw3d.map, cv = m.getCanvas(), r = (el) => { const b = el.getBoundingClientRect(); return [Math.round(b.left), Math.round(b.top), Math.round(b.width), Math.round(b.height)]; };
+        return { mm: window.__mm, on: window.__tw3d.tsu.on, canvas: r(cv), box: r(m.getContainer()), stack: document.elementsFromPoint(x, y).slice(0, 3).map((e) => `${e.tagName}.${[...e.classList].join('.')}`) };
+      }, hp)) });
+      await page.screenshot({ path: `${OUT}/tsunami-hover-fail-${engine}.png` });
+    }
+    ok('4 游標讀數：深海波速與 √(g·h) 一致', hoverOk, hoverOk ? hv : `${hv} ${why}`);
 
     // 5. 時間軸鍵盤：Home、PageUp、End；港口依時間亮起
     await page.focus('#tsuTrack');
@@ -174,6 +189,54 @@ export default async function run(browser, opts) {
     await page.screenshot({ path: `${OUT}/tsunami-mobile-${engine}.png` });
     ok('11 手機版面不橫向捲動', st.sw <= 375 && st.right <= 375 && st.scroll === 'auto' && st.list === 22, JSON.stringify(st));
     ok('11 無 JS 錯誤', errors.length === 0, errors.slice(0, 3).join(' | '));
+    await ctx.close();
+  }
+
+  // 12. PR #26 審查的三項：選著導覽點時時間軸左右鍵不切換導覽點；分享鈕帶海嘯情境；GPX 與 360° 稜線接手面板時收掉模擬（含還在算的）
+  {
+    const { ctx, page, errors } = await open(browser, '#spot=yushan');
+    await waitFor(page, () => window.__tw3d.state.current?.id === 'yushan', null, 30000);
+    await page.evaluate(() => {
+      const c = navigator.clipboard || {};
+      c.writeText = async (u) => { window.__shared = u; };
+      if (!navigator.clipboard) Object.defineProperty(navigator, 'clipboard', { value: c, configurable: true });
+    });
+    await page.evaluate(() => document.activeElement?.blur());
+    await page.keyboard.press('t');
+    await waitFor(page, () => window.__tw3d.tsu.picking, null, 30000);
+    await page.click('#profileChart [data-preset="pingtung2006"]');
+    await ran(page);
+    await page.focus('#tsuTrack');
+    await page.keyboard.press('Home');
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('ArrowRight');
+    const k = await page.evaluate(async () => ({ spot: window.__tw3d.state.current?.id, hash: location.hash, t: (await window.__tw3d.useTsunami()).debug.run.t, on: window.__tw3d.tsu.on }));
+    ok('12 時間軸左右鍵只動時間，不切換導覽點', k.spot === 'yushan' && k.hash === '#tsunami=pingtung2006' && k.t === 120 && k.on, JSON.stringify(k));
+
+    await page.click('#tShare');
+    await waitFor(page, () => !!window.__shared, null, 10000);
+    const shared = await page.evaluate(() => window.__shared);
+    ok('12 分享鈕的連結帶海嘯情境', shared.endsWith('/taiwan-3d-map/#tsunami=pingtung2006'), shared);
+
+    const gone = () => page.evaluate(async () => {
+      const r = (await window.__tw3d.useTsunami()).debug.run;
+      return { on: window.__tw3d.tsu.on, playing: r.playing, vis: window.__tw3d.map.getLayoutProperty('tsunami', 'visibility'), tsuCls: document.body.classList.contains('profile-tsu'), hash: location.hash, title: document.getElementById('profileTitle').textContent, wave: document.getElementById('tWave').getAttribute('aria-pressed') };
+    });
+    await page.evaluate(() => document.getElementById('gpxDemoBtn').click());
+    await waitFor(page, () => /^GPX · /.test(document.getElementById('profileTitle').textContent), null, 60000);
+    const g = await gone();
+    ok('12 匯入 GPX 接手面板：海嘯模擬收掉', !g.on && !g.playing && g.vis === 'none' && !g.tsuCls && !g.hash.startsWith('#tsunami=') && g.wave === 'false', JSON.stringify(g));
+
+    // 模擬還在算時就開 360° 稜線：算完也不能蓋回面板
+    await page.evaluate(async () => {
+      const w = window.__tw3d, m = await w.useTsunami();
+      m.runPreset('hualien2024');
+      w.openSkyline(w.SPOTS.find((s) => s.id === 'yushan'));
+    });
+    await page.waitForTimeout(4000);
+    const s = await gone();
+    ok('12 模擬計算中開 360° 稜線：模擬作廢、面板留給稜線', !s.on && !s.playing && s.vis === 'none' && !s.tsuCls && !s.hash.startsWith('#tsunami=') && /^360° 環景稜線/.test(s.title), JSON.stringify(s));
+    ok('12 無 JS 錯誤', errors.length === 0, errors.slice(0, 3).join(' | '));
     await ctx.close();
   }
 }

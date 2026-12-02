@@ -156,4 +156,19 @@ export default async function run(browser, opts) {
       ok('12 選字中 Enter 不關閉搜尋', await page.evaluate(() => document.getElementById('search').open));
       await ctx.close();
     }
+
+    // 13. 樣式表晚到：WebKit 會先執行 app.js，以未套樣式的容器尺寸建立地圖（例如 1280×304）。
+    //     頁面載入完後畫布要和容器一樣大，不能停在半截（2.8.0 修正；2.7.0 正式站在 WebKit 必定重現）。
+    //     只等 window load，不等地圖圖磚：WebKit 的 route 會卡住 MapLibre worker 的圖磚請求。
+    {
+      const ctx = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+      await ctx.route(/app\.css/, async (route) => { await new Promise((r) => setTimeout(r, 1500)); await route.continue(); });
+      const page = await ctx.newPage();
+      await page.goto(`${BASE}#cam=121,23.7,6.2,0,0`, { waitUntil: 'load' });
+      await waitFor(page, () => window.__tw3d && document.readyState === 'complete', null, 60000);
+      await page.waitForTimeout(1500);
+      const sz = await page.evaluate(() => { const m = window.__tw3d.map, cv = m.getCanvas(), c = m.getContainer(); return { canvas: [cv.clientWidth, cv.clientHeight], box: [c.clientWidth, c.clientHeight] }; });
+      ok('13 樣式表晚到時，載入完後畫布仍和地圖容器一樣大', sz.canvas.join() === sz.box.join() && sz.box.join() === '1280,720', JSON.stringify(sz));
+      await ctx.close();
+    }
 }

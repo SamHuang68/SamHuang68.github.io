@@ -559,6 +559,14 @@ try {
   throw err;
 }
 
+// WebKit 偶爾在樣式表套用前就執行本模組，地圖以未套樣式的容器尺寸（例如 1424×304）建立。
+// MapLibre 6.14 在地球投影的 style.load 只把 transform 改成新尺寸、不動畫布；ResizeObserver 第一次回報時
+// 容器和 transform 一樣大就略過，畫布便一直停在半截、下方全黑。頁面載入完（樣式表都已套用）時畫布和容器不同就補一次 resize。
+addEventListener('load', () => {
+  const c = map.getContainer(), cv = map.getCanvas();
+  if (cv.clientWidth !== c.clientWidth || cv.clientHeight !== c.clientHeight) map.resize();
+}, { once: true });
+
 const attribution = new maplibregl.AttributionControl({ compact: true, customAttribution: 'MapLibre GL JS' });
 map.addControl(attribution, 'bottom-right');
 // 寬螢幕上 compact 仍預設展開；收成「i」按鈕，點開才顯示完整來源。
@@ -1920,6 +1928,7 @@ function profileKey(e) {
 // 沿路徑的高度剖面（環島分段、步道、落雨順流、自訂 GPX）：samples 為 [{ p, d, e }]，d 從 0 起算
 function showPathProfile(samples, opts) {
   stopPicking();
+  clearTsunami();
   clearSection();
   profile.token++;
   profile.skyline = null;
@@ -2050,6 +2059,7 @@ async function openSkyline(target) {
   if (!target) return;
   if (isMobile()) setSheet(false);
   stopPicking();
+  clearTsunami();
   clearSection();
   const token = ++profile.token;
   profile.path = null;
@@ -3046,6 +3056,8 @@ function toast(msg) {
 function shareUrl() {
   const base = location.origin + location.pathname;
   if (tour.def) return `${base}#tour=${tour.def.id}`;
+  // 海嘯模擬算完才會寫入網址、清除時移除；之後又選了導覽點等，網址已換成那一項
+  if (tsu.on && location.hash.startsWith('#tsunami=')) return base + location.hash;
   if (profile.section && !profileEl.hidden) return `${base}#section=${profile.section}`;
   if (state.current) return `${base}#spot=${state.current.id}`;
   if (travel.sel) return `${base}${T.travelHash()}`;
@@ -3055,7 +3067,7 @@ function shareUrl() {
 
 async function share() {
   const url = shareUrl();
-  const title = state.current ? `${state.current.short}｜台灣 3D 地景` : travel.sel ? `${$('cardTitle').textContent}｜台灣 3D 地景` : '台灣 3D 地景';
+  const title = url.includes('#tsunami=') ? '海嘯走時模擬｜台灣 3D 地景' : state.current ?`${state.current.short}｜台灣 3D 地景` : travel.sel ? `${$('cardTitle').textContent}｜台灣 3D 地景` : '台灣 3D 地景';
   if (navigator.share && isMobile()) {
     try { await navigator.share({ title, url }); return; } catch { /* 使用者取消時改複製 */ }
   }
