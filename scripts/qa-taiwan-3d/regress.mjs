@@ -108,7 +108,9 @@ export default async function run(browser, opts) {
     for (const w of [1280, 1024]) {
       const { ctx, page, errors } = await open(browser, '#spot=yushan', { viewport: { width: w, height: 720 } });
       await page.waitForSelector('#card:not([hidden])');
-      await page.waitForTimeout(600);
+      // 卡片打開時搜尋框以 0.35 秒轉場左移（起點會壓到卡片）。無頭瀏覽器軟體繪圖時動畫時間軸一格一格跳，
+      // 機器忙時固定等 600 ms 會量到轉場中途；改等搜尋框與卡片的轉場都結束再量（getAnimations 會先套用樣式，不會在轉場開始前就放行）
+      await waitFor(page, () => ['.search-trigger', '#card'].every((s) => document.querySelector(s).getAnimations().length === 0), null, 15000);
       const a = await rect(page, '.search-trigger'), b = await rect(page, '#card');
       ok(`7 ${w}px 搜尋框與介紹卡不重疊`, !overlap(a, b), `search ${Math.round(a.l)}–${Math.round(a.r)} card ${Math.round(b.l)}–${Math.round(b.r)}`);
       // 13. 收合面板後 inert
