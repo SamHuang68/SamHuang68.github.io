@@ -411,9 +411,11 @@ body.panel-collapsed .panel-toggle { left: var(--gap); }
 .ctx-grade-legend { display: flex; flex-wrap: wrap; gap: 6px 10px; font: 10.5px var(--mono); color: var(--text-dim); }
 .ctx-grade-legend span { display: inline-flex; align-items: center; gap: 4px; }
 .ctx-grade-legend i { width: 7px; height: 7px; border-radius: 2px; display: inline-block; }
-.card-actions { display: flex; gap: 6px; margin-top: 16px; }
+/* 按鈕放不下一列時換到下一列，不再超出卡片要橫向捲動；「›」固定靠右，單獨換行時也在右邊 */
+.card-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 16px; }
 .card-actions .btn { white-space: nowrap; padding: 0 10px; }
 .card-actions .btn:not([aria-label]) { flex: 1; }
+.card-actions #cardNext { margin-left: auto; }
 
 .btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
