@@ -173,4 +173,55 @@ export default async function run(browser, opts) {
       ok('13 樣式表晚到時，載入完後畫布仍和地圖容器一樣大', sz.canvas.join() === sz.box.join() && sz.box.join() === '1280,720', JSON.stringify(sz));
       await ctx.close();
     }
+
+    // 14. 地形圖磚第一次讀內容被網站的 12 秒逾時中止後，要再讀一次，不能停在 errored（2.8.2 修正）。
+    //     MapLibre 不會重抓失敗的圖磚：2.8.1 正式站上這 4 張 dem-shade 圖磚一直停在 errored，地形暈渲缺一塊。
+    //     init script 包住 window.fetch：最終畫面的 4 張 z8 圖磚，讀取時標頭照常、內容一直不來，直到網站的逾時訊號中止。
+    //     標頭回來才算卡住；標頭回來前就被 MapLibre 取消的請求不算，下一次請求再卡。
+    //     只卡固定的 4 張：鏡頭移動中請求、隨後被 MapLibre 取消的圖磚測不到逾時。
+    //     不用 route：WebKit 的 route 會卡住 MapLibre worker 的圖磚請求。
+    {
+      const ctx = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+      await ctx.addInitScript(() => {
+        const orig = window.fetch, s = (window.__stall = { tiles: ['8/213/110', '8/214/110', '8/213/111', '8/214/111'], stalled: [], pending: [], reasons: [], after: {} });
+        window.fetch = function (input, init) {
+          const url = String((input && input.url) || input), key = (url.match(/\/terrarium\/(\d+\/\d+\/\d+)\.png/) || [])[1];
+          if (!key || !s.tiles.includes(key)) return orig(input, init);
+          // 卡住之後同一張圖磚又被請求幾次（重讀）
+          if (s.stalled.includes(key)) { s.after[key] = (s.after[key] || 0) + 1; return orig(input, init); }
+          if (s.pending.includes(key)) return orig(input, init);
+          s.pending.push(key);
+          const sig = init && init.signal, done = () => s.pending.splice(s.pending.indexOf(key), 1);
+          return orig(input, init).then((res) => {
+            done();
+            s.stalled.push(key);
+            return new Response(new ReadableStream({
+              start(c) { if (sig) sig.addEventListener('abort', () => { s.reasons.push(sig.reason && sig.reason.name); c.error(sig.reason); }, { once: true }); },
+            }), { status: 200, headers: res.headers });
+          }, (err) => { done(); throw err; });
+        };
+      });
+      const page = await ctx.newPage();
+      const warns = [];
+      page.on('console', (m) => { if (m.text().includes('[map]')) warns.push(m.text()); });
+      page.on('pageerror', (e) => warns.push(e.message));
+      await page.goto(`${BASE}#cam=121,23.7,7,0,0`, { waitUntil: 'load' });
+      await waitFor(page, () => window.__tw3d && window.__tw3d.map.loaded(), null, 120000);
+      await waitFor(page, () => window.__stall.stalled.length === 4 && window.__stall.reasons.length === 4, null, 60000);
+      await waitFor(page, () => !window.__tw3d.map.isMoving() && window.__tw3d.map.areTilesLoaded(), null, 90000);
+      await page.waitForTimeout(1500);
+      const r = await page.evaluate(() => {
+        const map = window.__tw3d.map, s = window.__stall, errored = [];
+        const api = !!map.style.tileManagers?.['dem-shade']?._inViewTiles?.getAllTiles;
+        for (const id of ['dem-flat', 'dem-raw', 'dem-shade']) {
+          for (const t of map.style.tileManagers?.[id]?._inViewTiles?.getAllTiles?.() ?? []) {
+            if (t.state === 'errored') errored.push(`${id} ${t.tileID.canonical.z}/${t.tileID.canonical.x}/${t.tileID.canonical.y}`);
+          }
+        }
+        return { api, stalled: s.stalled, reasons: s.reasons, after: s.stalled.map((k) => s.after[k] || 0), errored };
+      });
+      ok('14 地形圖磚讀取逾時後會重讀，沒有停在 errored',
+        r.api && r.reasons.every((x) => x === 'TimeoutError') && r.after.every((n) => n >= 1) && !r.errored.length && !warns.length, JSON.stringify({ ...r, warns }));
+      await ctx.close();
+    }
 }
