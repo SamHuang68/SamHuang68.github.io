@@ -2791,7 +2791,7 @@ const travelEarlyClicks = [];
 function useTravel() {
   if (!travelImport) {
     travelTries++;
-    travelImport = import(`./travel.js?v=2.8.0${travelTries > 1 ? `&retry=${travelTries}` : ''}`).then((m) => {
+    travelImport = import(`./travel.js?v=2.8.1${travelTries > 1 ? `&retry=${travelTries}` : ''}`).then((m) => {
       m.init({ maplibregl, map, $, travel, ride, profile, beacon, cardEl, esc, pathIndex, clamp, fmtInt, isMobile, withTimeout,
         mapReady, viewPadding, relayout, distanceKm, bearingTo, compassWord, nextSunrise, computeHorizonSunrise, alpinePhysics, renderAlpineAtmoHtml, renderPathGradeHtml, clearSpot, closeCard, setPlayIcon, stopTour, stopOrbit,
         stopQuakes, closeProfile, profileForSpot, showPathProfile, setSheet, toast, announceCard, GRADE_STOPS, DIF_COLORS, EMPTY });
@@ -2809,7 +2809,7 @@ let W = null, tsuImport = null, tsuTries = 0;
 function useTsunami() {
   if (!tsuImport) {
     tsuTries++;
-    tsuImport = import(`./tsunami.js?v=2.8.0${tsuTries > 1 ? `&retry=${tsuTries}` : ''}`).then((m) => {
+    tsuImport = import(`./tsunami.js?v=2.8.1${tsuTries > 1 ? `&retry=${tsuTries}` : ''}`).then((m) => {
       m.init({ map, $, esc, fmtInt, clamp, demTile, openProfile, setProfileMessage, setProfileNote, setProfileSummary,
         prep: prepTsunami, toast, isMobile, setSheet, stopTour, stopOrbit, stopRide, stopQuakes, viewPadding, tsu, reduceMQ, EMPTY });
       W = m;
