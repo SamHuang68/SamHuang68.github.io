@@ -224,4 +224,40 @@ export default async function run(browser, opts) {
         r.api && r.reasons.every((x) => x === 'TimeoutError') && r.after.every((n) => n >= 1) && !r.errored.length && !warns.length, JSON.stringify({ ...r, warns }));
       await ctx.close();
     }
+
+    // 15. 介紹卡按鈕列：每顆按鈕都在卡片內、文字完整、卡片不用橫向捲動，「›」在最右（2.8.3 修正）。
+    //     2.8.2 以前按鈕列不換行：導覽點卡片 6 顆、百岳卡片 7 顆（含 GPX 下載）放不下，「分享」「›」超出卡片。
+    //     舊測試只比瀏覽器視窗右緣，所以沒抓到。這裡逐一點每個導覽點，再用網址開百岳第 1 名（含 GPX 下載鈕）。
+    for (const [w, h, mobile] of [[1440, 900, false], [1024, 768, false], [375, 812, true]]) {
+      const { ctx, page, errors } = await open(browser, '#cam=121,23.7,7,0,0', { viewport: { width: w, height: h }, mobile });
+      const check = () => {
+        const card = document.getElementById('card'), row = card.querySelector('.card-actions'), rr = row.getBoundingClientRect();
+        const bs = [...row.querySelectorAll('.btn')].filter((b) => !b.hidden);
+        const bad = [];
+        if (card.hidden || !row.getClientRects().length) bad.push('card hidden');
+        if (card.scrollWidth > card.clientWidth) bad.push(`card scrolls ${card.scrollWidth - card.clientWidth}px`);
+        for (const b of bs) {
+          const r = b.getBoundingClientRect();
+          if (r.left < rr.left - 0.5 || r.right > rr.right + 0.5) bad.push(`${b.id} outside`);
+          if (b.scrollWidth > b.clientWidth + 1) bad.push(`${b.id} text cut`);
+        }
+        const next = document.getElementById('cardNext').getBoundingClientRect();
+        if (Math.abs(next.right - rr.right) > 1) bad.push('cardNext not at right');
+        return { n: bs.length, rows: new Set(bs.map((b) => Math.round(b.getBoundingClientRect().top))).size, bad };
+      };
+      const spots = await page.evaluate((src) => {
+        const fn = new Function(`return (${src})`)(), out = [];
+        for (const b of document.querySelectorAll('#spotList button')) { b.click(); out.push({ id: b.dataset.id, ...fn() }); }
+        return out;
+      }, check.toString());
+      await page.evaluate(() => { location.hash = '#peak=1'; });
+      await waitFor(page, () => window.__tw3d.travel.sel?.kind === 'peak' && !document.getElementById('card').hidden && !document.getElementById('cardGpx').hidden, null, 60000);
+      const peak = await page.evaluate((src) => new Function(`return (${src})`)()(), check.toString());
+      const total = await page.evaluate(() => window.__tw3d.SPOTS.length);
+      const badSpots = spots.filter((s) => s.bad.length);
+      ok(`15 ${w} 寬：介紹卡按鈕都在卡片內、文字完整、不用橫向捲動`,
+        spots.length > 0 && spots.length === total && !badSpots.length && peak.n === 7 && !peak.bad.length && !errors.length,
+        JSON.stringify({ spots: spots.length, total, badSpots: badSpots.length, firstBad: badSpots.slice(0, 2), peak, errors: errors.slice(0, 2) }));
+      await ctx.close();
+    }
 }
