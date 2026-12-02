@@ -127,6 +127,25 @@ function withTimeout(signal, ms = 12000) {
   return AbortSignal.any ? AbortSignal.any([signal, t]) : signal;
 }
 
+// 讀一張 Terrarium 地形圖磚。逾時（不是 MapLibre 取消，也不是伺服器回錯）就用新的 12 秒再讀一次，
+// 第二次仍失敗才丟錯，所以最多等 24 秒，仍有終止狀態。MapLibre 不會重抓失敗的圖磚：
+// 沒有這一步，網路或電腦慢時逾時的地形圖磚會一直停在 errored，畫面缺一塊直到鏡頭移開。
+// 逾時要看訊號的 reason：Chromium 在讀內容時被逾時中止，錯誤訊息卻寫成「The user aborted a request.」
+async function fetchDemBlob(z, x, y, signal) {
+  const url = TERRARIUM.replace('{z}', z).replace('{x}', x).replace('{y}', y);
+  for (let attempt = 1; ; attempt++) {
+    const s = withTimeout(signal);
+    try {
+      const res = await fetch(url, { signal: s, mode: 'cors' });
+      if (!res.ok) throw new Error(`DEM ${res.status} ${z}/${x}/${y}`);
+      return await res.blob();
+    } catch (err) {
+      if (attempt === 1 && s?.reason?.name === 'TimeoutError' && !signal?.aborted) continue;
+      throw err;
+    }
+  }
+}
+
 function encodeTerrarium(d, i, e) {
   const v = e + 32768;
   d[i] = Math.floor(v / 256);
@@ -175,10 +194,7 @@ function despike(d, S) {
 const demFixes = new Map(); // 除錯用：修正過的圖磚與像素數
 
 async function fetchTerrarium(z, x, y, signal) {
-  const url = TERRARIUM.replace('{z}', z).replace('{x}', x).replace('{y}', y);
-  const res = await fetch(url, { signal: withTimeout(signal), mode: 'cors' });
-  if (!res.ok) throw new Error(`DEM ${res.status} ${z}/${x}/${y}`);
-  const bmp = await createImageBitmap(await res.blob(), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
+  const bmp = await createImageBitmap(await fetchDemBlob(z, x, y, signal), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
   const canvas = decodeCanvas(bmp.width, bmp.height);
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   ctx.drawImage(bmp, 0, 0);
@@ -243,12 +259,7 @@ maplibregl.addProtocol('twdem', async (params, abort) => {
   const [path, query] = params.url.replace('twdem://', '').split('?');
   const [z, x, y] = path.split('/').map(Number);
   const mode = new URLSearchParams(query).get('mode') || 'flat';
-  if (mode === 'bathy' && z <= BATHY_MAX_Z) {
-    const url = TERRARIUM.replace('{z}', z).replace('{x}', x).replace('{y}', y);
-    const res = await fetch(url, { signal: withTimeout(abort.signal), mode: 'cors' });
-    if (!res.ok) throw new Error(`DEM ${res.status} ${z}/${x}/${y}`);
-    return { data: await res.arrayBuffer() };
-  }
+  if (mode === 'bathy' && z <= BATHY_MAX_Z) return { data: await (await fetchDemBlob(z, x, y, abort.signal)).arrayBuffer() };
   const { canvas, ctx, img } = await fetchTerrarium(z, x, y, abort.signal);
   const d = img.data, S = img.width;
   if (mode === 'flat') {
@@ -2791,7 +2802,7 @@ const travelEarlyClicks = [];
 function useTravel() {
   if (!travelImport) {
     travelTries++;
-    travelImport = import(`./travel.js?v=2.8.1${travelTries > 1 ? `&retry=${travelTries}` : ''}`).then((m) => {
+    travelImport = import(`./travel.js?v=2.8.2${travelTries > 1 ? `&retry=${travelTries}` : ''}`).then((m) => {
       m.init({ maplibregl, map, $, travel, ride, profile, beacon, cardEl, esc, pathIndex, clamp, fmtInt, isMobile, withTimeout,
         mapReady, viewPadding, relayout, distanceKm, bearingTo, compassWord, nextSunrise, computeHorizonSunrise, alpinePhysics, renderAlpineAtmoHtml, renderPathGradeHtml, clearSpot, closeCard, setPlayIcon, stopTour, stopOrbit,
         stopQuakes, closeProfile, profileForSpot, showPathProfile, setSheet, toast, announceCard, GRADE_STOPS, DIF_COLORS, EMPTY });
@@ -2809,7 +2820,7 @@ let W = null, tsuImport = null, tsuTries = 0;
 function useTsunami() {
   if (!tsuImport) {
     tsuTries++;
-    tsuImport = import(`./tsunami.js?v=2.8.1${tsuTries > 1 ? `&retry=${tsuTries}` : ''}`).then((m) => {
+    tsuImport = import(`./tsunami.js?v=2.8.2${tsuTries > 1 ? `&retry=${tsuTries}` : ''}`).then((m) => {
       m.init({ map, $, esc, fmtInt, clamp, demTile, openProfile, setProfileMessage, setProfileNote, setProfileSummary,
         prep: prepTsunami, toast, isMobile, setSheet, stopTour, stopOrbit, stopRide, stopQuakes, viewPadding, tsu, reduceMQ, EMPTY });
       W = m;
