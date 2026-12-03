@@ -11,7 +11,6 @@ async function open(browser, hash, opts = {}) {
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (m) => { if (m.type() === 'error' || (m.type() === 'warning' && m.text().includes('[map]'))) errors.push(m.text()); });
   page.on('request', (r) => { if (/travel\.js|cycling\.json|trails\.json|peaks\.json/.test(r.url())) reqs.push(r.url().split('/').pop()); });
-  if (opts.clock) await page.clock.install({ time: opts.clock });
   await page.goto(BASE + (hash || ''), { waitUntil: 'load' });
   await waitFor(page, () => window.__tw3d && window.__tw3d.map.loaded());
   return { ctx, page, errors, reqs };
@@ -90,11 +89,19 @@ export default async function run(browser, opts) {
   }
 
   // 6–7. 日出一行隨時間更新：跨過日出改成明天；系統時間跳過午夜後「明天」改成「今天」
+  //     假時鐘等地圖載入完、鏡頭靜止後才裝，再重開同一座百岳，日出一行與它的計時器就改用假時鐘。
+  //     開頁前就裝的話，無頭 Chromium 初次載入約慢一倍，個別地形圖磚讀 37–48 秒，超過網站逾時加重讀的 24 秒，
+  //     偶爾留下 [map] 錯誤；那是裝著假時鐘載入造成的，和日出一行無關（2026-12-02 量測，見修訂紀錄 3.5.12 的上線後補充）
   {
-    const { ctx, page, errors } = await open(browser, '#peak=1', { clock: new Date('2026-11-04T05:50:00+08:00') });
+    const { ctx, page, errors } = await open(browser, '#peak=1');
     await waitFor(page, () => window.__tw3d.travel.sel?.kind === 'peak' && !document.getElementById('cardSun').hidden, null, 60000);
     const t = () => page.evaluate(() => document.getElementById('cardSun').textContent);
     const idle = () => waitFor(page, () => !window.__tw3d.map.isMoving() && window.__tw3d.map.areTilesLoaded(), null, 120000);
+    await idle();
+    await page.clock.install({ time: new Date('2026-11-04T05:50:00+08:00') });
+    // 清掉日出一行，再用網址重開同一座百岳（鏡頭已在原地，不必再讀圖磚）；重新填上的就是用假時鐘算的
+    await page.evaluate(() => { document.getElementById('cardSun').textContent = ''; history.replaceState(null, '', '#'); location.hash = '#peak=1'; });
+    await waitFor(page, () => document.getElementById('cardSun').textContent !== '', null, 30000);
     // 快轉時鐘會讓還在路上的圖磚請求失敗：實測有地形圖磚觸發網站的 12 秒逾時（dem-shade、dem-flat「signal timed out」）、
     // 被 MapLibre 取消的請求（「The user aborted a request.」）與 OpenFreeMap 向量圖磚「Failed to fetch」，
     // 而且可能在快轉後數秒才回報。這組測的是日出一行，第一次快轉之後的地圖圖磚錯誤（[map] 開頭）不算；
