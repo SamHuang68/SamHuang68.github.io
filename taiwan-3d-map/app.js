@@ -262,17 +262,29 @@ const latAt = (y, WORLD) => Math.atan(Math.sinh(Math.PI * (1 - (2 * y) / WORLD))
 
 // 以 (lon, lat) 所在格為中心、半邊 km 公里的方格，zoom z 的 Terrarium 原始高程（含水深）：邊長 G＝2·half＋1 格，
 // E 為各格高程，K 為各列每格公尺數（麥卡托的比例尺隨緯度變）
+// 圖磚同時最多讀 6 張（瀏覽器對同一主機的 HTTP/1.1 連線數）：一次送出 20–49 張時，fetchDemBlob 的 12 秒逾時從送出就起算，
+// 排在後面的圖磚在瀏覽器佇列裡就把兩次 12 秒用完，慢速網路下整片失敗。依序取用後，逾時只算實際讀取的時間；已在快取的圖磚照樣立刻回來。
+const DEM_GRID_PARALLEL = 6;
 async function demGrid(lon, lat, km, z) {
   const WORLD = 256 * 2 ** z;
   const ox = worldX(lon, WORLD), oy = worldY(lat, WORLD);
   const k0 = (2 * Math.PI * 6378137 * Math.cos(lat * RAD)) / WORLD;
   const half = Math.ceil((km * 1000) / k0) + 2, G = 2 * half + 1;
   const x0 = Math.floor(ox) - half, y0 = Math.floor(oy) - half;
-  const jobs = [];
+  const want = [];
   for (let ty = Math.floor(y0 / 256); ty <= Math.floor((y0 + G - 1) / 256); ty++) {
-    for (let tx = Math.floor(x0 / 256); tx <= Math.floor((x0 + G - 1) / 256); tx++) jobs.push(demTile(z, tx, ty).then((t) => ({ tx, ty, t })));
+    for (let tx = Math.floor(x0 / 256); tx <= Math.floor((x0 + G - 1) / 256); tx++) want.push([tx, ty]);
   }
-  const tiles = await Promise.all(jobs);
+  // 一張失敗整片就失敗（同原本的 Promise.all），其餘工作者不再取新的圖磚
+  const tiles = [];
+  let next = 0, failed = false;
+  const worker = async () => {
+    while (!failed && next < want.length) {
+      const [tx, ty] = want[next++];
+      try { tiles.push({ tx, ty, t: await demTile(z, tx, ty) }); } catch (err) { failed = true; throw err; }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(DEM_GRID_PARALLEL, want.length) }, worker));
   const E = new Float32Array(G * G);
   for (const { tx, ty, t } of tiles) {
     if (t.size !== 256) throw new Error(`地形圖磚大小 ${t.size}`);
@@ -1210,7 +1222,8 @@ function closeCard() {
   document.body.classList.remove('card-open');
   clearSpot();
   clearTravelSel();
-  history.replaceState(null, '', location.pathname + location.search);
+  // 只清卡片自己的網址：借用面板的工具（海嘯、可視範圍、日照時數地圖、集水區）算完寫入的網址留著，「分享」才帶得到仍在畫面上的結果
+  if (!/^#(tsunami|view|sunmap|basin)=/.test(location.hash)) history.replaceState(null, '', location.pathname + location.search);
   if (!tour.playing) relayout();
 }
 
@@ -1422,11 +1435,40 @@ function setProfileNote(text) {
 
 // 剖面區顯示提示文字（點選中、讀取中、失敗）時不是可操作的游標，拿掉 slider 角色與鍵盤焦點
 const SLIDER_ATTRS = ['tabindex', 'role', 'aria-label', 'aria-valuemin', 'aria-valuemax', 'aria-valuenow', 'aria-valuetext'];
+// 面板內容整個換掉時，焦點若在被換掉的按鈕上會掉回 body，鍵盤使用者要重新 Tab 找回面板。
+// 換之前記下那顆按鈕（id，沒有就用第一個 data-* 屬性），新內容有同一顆可用的按鈕就聚焦回去；
+// 沒有（讀取中、按鈕停用中）先聚焦面板標題，下一次換內容時焦點若還在標題，就還原到同一顆按鈕。
+// 只在焦點本來就在面板裡時動作：滑鼠點面板不會把焦點移進來（見 #profileChart 的 mousedown），焦點在別處也不會被搶走。
+// #profileChart 本身是剖面 slider 時不算在內，既有剖面的鍵盤行為不變。
+let profileRefocus = null;
+const focusSelector = (el) => {
+  if (el.id) return `#${CSS.escape(el.id)}`;
+  const a = [...el.attributes].find((x) => x.name.startsWith('data-'));
+  return a ? `[${a.name}="${CSS.escape(a.value)}"]` : '';
+};
 function setProfileMessage(html) {
-  const box = $('profileChart');
+  const box = $('profileChart'), title = $('profileTitle'), act = document.activeElement;
+  if (act && act !== box && box.contains(act)) profileRefocus = focusSelector(act);
+  else if (act !== title) profileRefocus = null;
   box.innerHTML = html;
   for (const a of SLIDER_ATTRS) box.removeAttribute(a);
   setProfileSummary('');
+  if (profileRefocus === null) return;
+  const el = profileRefocus && box.querySelector(profileRefocus);
+  el?.focus();
+  if (el && document.activeElement === el) profileRefocus = null;
+  else if (document.activeElement !== title) title.focus({ preventScroll: true });
+}
+
+// 借用面板的工具（海嘯、可視範圍、日照時數、集水區）的結果與錯誤播報，由 init 傳給模組（api.announce）。
+// 沿用介紹卡的 #cardStatus（role=status），不另建 live 區。同一句話連續寫入時 role=status 不會重念，
+// 所以先清空、50 ms 後才寫入；50 ms 內又有新的播報就只念新的。
+let announceTimer = 0;
+function announce(text) {
+  const el = $('cardStatus');
+  clearTimeout(announceTimer);
+  el.textContent = '';
+  if (text) announceTimer = setTimeout(() => { el.textContent = text; }, 50);
 }
 
 // 給螢幕閱讀器的文字摘要，由剖面的 aria-describedby 在聚焦時讀出。
@@ -2438,7 +2480,7 @@ async function traceRaindrop(startLngLat) {
       note: `落雨點（${p0[1].toFixed(3)}°N, ${p0[0].toFixed(3)}°E，海拔 ${fmtInt(e0)} m）順地形最陡梯度流經 ${cumD.toFixed(1)} km 匯入${p0[0] >= divideLon ? '太平洋／東海岸' : '台灣海峽／西海岸'}。`,
       actionLabel: '沿水路飛覽',
       onAction: () => {
-        useTravel().then((t) => t.startCustomRide({ path, title: `落雨順流飛覽（落差 ${fmtInt(dropM)} m）`, kmps: Math.max(0.25, cumD / 32), zoom: 12.6, look: 1.0 }));
+        useTravel().then((t) => t.startCustomRide({ path, title: `落雨順流飛覽（落差 ${fmtInt(dropM)} m）`, kmps: Math.max(0.25, cumD / 32), zoom: 12.6, look: 1.0 }), rideLoadFailed);
       },
     });
   } catch (err) {
@@ -2587,7 +2629,7 @@ async function importGpxText(xmlText, fallbackName = '自訂 GPX 軌跡') {
 
   const startGpxFly = () => {
     if (isMobile()) setSheet(false);
-    useTravel().then((t) => t.startCustomRide({ path, title: `GPX 飛覽 · ${name}`, kmps: clamp(cumD / 36, 0.08, 0.6), zoom: 13.8, look: clamp(cumD * 0.04, 0.2, 1.0) }));
+    useTravel().then((t) => t.startCustomRide({ path, title: `GPX 飛覽 · ${name}`, kmps: clamp(cumD / 36, 0.08, 0.6), zoom: 13.8, look: clamp(cumD * 0.04, 0.2, 1.0) }), rideLoadFailed);
   };
   travel.customRide = startGpxFly;
 
@@ -2847,10 +2889,10 @@ const travelEarlyClicks = [];
 function useTravel() {
   if (!travelImport) {
     travelTries++;
-    travelImport = import(`./travel.js?v=2.11.0${travelTries > 1 ? `&retry=${travelTries}` : ''}`).then((m) => {
+    travelImport = import(`./travel.js?v=2.11.1${travelTries > 1 ? `&retry=${travelTries}` : ''}`).then((m) => {
       m.init({ maplibregl, map, $, travel, ride, profile, beacon, cardEl, esc, pathIndex, clamp, fmtInt, isMobile, withTimeout,
         mapReady, viewPadding, relayout, distanceKm, bearingTo, compassWord, nextSunrise, computeHorizonSunrise, alpinePhysics, renderAlpineAtmoHtml, renderPathGradeHtml, clearSpot, closeCard, setPlayIcon, stopTour, stopOrbit,
-        stopQuakes, closeProfile, profileForSpot, showPathProfile, setSheet, toast, announceCard, GRADE_STOPS, DIF_COLORS, EMPTY });
+        stopQuakes, closeProfile, profileForSpot, showPathProfile, setSheet, toast, announceCard, announce, GRADE_STOPS, DIF_COLORS, EMPTY });
       T = m;
       for (const b of travelEarlyClicks.splice(0)) b.click();
       return m;
@@ -2859,15 +2901,17 @@ function useTravel() {
   }
   return travelImport;
 }
+// 落雨、GPX、集水區的飛覽要先載入旅遊模組；載入失敗時提示，再按一次就換網址重試
+const rideLoadFailed = (err) => { console.warn('[travel]', err); toast('飛覽載入失敗，請稍後再試'); };
 
 // ---------------------------------------------------------------- 海嘯走時模擬（程式在 tsunami.js，第一次用到時才載入）
 let W = null, tsuImport = null, tsuTries = 0;
 function useTsunami() {
   if (!tsuImport) {
     tsuTries++;
-    tsuImport = import(`./tsunami.js?v=2.11.0${tsuTries > 1 ? `&retry=${tsuTries}` : ''}`).then((m) => {
-      m.init({ map, $, esc, fmtInt, clamp, demTile, openProfile, setProfileMessage, setProfileNote, setProfileSummary,
-        prep: prepPanelTool, toast, isMobile, setSheet, stopTour, stopOrbit, stopRide, stopQuakes, viewPadding, tsu, reduceMQ, EMPTY });
+    tsuImport = import(`./tsunami.js?v=2.11.1${tsuTries > 1 ? `&retry=${tsuTries}` : ''}`).then((m) => {
+      m.init({ map, $, esc, fmtInt, clamp, demTile, openProfile: openToolPanel, setProfileMessage, setProfileNote, setProfileSummary,
+        prep: prepPanelTool, toast, announce, isMobile, setSheet, stopTour, stopOrbit, stopRide, stopQuakes, viewPadding, tsu, reduceMQ, EMPTY });
       W = m;
       return m;
     });
@@ -2893,6 +2937,12 @@ function prepPanelTool() {
   syncProfileDepth();
 }
 
+// 傳給借用面板工具的 openProfile：面板被工具占用時「地形剖面」鈕不算按下（同落雨順流），按它就改開直線剖面
+function openToolPanel() {
+  openProfile();
+  $('tProfile').setAttribute('aria-pressed', 'false');
+}
+
 function clearTsunami() {
   W?.clear();
   tsu.picking = false;
@@ -2900,9 +2950,10 @@ function clearTsunami() {
   $('tWave')?.setAttribute('aria-pressed', 'false');
 }
 
+// 下載模組期間改開別的工具、關面板或再按一次，按鈕會被 clearPanelTools／closeProfile 設回未按下；模組到了就不再接手（可視範圍、集水區同）
 function openTsunami(fn) {
   $('tWave').setAttribute('aria-pressed', 'true');
-  return useTsunami().then(fn, (err) => {
+  return useTsunami().then((m) => { if ($('tWave').getAttribute('aria-pressed') === 'true') return fn(m); }, (err) => {
     console.warn('[tsunami]', err);
     $('tWave').setAttribute('aria-pressed', String(tsu.on));
     toast('海嘯走時模擬載入失敗，請稍後再試');
@@ -2916,9 +2967,9 @@ const loadPeaks = () => (travel.data.peaks ? Promise.resolve(travel.data.peaks) 
 function useViewshed() {
   if (!vsImport) {
     vsTries++;
-    vsImport = import(`./viewshed.js?v=2.11.0${vsTries > 1 ? `&retry=${vsTries}` : ''}`).then((m) => {
-      m.init({ map, $, esc, fmtInt, clamp, demGrid, worldX, worldY, lonAt, latAt, elevationAt, openProfile, setProfileMessage, setProfileNote, setProfileSummary,
-        prep: prepPanelTool, toast, isMobile, setSheet, stopTour, stopOrbit, stopRide, viewPadding, vs, reduceMQ, EMPTY, compassWord, distanceKm, bearingTo, loadPeaks, SPOTS });
+    vsImport = import(`./viewshed.js?v=2.11.1${vsTries > 1 ? `&retry=${vsTries}` : ''}`).then((m) => {
+      m.init({ map, $, esc, fmtInt, clamp, demGrid, worldX, worldY, lonAt, latAt, elevationAt, openProfile: openToolPanel, setProfileMessage, setProfileNote, setProfileSummary,
+        prep: prepPanelTool, toast, announce, isMobile, setSheet, stopTour, stopOrbit, stopRide, viewPadding, vs, reduceMQ, EMPTY, compassWord, distanceKm, bearingTo, loadPeaks, SPOTS });
       V = m;
       return m;
     });
@@ -2936,7 +2987,7 @@ function clearViewshed() {
 
 function openViewshed(fn) {
   $('tView').setAttribute('aria-pressed', 'true');
-  return useViewshed().then(fn, (err) => {
+  return useViewshed().then((m) => { if ($('tView').getAttribute('aria-pressed') === 'true') return fn(m); }, (err) => {
     console.warn('[viewshed]', err);
     $('tView').setAttribute('aria-pressed', String(vs.on));
     toast('可視範圍載入失敗，請稍後再試');
@@ -2950,9 +3001,9 @@ const setSeason = (k) => document.querySelector(`#seasonSeg [data-season="${k}"]
 function useSunshade() {
   if (!smImport) {
     smTries++;
-    smImport = import(`./sunshade.js?v=2.11.0${smTries > 1 ? `&retry=${smTries}` : ''}`).then((m) => {
+    smImport = import(`./sunshade.js?v=2.11.1${smTries > 1 ? `&retry=${smTries}` : ''}`).then((m) => {
       m.init({ map, $, esc, fmtInt, clamp, demGrid, worldX, worldY, lonAt, latAt, sunPosition, sunDate, state, SEASONS, setSeason,
-        openProfile, closeProfile, setProfileMessage, setProfileNote, setProfileSummary, prep: prepPanelTool, toast, isMobile, setSheet,
+        openProfile: openToolPanel, closeProfile, setProfileMessage, setProfileNote, setProfileSummary, prep: prepPanelTool, toast, announce, isMobile, setSheet,
         stopTour, stopOrbit, stopRide, viewPadding, sm, reduceMQ, compassWord, EMPTY });
       SM = m;
       return m;
@@ -2979,10 +3030,11 @@ let BS = null, bsImport = null, bsTries = 0;
 function useBasin() {
   if (!bsImport) {
     bsTries++;
-    bsImport = import(`./catchment.js?v=2.11.0${bsTries > 1 ? `&retry=${bsTries}` : ''}`).then((m) => {
-      m.init({ map, $, esc, fmtInt, clamp, demGrid, worldX, worldY, lonAt, latAt, openProfile, setProfileMessage, setProfileNote, setProfileSummary,
-        prep: prepPanelTool, toast, isMobile, setSheet, stopTour, stopOrbit, stopRide, viewPadding, bs, reduceMQ, EMPTY,
-        startCustomRide: (opts) => useTravel().then((t) => t.startCustomRide(opts)) });
+    bsImport = import(`./catchment.js?v=2.11.1${bsTries > 1 ? `&retry=${bsTries}` : ''}`).then((m) => {
+      m.init({ map, $, esc, fmtInt, clamp, demGrid, worldX, worldY, lonAt, latAt, openProfile: openToolPanel, setProfileMessage, setProfileNote, setProfileSummary,
+        prep: prepPanelTool, toast, announce, isMobile, setSheet, stopTour, stopOrbit, stopRide, viewPadding, bs, reduceMQ, EMPTY,
+        // travel.js 第一次下載期間關了集水區就不起飛；下載失敗要有提示
+        startCustomRide: (opts) => useTravel().then((t) => { if (bs.on) t.startCustomRide(opts); }, rideLoadFailed) });
       BS = m;
       return m;
     });
@@ -3000,7 +3052,7 @@ function clearBasin() {
 
 function openBasin(fn) {
   $('tBasin').setAttribute('aria-pressed', 'true');
-  return useBasin().then(fn, (err) => {
+  return useBasin().then((m) => { if ($('tBasin').getAttribute('aria-pressed') === 'true') return fn(m); }, (err) => {
     console.warn('[basin]', err);
     $('tBasin').setAttribute('aria-pressed', String(bs.on));
     toast('集水區工具載入失敗，請稍後再試');
@@ -3440,11 +3492,14 @@ function bindUI() {
   $('tZoomOut').addEventListener('click', cameraAction(() => map.zoomOut()));
   $('tPitch').addEventListener('click', cameraAction(() => map.easeTo({ pitch: map.getPitch() > 8 ? 0 : 60, duration: 900 })));
   $('tOrbit').addEventListener('click', () => (orbit.on ? stopOrbit() : startOrbit()));
-  $('tProfile').addEventListener('click', () => (profileEl.hidden || rain.picking ? startPicking() : closeProfile()));
+  // 面板被海嘯、可視範圍等工具占用時「地形剖面」不是按下狀態（openToolPanel），按它改開直線剖面
+  $('tProfile').addEventListener('click', () => (profileEl.hidden || rain.picking || $('tProfile').getAttribute('aria-pressed') === 'false' ? startPicking() : closeProfile()));
   $('tRain').addEventListener('click', () => (rain.picking ? closeProfile() : startRainPicking()));
-  $('tWave').addEventListener('click', () => (tsu.picking || tsu.on ? closeProfile() : openTsunami((m) => m.startPicking())));
-  $('tView').addEventListener('click', () => (vs.picking || vs.on ? closeProfile() : openViewshed((m) => m.startPicking())));
-  $('tBasin').addEventListener('click', () => (bs.picking || bs.on ? closeProfile() : openBasin((m) => m.startPicking())));
+  // 模組第一次下載中（按鈕已顯示按下）再按一次就取消
+  const loading = (id, mod) => !mod && $(id).getAttribute('aria-pressed') === 'true';
+  $('tWave').addEventListener('click', () => (tsu.picking || tsu.on || loading('tWave', W) ? closeProfile() : openTsunami((m) => m.startPicking())));
+  $('tView').addEventListener('click', () => (vs.picking || vs.on || loading('tView', V) ? closeProfile() : openViewshed((m) => m.startPicking())));
+  $('tBasin').addEventListener('click', () => (bs.picking || bs.on || loading('tBasin', BS) ? closeProfile() : openBasin((m) => m.startPicking())));
   $('tShot').addEventListener('click', exportShot);
   $('tShare').addEventListener('click', share);
   $('tFull').addEventListener('click', () => {
@@ -3499,7 +3554,9 @@ function bindUI() {
 
   document.addEventListener('keydown', (e) => {
     const tag = e.target.tagName;
-    const typing = tag === 'INPUT' || tag === 'TEXTAREA' || e.target.isContentEditable;
+    // 焦點在滑桿、核取方塊、選項鈕上時只放行 Esc（關面板、停止飛覽）；方向鍵與字母快捷鍵仍留給控制項本身
+    const typing = (tag === 'INPUT' || tag === 'TEXTAREA' || e.target.isContentEditable)
+      && !(e.key === 'Escape' && tag === 'INPUT' && /^(range|checkbox|radio)$/.test(e.target.type));
     if ((e.key === 'k' && (e.ctrlKey || e.metaKey)) || (e.key === '/' && !typing)) { e.preventDefault(); openSearch(); return; }
     if (typing || searchDlg.open || $('about').open || e.ctrlKey || e.metaKey || e.altKey) return;
     const onMap = e.target.classList?.contains('maplibregl-canvas');
@@ -3676,6 +3733,7 @@ state.exaggeration = +$('exag').value;
 state.sunMinutes = +$('sun').value;
 state.sea = +$('sea').value;
 state.cloud = +$('cloud').value;
+$('sunShade').checked = false; // 山影模組首屏不載入，開關以地圖狀態（未開）為準，不沿用瀏覽器還原的勾選
 $('exagOut').textContent = `${state.exaggeration.toFixed(1)}×`;
 renderChips();
 renderSpotList();
@@ -3706,4 +3764,4 @@ map.on('load', () => {
 addEventListener('hashchange', () => applyHash());
 
 // 方便除錯：在 console 存取 map
-window.__tw3d = { map, state, tour, quake, profile, rain, tsu, useTsunami, vs, useViewshed, sm, useSunshade, bs, useBasin, travel, ride, SPOTS, TOURS, elevationAt, sunPosition, nextSunrise, computeHorizonSunrise, computeSolarEnvelope, computeSeismogenicMetrics, alpinePhysics, analyzePathGrades, computeLineOfSight, openSkyline, traceRaindrop, importGpxText, demFixes };
+window.__tw3d = { map, state, tour, quake, profile, rain, tsu, useTsunami, vs, useViewshed, sm, useSunshade, bs, useBasin, travel, ride, SPOTS, TOURS, elevationAt, sunPosition, nextSunrise, computeHorizonSunrise, computeSolarEnvelope, computeSeismogenicMetrics, alpinePhysics, analyzePathGrades, computeLineOfSight, openSkyline, traceRaindrop, importGpxText, demFixes, demGrid, announce };
