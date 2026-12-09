@@ -244,7 +244,7 @@ export default async function run(browser, opts) {
         }
         const next = document.getElementById('cardNext').getBoundingClientRect();
         if (Math.abs(next.right - rr.right) > 1) bad.push('cardNext not at right');
-        return { n: bs.length, rows: new Set(bs.map((b) => Math.round(b.getBoundingClientRect().top))).size, bad };
+        return { n: bs.length, rows: new Set(bs.map((b) => Math.round(b.getBoundingClientRect().top))).size, bad, view: !document.getElementById('cardView').hidden };
       };
       const spots = await page.evaluate((src) => {
         const fn = new Function(`return (${src})`)(), out = [];
@@ -256,9 +256,170 @@ export default async function run(browser, opts) {
       const peak = await page.evaluate((src) => new Function(`return (${src})`)()(), check.toString());
       const total = await page.evaluate(() => window.__tw3d.SPOTS.length);
       const badSpots = spots.filter((s) => s.bad.length);
+      // 「視域」只在海拔 −100 m 以上的導覽點顯示（海底導覽點連「環景」也不顯示，只剩 5 顆）
+      const elev = await page.evaluate(() => Object.fromEntries(window.__tw3d.SPOTS.map((s) => [s.id, s.elev])));
+      const badView = spots.filter((s) => s.view !== elev[s.id] >= -100 || s.n !== (s.view ? 7 : 5));
       ok(`15 ${w} 寬：介紹卡按鈕都在卡片內、文字完整、不用橫向捲動`,
         spots.length > 0 && spots.length === total && !badSpots.length && peak.n === 8 && !peak.bad.length && !errors.length,
         JSON.stringify({ spots: spots.length, total, badSpots: badSpots.length, firstBad: badSpots.slice(0, 2), peak, errors: errors.slice(0, 2) }));
+      ok(`15 ${w} 寬：導覽點卡片「視域」依海拔顯示，按鈕顆數正確`, spots.length === total && !badView.length && spots.some((s) => !s.view),
+        JSON.stringify({ badView: badView.slice(0, 3).map((s) => ({ id: s.id, elev: elev[s.id], view: s.view, n: s.n })), hidden: spots.filter((s) => !s.view).map((s) => s.id) }));
+      await ctx.close();
+    }
+    // 16. 地形方格同時最多讀 6 張圖磚（net-errors-1）：一次送出 20–49 張時，12 秒逾時從送出就起算，排隊的圖磚在慢速網路下整片失敗。
+    //     init script 包住 window.fetch，記下 zoom 10 圖磚同時在讀的張數（地圖本身在 zoom 7 不會讀 zoom 10 的地形）。
+    {
+      const ctx = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+      await ctx.addInitScript(() => {
+        const orig = window.fetch, s = (window.__dg = { now: 0, max: 0, n: 0 });
+        window.fetch = function (input, init) {
+          const url = String((input && input.url) || input);
+          if (!/\/terrarium\/10\//.test(url)) return orig(input, init);
+          s.n++; s.now++; s.max = Math.max(s.max, s.now);
+          const done = () => { s.now--; };
+          return orig(input, init).then((res) => { done(); return res; }, (err) => { done(); throw err; });
+        };
+      });
+      const page = await ctx.newPage();
+      const errors = [];
+      page.on('pageerror', (e) => errors.push(e.message));
+      await page.goto(`${BASE}#cam=121,23.7,7,0,0`, { waitUntil: 'load' });
+      await waitFor(page, () => window.__tw3d && window.__tw3d.map.loaded(), null, 120000);
+      const r = await page.evaluate(async () => {
+        const F = await window.__tw3d.demGrid(121.0, 23.5, 40, 10);
+        const t = (v) => Math.floor(v / 256), tiles = (t(F.x0 + F.G - 1) - t(F.x0) + 1) * (t(F.y0 + F.G - 1) - t(F.y0) + 1);
+        let bad = 0, hi = -Infinity;
+        for (const v of F.E) { if (!Number.isFinite(v)) bad++; else if (v > hi) hi = v; }
+        return { tiles, fetched: window.__dg.n, max: window.__dg.max, G: F.G, bad, hi: Math.round(hi) };
+      });
+      ok('16 地形方格同時最多讀 6 張圖磚，全部讀完、格網完整', r.tiles > 6 && r.max <= 6 && r.fetched === r.tiles && r.bad === 0 && r.hi > 2500 && !errors.length, JSON.stringify({ ...r, errors: errors.slice(0, 2) }));
+      await ctx.close();
+    }
+
+    // 17. 借用面板的工具：模組下載中再按一次會取消、改開剖面後不再接手（state-race-4）；
+    //     工具開著時「地形剖面」不是按下狀態，按它改開直線剖面（complete-3）；面板與關閉鈕的名稱跟著標題（a11y-region-name）；
+    //     模組播報 api.announce 沿用 #cardStatus，同一句連念兩次也會重念（a11y-no-status）
+    {
+      const { ctx, page, errors } = await open(browser, '#cam=120.7,23.75,8.5,0,0');
+      // 同一個工作裡連按兩次：第一次開始下載 viewshed.js（按鈕顯示按下），第二次在模組到之前取消
+      const twice = await page.evaluate(async () => {
+        const b = document.getElementById('tView');
+        b.click();
+        const mid = b.getAttribute('aria-pressed');
+        b.click();
+        await window.__tw3d.useViewshed();
+        await new Promise((r) => setTimeout(r, 50));
+        return { mid, pressed: b.getAttribute('aria-pressed'), picking: window.__tw3d.vs.picking, hidden: document.getElementById('profile').hidden };
+      });
+      ok('17 模組下載中再按一次「可視範圍」就取消，模組到了不再開出來', twice.mid === 'true' && twice.pressed === 'false' && !twice.picking && twice.hidden, JSON.stringify(twice));
+      // 按「可視範圍」後、模組回呼前改開直線剖面：可視範圍不能把剖面收掉
+      const swap = await page.evaluate(async () => {
+        document.getElementById('tView').click();
+        document.getElementById('tProfile').click();
+        await window.__tw3d.useViewshed();
+        await new Promise((r) => setTimeout(r, 50));
+        return { profile: window.__tw3d.profile.picking, vs: window.__tw3d.vs.picking, view: document.getElementById('tView').getAttribute('aria-pressed'), title: document.getElementById('profileTitle').textContent };
+      });
+      ok('17 按可視範圍後改開剖面，模組回來不搶回面板', swap.profile && !swap.vs && swap.view === 'false' && swap.title === '地形剖面', JSON.stringify(swap));
+      await page.click('#profileClose');
+      await page.evaluate(() => document.activeElement?.blur());
+      await page.keyboard.press('v');
+      await waitFor(page, () => window.__tw3d.vs.picking, null, 30000);
+      const a = await page.evaluate(() => ({ prof: document.getElementById('tProfile').getAttribute('aria-pressed'), view: document.getElementById('tView').getAttribute('aria-pressed') }));
+      const region = await page.getByRole('region', { name: '可視範圍', exact: true }).count();
+      const close = await page.getByRole('button', { name: '關閉 可視範圍', exact: true }).count();
+      ok('17 工具開著時「地形剖面」不按下；面板與關閉鈕名稱跟著標題', a.prof === 'false' && a.view === 'true' && region === 1 && close === 1, JSON.stringify({ ...a, region, close }));
+      await page.click('#tProfile');
+      const b = await page.evaluate(() => ({ profile: window.__tw3d.profile.picking, vs: window.__tw3d.vs.picking, prof: document.getElementById('tProfile').getAttribute('aria-pressed'), view: document.getElementById('tView').getAttribute('aria-pressed'), title: document.getElementById('profileTitle').textContent, hidden: document.getElementById('profile').hidden }));
+      await page.click('#tProfile');
+      const c = await page.evaluate(() => document.getElementById('profile').hidden);
+      ok('17 工具開著時按「地形剖面」改開直線剖面，再按一次關閉', b.profile && !b.vs && b.prof === 'true' && b.view === 'false' && b.title === '地形剖面' && !b.hidden && c, JSON.stringify({ b, closedAfter: c }));
+      const said = await page.evaluate(async () => {
+        const el = document.getElementById('cardStatus'), out = [];
+        for (let i = 0; i < 2; i++) {
+          window.__tw3d.announce('可視範圍算完了');
+          out.push(el.textContent);
+          await new Promise((r) => setTimeout(r, 200));
+          out.push(el.textContent);
+        }
+        return { out, role: el.getAttribute('role') };
+      });
+      ok('17 announce 寫進 #cardStatus，同一句再念一次會先清空', said.role === 'status' && said.out.join('|') === '|可視範圍算完了||可視範圍算完了', JSON.stringify(said));
+      ok('17 無 JS 錯誤', errors.length === 0, errors.slice(0, 3).join(' | '));
+      await ctx.close();
+    }
+
+    // 18. 導覽點介紹卡「視域」（tests-spot-view-7）：玉山主峰用資料海拔、半徑 150 km；關卡片後網址與分享仍帶 #view=（state-race-3）；
+    //     面板重繪後鍵盤焦點回到剛按的按鈕或面板標題，不掉回 body（a11y-focus-rerender）；
+    //     焦點在滑桿上按 Esc 也會關面板（tests-esc-focus-4）；海岸導覽點以地形取高度、半徑 80 km
+    {
+      const { ctx, page, errors } = await open(browser, '#spot=yushan', { reducedMotion: 'reduce' });
+      const done = (fn, arg) => waitFor(page, fn, arg, 120000);
+      await waitFor(page, () => !document.getElementById('card').hidden && !document.getElementById('cardView').hidden, null, 60000);
+      const spot = await page.evaluate(() => { const s = window.__tw3d.SPOTS.find((x) => x.id === 'yushan'); return { name: s.name, elev: s.elev }; });
+      await page.click('#cardView');
+      await waitFor(page, () => window.__tw3d.vs.on && !!document.getElementById('vsList'), null, 120000);
+      await page.evaluate(async () => { window.__vsm = (await window.__tw3d.useViewshed()).debug; });
+      await done(() => window.__vsm.run.drawn === 720 && !window.__vsm.run.anim);
+      const o = await page.evaluate(() => ({ ...window.__vsm.run.o, hash: location.hash }));
+      ok('18 導覽點卡片「視域」：玉山主峰用資料海拔、半徑 150 km', o.label === spot.name && o.ground === spot.elev && o.km === 150 && o.hash.startsWith('#view='), JSON.stringify({ o, spot }));
+      await page.click('#cardClose');
+      await page.evaluate(() => {
+        const c = navigator.clipboard || {};
+        c.writeText = async (u) => { window.__shared = u; };
+        if (!navigator.clipboard) Object.defineProperty(navigator, 'clipboard', { value: c, configurable: true });
+      });
+      await page.click('#tShare');
+      await waitFor(page, () => !!window.__shared, null, 10000);
+      const kept = await page.evaluate(() => ({ hash: location.hash, on: window.__tw3d.vs.on, card: document.getElementById('card').hidden, shared: window.__shared }));
+      ok('18 關介紹卡後網址仍是 #view=，分享帶可視範圍', kept.on && kept.card && kept.hash === o.hash && kept.shared.endsWith(`/taiwan-3d-map/${o.hash}`), JSON.stringify(kept));
+      // 鍵盤按眼高 30 m：重算期間面板內容整個換掉，算完焦點回到同一顆按鈕
+      await page.focus('[data-vs-eye="30"]');
+      await page.keyboard.press('Enter');
+      await done(() => window.__vsm.run.o.eye === 30 && window.__vsm.run.drawn === 720 && !window.__vsm.run.anim && !!document.getElementById('vsList'));
+      const f1 = await page.evaluate(() => ({ id: document.activeElement?.id, eye: document.activeElement?.dataset?.vsEye, pressed: document.activeElement?.getAttribute('aria-pressed') }));
+      ok('18 鍵盤按眼高，重算後焦點回到同一顆按鈕', f1.eye === '30' && f1.pressed === 'true', JSON.stringify(f1));
+      // 「換觀測點」：新內容沒有這顆按鈕，焦點放在面板標題
+      await page.focus('#vsAgain');
+      await page.keyboard.press('Enter');
+      await waitFor(page, () => window.__tw3d.vs.picking, null, 30000);
+      const f2 = await page.evaluate(() => document.activeElement?.id || document.activeElement?.tagName);
+      ok('18 「換觀測點」後焦點在面板標題，不掉回 body', f2 === 'profileTitle', f2);
+      // 焦點在「日照時間」滑桿：方向鍵照常調滑桿、面板不關；Esc 關掉面板
+      await page.click('#tab-layers');
+      await page.focus('#sun');
+      const v0 = await page.evaluate(() => +document.getElementById('sun').value);
+      await page.keyboard.press('ArrowRight');
+      const mid = await page.evaluate(() => ({ v: +document.getElementById('sun').value, open: !document.getElementById('profile').hidden }));
+      await page.keyboard.press('Escape');
+      const esc = await page.evaluate(() => ({ hidden: document.getElementById('profile').hidden, picking: window.__tw3d.vs.picking, focus: document.activeElement?.id }));
+      ok('18 焦點在滑桿上：方向鍵調滑桿，Esc 關面板', mid.v > v0 && mid.open && esc.hidden && !esc.picking && esc.focus === 'sun', JSON.stringify({ v0, mid, esc }));
+      // 海岸導覽點（資料海拔 1 m）：改用地形高度、半徑 80 km
+      const coast = await page.evaluate(() => { const s = window.__tw3d.SPOTS.find((x) => x.id === 'dadu_estuary'); return { name: s.name, elev: s.elev }; });
+      await page.evaluate(() => { location.hash = '#spot=dadu_estuary'; });
+      await waitFor(page, () => window.__tw3d.state.current?.id === 'dadu_estuary' && !document.getElementById('cardView').hidden, null, 60000);
+      await page.click('#cardView');
+      await done((n) => window.__tw3d.vs.on && window.__vsm.run.o.label === n && window.__vsm.run.drawn === 720 && !window.__vsm.run.anim, coast.name);
+      const oc = await page.evaluate(() => ({ ...window.__vsm.run.o }));
+      ok('18 海岸導覽點「視域」：地形取高度、半徑 80 km', oc.km === 80 && oc.ground >= 0 && Number.isFinite(oc.ground), JSON.stringify({ oc, coast }));
+      ok('18 無 JS 錯誤', errors.length === 0, errors.slice(0, 3).join(' | '));
+      await ctx.close();
+    }
+
+    // 19. 首頁指令面板搜尋得到子站的四個工具（complete-7）
+    {
+      const ctx = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+      const page = await ctx.newPage();
+      await page.goto(new URL('../', BASE).href, { waitUntil: 'load' });
+      await page.keyboard.press('Control+k');
+      await page.waitForSelector('#cmdPaletteInput', { timeout: 15000 });
+      const miss = [];
+      for (const q of ['海嘯走時', '可視範圍', '日照時數', '集水區', '洪峰', 'viewshed', 'catchment', 'tsunami']) {
+        await page.fill('#cmdPaletteInput', q);
+        const hit = await page.evaluate(() => [...document.querySelectorAll('#cmdPaletteList .cmd-item-title')].some((t) => /3D 台灣數位孿生導覽|Taiwan 3D Digital Twin/.test(t.textContent)));
+        if (!hit) miss.push(q);
+      }
+      ok('19 首頁指令面板搜尋得到台灣 3D 地景的海嘯、可視範圍、日照時數、集水區', miss.length === 0, JSON.stringify({ miss }));
       await ctx.close();
     }
 }
