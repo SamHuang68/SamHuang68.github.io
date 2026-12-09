@@ -6,11 +6,11 @@
 // 不含建物、樹木與天氣；山頂與稜線被格網平滑後略低，遠方的山與遮擋都可能被低估。
 
 let map, $, esc, fmtInt, clamp, demGrid, worldX, worldY, lonAt, latAt, elevationAt, openProfile, setProfileMessage, setProfileNote, setProfileSummary,
-  prep, toast, isMobile, setSheet, stopTour, stopOrbit, stopRide, viewPadding, vs, reduceMQ, EMPTY, compassWord, distanceKm, bearingTo, loadPeaks, SPOTS;
+  prep, toast, isMobile, setSheet, stopTour, stopOrbit, stopRide, viewPadding, vs, reduceMQ, EMPTY, compassWord, distanceKm, bearingTo, loadPeaks, SPOTS, announce;
 
 export function init(api) {
   ({ map, $, esc, fmtInt, clamp, demGrid, worldX, worldY, lonAt, latAt, elevationAt, openProfile, setProfileMessage, setProfileNote, setProfileSummary,
-    prep, toast, isMobile, setSheet, stopTour, stopOrbit, stopRide, viewPadding, vs, reduceMQ, EMPTY, compassWord, distanceKm, bearingTo, loadPeaks, SPOTS } = api);
+    prep, toast, isMobile, setSheet, stopTour, stopOrbit, stopRide, viewPadding, vs, reduceMQ, EMPTY, compassWord, distanceKm, bearingTo, loadPeaks, SPOTS, announce } = api);
 }
 
 const R_EFF = 7323e3; // 等效地球半徑（公尺）
@@ -55,7 +55,8 @@ export function sweep(F, hO, Rm) {
 }
 
 // 從觀測點到格網座標 (gx, gy)（以格為單位，可為小數）的單一條視線，半格一步。
-// hT 為目標高度；目標前 skip 公尺內不算遮擋（山頂自己的山肩）。clear > 0 表示視線高出最高的遮擋。
+// hT 為目標高度；目標前 skip 公尺內不算遮擋（山頂自己的山肩）。clear > 0 表示看得到，數值在目標處量（目標再低多少仍看得到）；
+// over 在最高遮擋處量（視線比那道稜線高多少）。
 export function sight(F, hO, gx, gy, hT, skip) {
   const { G, half, E, K } = F;
   const dx = gx - half, dy = gy - half, cells = Math.hypot(dx, dy);
@@ -71,7 +72,7 @@ export function sight(F, hO, gx, gy, hT, skip) {
     if (t > maxT) { maxT = t; block = { d, e, x, y }; }
   }
   const tT = (hT - (dist * dist) / (2 * R_EFF) - hO) / dist;
-  return { dist, tT, maxT, block, clear: block ? (tT - maxT) * dist : Infinity };
+  return { dist, tT, maxT, block, clear: block ? (tT - maxT) * dist : Infinity, over: block ? (tT - maxT) * block.d : Infinity };
 }
 
 // 面積、最遠可見陸地、各方位最遠看得到的距離，以及掃描動畫的方位排序
@@ -204,6 +205,9 @@ function stopAnim() {
   if (!run.anim) return;
   run.anim = false;
   cancelAnimationFrame(run.raf);
+  // 動畫中 upload() 讓 canvas 圖源一直播放；不暫停的話地圖每一幀都重畫、不會閒置（例如最後一段方位已畫完、時間還沒到時停下）。
+  // 下面補畫時 upload() 會再播放，兩幀後自己暫停
+  map.getSource('viewshed')?.pause();
   // 中途停下時補畫剩下的格點，畫面才不會只有半圈
   if (run.S && run.drawn < AZ_BINS) { paintCells(run.S.start[run.drawn], run.S.start[AZ_BINS]); run.drawn = AZ_BINS; upload(); }
 }
@@ -211,6 +215,8 @@ function stopAnim() {
 // ---------------------------------------------------------------- 入口
 const fmtKm = (m) => (m >= 10000 ? `${fmtInt(m / 1000)} km` : `${(m / 1000).toFixed(1)} km`);
 const eyeText = (h) => (h < 10 ? `${h.toFixed(1)} m` : `${fmtInt(h)} m`);
+// 游標讀數的預設說明：手機沒有游標，點一下地圖時瀏覽器補送的 mousemove 一樣會更新讀數
+const cursorHint = () => `${isMobile() ? '點地圖上一處' : '游標移到地圖上'}：看那裡看不看得到、被哪道稜線擋住。`;
 
 function spotTarget(id) {
   const s = SPOTS.find((x) => x.id === id);
@@ -257,10 +263,15 @@ export function runTarget(target) {
 
 // #view=yushan，或 #view=經度,緯度[,眼高,半徑]
 export function openHash(v) {
-  if (PRESETS[v]) return runPreset(v);
-  const [lon, lat, eye, km] = String(v).split(',').map(Number);
+  // 只認情境自己的鍵：constructor、__proto__ 這類原型屬性名當成無效網址
+  if (Object.hasOwn(PRESETS, v)) return runPreset(v);
+  // 空欄位當成沒給（Number('') 是 0），眼高、半徑回到預設
+  const [lon, lat, eye, km] = String(v).split(',').map((s) => (s.trim() === '' ? NaN : Number(s)));
   if (Number.isFinite(lon) && Number.isFinite(lat) && inArea(lon, lat)) {
-    return runTarget({ lon, lat, eye: Number.isFinite(eye) ? clamp(eye, 0, 1000) : undefined, km: RANGES[km] ? km : undefined });
+    // 情境改過眼高或半徑時網址寫成座標；座標和有自己經緯度的情境（101 觀景台）相同，就認回名稱與說明
+    const key = Object.keys(PRESETS).find((k) => PRESETS[k].lon != null && PRESETS[k].lon.toFixed(4) === lon.toFixed(4) && PRESETS[k].lat.toFixed(4) === lat.toFixed(4));
+    const p = key ? PRESETS[key] : {};
+    return runTarget({ label: p.label, short: p.short, note: p.note, key, lon, lat, eye: Number.isFinite(eye) ? clamp(eye, 0, 1000) : undefined, km: RANGES[km] ? km : undefined });
   }
   return startPicking();
 }
@@ -295,13 +306,18 @@ async function compute(o, frame) {
   ensureLayers();
   try {
     // 先認名稱（可能換成導覽點或百岳的座標），格網才以最後的觀測點為中心
-    const peaks = await loadPeaks().then((d) => d?.peaks || []).catch(() => []);
+    // 百岳清單讀不到時照樣算地形，但面板要說清單讀取失敗，不能寫成「看得到的百岳 0 座」
+    let peaksOk = true;
+    const peaks = await loadPeaks().then((d) => d?.peaks || []).catch((err) => { console.warn('[viewshed]', err); peaksOk = false; return []; });
     if (token !== run.token) return;
     if (!o.label) { const n = nameOf(o, peaks); if (n) Object.assign(o, n); }
-    const [F, ground0] = await Promise.all([demGrid(o.lon, o.lat, o.km, RANGES[o.km]), o.ground != null ? o.ground : elevationAt(o.lon, o.lat, 12)]);
+    // 來源海拔（名錄高度、資料海拔；null 表示讀 zoom 12）另外記住。改眼高、半徑時從它重算，不拿上一次抬高到所在格的值當起點，
+    // 結果才不會因切換的順序而不同，也和直接開同一個網址相同
+    if (!('src' in o)) o.src = Number.isFinite(o.ground) ? o.ground : null;
+    const [F, ground0] = await Promise.all([demGrid(o.lon, o.lat, o.km, RANGES[o.km]), o.src != null ? o.src : elevationAt(o.lon, o.lat, 12)]);
     if (token !== run.token) return;
     // 觀測點不低於自己那一格：格網把地面平均成 70–280 m 一格，觀測點若比所在格低，鄰格會擋住近處幾乎所有視線
-    o.ground = Math.max(0, Number.isFinite(o.ground) ? o.ground : ground0, F.E[F.half * F.G + F.half]);
+    o.ground = Math.max(0, ground0, F.E[F.half * F.G + F.half]);
     // 讓「計算中」先畫出來
     await new Promise((r) => setTimeout(r, 30));
     if (token !== run.token) return;
@@ -309,9 +325,11 @@ async function compute(o, frame) {
     const hO = o.ground + o.eye, Rm = o.km * 1000;
     const { vis, D } = sweep(F, hO, Rm);
     const S = summarize(F, vis, D, Rm);
-    run.o = o; run.F = F; run.vis = vis; run.D = D; run.S = S; run.hO = hO;
+    run.o = o; run.F = F; run.vis = vis; run.D = D; run.S = S; run.hO = hO; run.peaksOk = peaksOk;
     run.peaks = visibleTargets(peaks.map((p) => ({ name: p.name, lon: p.lon, lat: p.lat, h: p.h, rank: p.rank })), 'peak');
-    const summit = (s) => peaks.some((p) => distanceKm([s.lon, s.lat], [p.lon, p.lat]) < 1);
+    // 山頂型導覽點（1 km 內有百岳、海拔相差不到 50 m）只列在百岳，避免同一座山兩種判斷；
+    // 鞍部、湖泊、山屋（武嶺、嘉明湖、排雲山莊比旁邊的百岳低 140 m 以上）照導覽點自己的視線判斷
+    const summit = (s) => peaks.some((p) => distanceKm([s.lon, s.lat], [p.lon, p.lat]) < 1 && Math.abs(s.elev - p.h) < 50);
     run.spots = visibleTargets(SPOTS.filter((s) => s.elev > -5 && !summit(s)).map((s) => ({ name: s.short, lon: s.lon, lat: s.lat, h: Math.max(0, s.elev) + 2, id: s.id })), 'spot');
     run.ms = performance.now() - t0;
     canvas.width = F.G; canvas.height = F.G;
@@ -328,8 +346,12 @@ async function compute(o, frame) {
   } catch (err) {
     console.warn('[viewshed]', err);
     if (token !== run.token) return;
-    setProfileMessage('<div class="busy">地形資料讀取失敗，請稍後再試</div>');
+    // 面板的控制項已被換掉：給「再試一次」（同一組設定；失敗的圖磚不會留在快取）與「換觀測點」，不必先關再開工具
+    setProfileMessage('<div class="tsu-pick"><p>地形資料讀取失敗，請稍後再試</p><div class="chips"><button class="chip" type="button" id="vsRetry">再試一次</button><button class="chip" type="button" id="vsAgain">換觀測點</button></div></div>');
     $('profileStats').textContent = `${where} · 讀取失敗`;
+    $('vsRetry').addEventListener('click', () => compute(o, frame));
+    $('vsAgain').addEventListener('click', () => startPicking());
+    announce?.('可視範圍：地形資料讀取失敗，請稍後再試');
   }
 }
 
@@ -341,7 +363,7 @@ function visibleTargets(list, kind) {
     if (d < 300 || d > Rm) continue;
     const gx = worldX(p.lon, F.WORLD) - F.x0 - 0.5, gy = worldY(p.lat, F.WORLD) - F.y0 - 0.5;
     const s = sight(F, hO, gx, gy, p.h, Math.max(300, 2.5 * F.K[F.half]));
-    if (s.tT >= s.maxT) out.push({ ...p, kind, d, az: (bearingTo([o.lon, o.lat], [p.lon, p.lat]) + 360) % 360, clear: s.clear });
+    if (s.tT >= s.maxT) out.push({ ...p, kind, d, az: (bearingTo([o.lon, o.lat], [p.lon, p.lat]) + 360) % 360, over: s.over });
   }
   return out.sort((a, b) => a.d - b.d);
 }
@@ -358,6 +380,8 @@ function frameView() {
 }
 
 // ---------------------------------------------------------------- 面板
+const PEAKS_FAIL = '百岳清單讀取失敗，這次沒有列出百岳';
+
 function radarSvg() {
   const { reach } = run.S, Rm = run.o.km * 1000, R = 100, pts = [];
   // 各方位最遠看得到的距離（每 2° 取最遠一格），畫成一圈輪廓
@@ -379,8 +403,10 @@ function renderPanel() {
   const farDir = S.farI >= 0 ? compassWord((((Math.atan2((S.farI % run.F.G) - run.F.half, run.F.half - Math.floor(S.farI / run.F.G)) / RAD) + 360) % 360)) : '';
   const farPeak = run.peaks.length ? run.peaks[run.peaks.length - 1] : null;
   $('profileStats').innerHTML = `${esc(o.short || where)} · 看得到陸地 <b>${fmtInt(S.visLand)} km²</b>（範圍內 ${pct}%）${S.farI >= 0 ? ` · 最遠 <b>${fmtKm(S.far)}</b>（${farDir}）` : ''}`;
-  if (!o.note) setProfileNote(`觀測點海拔 ${fmtInt(o.ground)} m＋眼高 ${eyeText(o.eye)}。從觀測點朝四周每一格投射視線，含地球曲率與大氣折射；地形約 ${Math.round(run.F.K[run.F.half])} m 一格，不含建物、樹木與天氣，山頂與稜線被平滑後略低。`);
-  const eyeChips = [...new Set([...EYES, o.eye])].sort((a, b) => a - b).map((h) => `<button class="chip" type="button" data-vs-eye="${h}" aria-pressed="${h === o.eye}">${EYE_WORDS[h] ? `${EYE_WORDS[h]} ` : ''}${eyeText(h)}</button>`).join('');
+  // 情境自己的說明（101 觀景台 382 m）只配情境的眼高；改了眼高就先寫一般說明，情境說明接在後面，情境的眼高鈕也保留
+  const presetEye = PRESETS[o.key]?.eye, otherEye = Number.isFinite(presetEye) && o.eye !== presetEye;
+  if (!o.note || otherEye) setProfileNote(`觀測點海拔 ${fmtInt(o.ground)} m＋眼高 ${eyeText(o.eye)}。從觀測點朝四周每一格投射視線，含地球曲率與大氣折射；地形約 ${Math.round(run.F.K[run.F.half])} m 一格，不含建物、樹木與天氣，山頂與稜線被平滑後略低。${o.note || ''}`);
+  const eyeChips = [...new Set([...EYES, o.eye, presetEye].filter(Number.isFinite))].sort((a, b) => a - b).map((h) => `<button class="chip" type="button" data-vs-eye="${h}" aria-pressed="${h === o.eye}">${EYE_WORDS[h] ? `${EYE_WORDS[h]} ` : ''}${eyeText(h)}</button>`).join('');
   const kmChips = Object.keys(RANGES).map((k) => `<button class="chip" type="button" data-vs-km="${k}" aria-pressed="${+k === o.km}">${k} km</button>`).join('');
   const item = (p, i) => `<li><button type="button" class="vs-t${p.kind === 'spot' ? ' spot' : ''}" data-vs-i="${i}"><span>${esc(p.name)}</span><b>${fmtKm(p.d)}</b></button></li>`;
   const all = [...run.peaks, ...run.spots];
@@ -389,12 +415,13 @@ function renderPanel() {
     <div class="vs-side">
       <div class="vs-row" role="group" aria-label="眼高"><span class="vs-k">眼高</span>${eyeChips}</div>
       <div class="vs-row" role="group" aria-label="計算半徑"><span class="vs-k">半徑</span>${kmChips}<button class="chip vs-again" id="vsAgain" type="button">換觀測點</button></div>
-      <p class="vs-h">看得到的百岳 <b>${run.peaks.length}</b> 座${farPeak ? `，最遠 <b>${esc(farPeak.name)} ${fmtKm(farPeak.d)}</b>` : ''} · 導覽點 <b>${run.spots.length}</b> 處</p>
+      <p class="vs-h">${run.peaksOk ? `看得到的百岳 <b>${run.peaks.length}</b> 座${farPeak ? `，最遠 <b>${esc(farPeak.name)} ${fmtKm(farPeak.d)}</b>` : ''}` : PEAKS_FAIL} · 導覽點 <b>${run.spots.length}</b> 處</p>
       <ul class="vs-list" id="vsList" aria-label="看得到的百岳與導覽點，由近到遠；按一下在地圖上畫出視線">${all.map(item).join('')}</ul>
-      <p class="vs-cursor" id="vsCursor">游標移到地圖上：看那裡看不看得到、被哪道稜線擋住。</p>
+      <p class="vs-cursor" id="vsCursor">${cursorHint()}</p>
     </div>
   </div>`);
-  setProfileSummary(`${where}，眼高 ${eyeText(o.eye)}，半徑 ${o.km} km 內看得到陸地 ${fmtInt(S.visLand)} 平方公里（${pct}%）、海面 ${fmtInt(S.visSea)} 平方公里。看得到的百岳 ${run.peaks.length} 座${run.peaks.length ? `：${run.peaks.slice(0, 12).map((p) => p.name).join('、')}${run.peaks.length > 12 ? ' 等' : ''}` : ''}。`);
+  const peaksText = run.peaksOk ? `看得到的百岳 ${run.peaks.length} 座${run.peaks.length ? `：${run.peaks.slice(0, 12).map((p) => p.name).join('、')}${run.peaks.length > 12 ? ' 等' : ''}` : ''}` : PEAKS_FAIL;
+  setProfileSummary(`${where}，眼高 ${eyeText(o.eye)}，半徑 ${o.km} km 內看得到陸地 ${fmtInt(S.visLand)} 平方公里（${pct}%）、海面 ${fmtInt(S.visSea)} 平方公里。${peaksText}。`);
   const box = $('profileChart');
   box.querySelectorAll('[data-vs-eye]').forEach((b) => b.addEventListener('click', () => { if (+b.dataset.vsEye !== run.o.eye) compute({ ...run.o, eye: +b.dataset.vsEye }, false); }));
   box.querySelectorAll('[data-vs-km]').forEach((b) => b.addEventListener('click', () => { if (+b.dataset.vsKm !== run.o.km) compute({ ...run.o, km: +b.dataset.vsKm }, true); }));
@@ -411,8 +438,9 @@ function selectTarget(p, btn) {
   fxFeatures(null);
   const el = $('vsCursor');
   if (!el) return;
-  if (!run.sel) { el.textContent = '游標移到地圖上：看那裡看不看得到、被哪道稜線擋住。'; return; }
-  const margin = Number.isFinite(p.clear) ? `，視線比沿途最高的稜線高 ${fmtInt(Math.max(0, p.clear))} m` : '';
+  if (!run.sel) { el.textContent = cursorHint(); return; }
+  // 在稜線處量（over），不是目標處：稜線離觀測點很近時，目標處的數字會大好幾倍
+  const margin = Number.isFinite(p.over) ? `，視線比沿途最高的稜線高 ${fmtInt(Math.max(0, p.over))} m` : '';
   el.innerHTML = `<b>${esc(p.name)}</b>${p.kind === 'peak' ? ` ${fmtInt(p.h)} m` : ''} · ${fmtKm(p.d)} · 方位 ${Math.round(p.az)}°（${compassWord(p.az)}）${margin}`;
 }
 
