@@ -2889,7 +2889,7 @@ const travelEarlyClicks = [];
 function useTravel() {
   if (!travelImport) {
     travelTries++;
-    travelImport = import(`./travel.js?v=2.11.0${travelTries > 1 ? `&retry=${travelTries}` : ''}`).then((m) => {
+    travelImport = import(`./travel.js?v=2.11.1${travelTries > 1 ? `&retry=${travelTries}` : ''}`).then((m) => {
       m.init({ maplibregl, map, $, travel, ride, profile, beacon, cardEl, esc, pathIndex, clamp, fmtInt, isMobile, withTimeout,
         mapReady, viewPadding, relayout, distanceKm, bearingTo, compassWord, nextSunrise, computeHorizonSunrise, alpinePhysics, renderAlpineAtmoHtml, renderPathGradeHtml, clearSpot, closeCard, setPlayIcon, stopTour, stopOrbit,
         stopQuakes, closeProfile, profileForSpot, showPathProfile, setSheet, toast, announceCard, announce, GRADE_STOPS, DIF_COLORS, EMPTY });
@@ -2909,7 +2909,7 @@ let W = null, tsuImport = null, tsuTries = 0;
 function useTsunami() {
   if (!tsuImport) {
     tsuTries++;
-    tsuImport = import(`./tsunami.js?v=2.11.0${tsuTries > 1 ? `&retry=${tsuTries}` : ''}`).then((m) => {
+    tsuImport = import(`./tsunami.js?v=2.11.1${tsuTries > 1 ? `&retry=${tsuTries}` : ''}`).then((m) => {
       m.init({ map, $, esc, fmtInt, clamp, demTile, openProfile: openToolPanel, setProfileMessage, setProfileNote, setProfileSummary,
         prep: prepPanelTool, toast, announce, isMobile, setSheet, stopTour, stopOrbit, stopRide, stopQuakes, viewPadding, tsu, reduceMQ, EMPTY });
       W = m;
@@ -2967,7 +2967,7 @@ const loadPeaks = () => (travel.data.peaks ? Promise.resolve(travel.data.peaks) 
 function useViewshed() {
   if (!vsImport) {
     vsTries++;
-    vsImport = import(`./viewshed.js?v=2.11.0${vsTries > 1 ? `&retry=${vsTries}` : ''}`).then((m) => {
+    vsImport = import(`./viewshed.js?v=2.11.1${vsTries > 1 ? `&retry=${vsTries}` : ''}`).then((m) => {
       m.init({ map, $, esc, fmtInt, clamp, demGrid, worldX, worldY, lonAt, latAt, elevationAt, openProfile: openToolPanel, setProfileMessage, setProfileNote, setProfileSummary,
         prep: prepPanelTool, toast, announce, isMobile, setSheet, stopTour, stopOrbit, stopRide, viewPadding, vs, reduceMQ, EMPTY, compassWord, distanceKm, bearingTo, loadPeaks, SPOTS });
       V = m;
@@ -3001,7 +3001,7 @@ const setSeason = (k) => document.querySelector(`#seasonSeg [data-season="${k}"]
 function useSunshade() {
   if (!smImport) {
     smTries++;
-    smImport = import(`./sunshade.js?v=2.11.0${smTries > 1 ? `&retry=${smTries}` : ''}`).then((m) => {
+    smImport = import(`./sunshade.js?v=2.11.1${smTries > 1 ? `&retry=${smTries}` : ''}`).then((m) => {
       m.init({ map, $, esc, fmtInt, clamp, demGrid, worldX, worldY, lonAt, latAt, sunPosition, sunDate, state, SEASONS, setSeason,
         openProfile: openToolPanel, closeProfile, setProfileMessage, setProfileNote, setProfileSummary, prep: prepPanelTool, toast, announce, isMobile, setSheet,
         stopTour, stopOrbit, stopRide, viewPadding, sm, reduceMQ, compassWord, EMPTY });
@@ -3030,7 +3030,7 @@ let BS = null, bsImport = null, bsTries = 0;
 function useBasin() {
   if (!bsImport) {
     bsTries++;
-    bsImport = import(`./catchment.js?v=2.11.0${bsTries > 1 ? `&retry=${bsTries}` : ''}`).then((m) => {
+    bsImport = import(`./catchment.js?v=2.11.1${bsTries > 1 ? `&retry=${bsTries}` : ''}`).then((m) => {
       m.init({ map, $, esc, fmtInt, clamp, demGrid, worldX, worldY, lonAt, latAt, openProfile: openToolPanel, setProfileMessage, setProfileNote, setProfileSummary,
         prep: prepPanelTool, toast, announce, isMobile, setSheet, stopTour, stopOrbit, stopRide, viewPadding, bs, reduceMQ, EMPTY,
         // travel.js 第一次下載期間關了集水區就不起飛；下載失敗要有提示
@@ -3733,6 +3733,7 @@ state.exaggeration = +$('exag').value;
 state.sunMinutes = +$('sun').value;
 state.sea = +$('sea').value;
 state.cloud = +$('cloud').value;
+$('sunShade').checked = false; // 山影模組首屏不載入，開關以地圖狀態（未開）為準，不沿用瀏覽器還原的勾選
 $('exagOut').textContent = `${state.exaggeration.toFixed(1)}×`;
 renderChips();
 renderSpotList();

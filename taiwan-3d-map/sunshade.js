@@ -8,12 +8,12 @@
 
 let map, $, esc, fmtInt, clamp, demGrid, worldX, worldY, lonAt, latAt, sunPosition, sunDate, state, SEASONS, setSeason,
   openProfile, closeProfile, setProfileMessage, setProfileNote, setProfileSummary, prep, toast, isMobile, setSheet,
-  stopTour, stopOrbit, stopRide, viewPadding, sm, reduceMQ, compassWord, EMPTY;
+  stopTour, stopOrbit, stopRide, viewPadding, sm, reduceMQ, compassWord, EMPTY, announce;
 
 export function init(api) {
   ({ map, $, esc, fmtInt, clamp, demGrid, worldX, worldY, lonAt, latAt, sunPosition, sunDate, state, SEASONS, setSeason,
     openProfile, closeProfile, setProfileMessage, setProfileNote, setProfileSummary, prep, toast, isMobile, setSheet,
-    stopTour, stopOrbit, stopRide, viewPadding, sm, reduceMQ, compassWord, EMPTY } = api);
+    stopTour, stopOrbit, stopRide, viewPadding, sm, reduceMQ, compassWord, EMPTY, announce } = api);
 }
 
 const RAD = Math.PI / 180;
@@ -207,6 +207,7 @@ export async function setShade(on) {
   if (!on) {
     if (run.mode === 'shade') { run.mode = null; run.token++; show(false); release(); }
     hint.hidden = true;
+    hint.textContent = ''; // aria-describedby 指向它：隱藏時清空，螢幕閱讀器不會念到舊的範圍與失敗訊息
     return;
   }
   // 先檢查範圍：被拒絕時不動已開著的日照時數地圖
@@ -466,6 +467,7 @@ function stats() {
 
 function renderPanel(busy) {
   const { A, H } = run;
+  let say = '';
   const kind = (k) => `<button class="chip" type="button" data-sm-season="${k}" aria-pressed="${state.season === k}">${SEASON_WORDS[k]}</button>`;
   setProfileNote(`每 10 分鐘取一次太陽位置（整個範圍用中心點的太陽位置），沿太陽方位投影山影，含地球曲率與大氣折射；見光判斷同環景稜線。地形約 ${Math.round(A.F.K[A.F.half])} m 一格，不含建物、樹木與雲，只算直射、不算散射與雲量。`);
   const s = busy ? null : stats();
@@ -480,12 +482,14 @@ function renderPanel(busy) {
       <p class="sm-scrub" id="smScrub"></p>
     </div>
     <div class="sm-side">
-      <p class="sm-cursor" id="smCursor">游標移到地圖上：看那裡一天直射幾小時、幾點照到。</p>
+      <p class="sm-cursor" id="smCursor">${isMobile() ? '點地圖上一處' : '游標移到地圖上'}：看那裡一天直射幾小時、幾點照到。</p>
       <div id="smStrip"></div>
     </div>
   </div>`);
   // 摘要要在 setProfileMessage 之後寫：setProfileMessage 會清空摘要（同 viewshed.js）
-  if (s) setProfileSummary(`${dateText(H)}，畫面中央 ${A.half * 2} 公里見方內，陸地平均一天直射陽光 ${hm(Math.round(s.avg / 10) * 10)}，沒有山擋時為 ${hm(s.flat)}；最少 ${hm(s.min)}、最多 ${hm(s.max)}；不到 4 小時的陸地占 ${Math.round(s.low * 100)}%。${SKY_CAP}`);
+  // 算完（busy 為 false）播報一次；動畫期間不念
+  if (s) setProfileSummary(say = `${dateText(H)}，畫面中央 ${A.half * 2} 公里見方內，陸地平均一天直射陽光 ${hm(Math.round(s.avg / 10) * 10)}，沒有山擋時為 ${hm(s.flat)}；最少 ${hm(s.min)}、最多 ${hm(s.max)}；不到 4 小時的陸地占 ${Math.round(s.low * 100)}%。${SKY_CAP}`);
+  if (s && !busy) announce?.(say);
   const box = $('profileChart');
   box.querySelectorAll('[data-sm-season]').forEach((b) => b.addEventListener('click', () => { if (b.dataset.smSeason !== state.season) setSeason(b.dataset.smSeason); }));
   $('smReplay').addEventListener('click', replay);

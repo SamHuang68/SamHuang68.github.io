@@ -233,6 +233,7 @@ export function startPicking() {
   openProfile();
   $('profileTitle').textContent = '可視範圍';
   $('profileStats').textContent = '在地圖上點一下當觀測點，或選一個情境';
+  announce?.('可視範圍：在地圖上點一下當觀測點，或選一個情境。');
   setProfileNote('從觀測點朝四周每一格投射視線，含地球曲率與大氣折射；地形約 70–280 m 一格，不含建物、樹木與天氣。');
   const chips = Object.entries(PRESETS).map(([k, p]) => `<button class="chip" type="button" data-vs-preset="${k}">${esc(p.short || spotTarget(p.spot)?.short || k)}</button>`).join('');
   setProfileMessage(`<div class="tsu-pick"><div class="chips" role="group" aria-label="可視範圍情境">${chips}</div><p>也可以點地圖任一處：以地面加眼高 1.8 m、半徑 80 km 計算，算完可改眼高與半徑。百岳與導覽點的介紹卡也有「視域」。</p></div>`);
@@ -421,7 +422,9 @@ function renderPanel() {
     </div>
   </div>`);
   const peaksText = run.peaksOk ? `看得到的百岳 ${run.peaks.length} 座${run.peaks.length ? `：${run.peaks.slice(0, 12).map((p) => p.name).join('、')}${run.peaks.length > 12 ? ' 等' : ''}` : ''}` : PEAKS_FAIL;
-  setProfileSummary(`${where}，眼高 ${eyeText(o.eye)}，半徑 ${o.km} km 內看得到陸地 ${fmtInt(S.visLand)} 平方公里（${pct}%）、海面 ${fmtInt(S.visSea)} 平方公里。${peaksText}。`);
+  const say = `${where}，眼高 ${eyeText(o.eye)}，半徑 ${o.km} km 內看得到陸地 ${fmtInt(S.visLand)} 平方公里（${pct}%）、海面 ${fmtInt(S.visSea)} 平方公里。${peaksText}。`;
+  setProfileSummary(say);
+  announce?.(say);
   const box = $('profileChart');
   box.querySelectorAll('[data-vs-eye]').forEach((b) => b.addEventListener('click', () => { if (+b.dataset.vsEye !== run.o.eye) compute({ ...run.o, eye: +b.dataset.vsEye }, false); }));
   box.querySelectorAll('[data-vs-km]').forEach((b) => b.addEventListener('click', () => { if (+b.dataset.vsKm !== run.o.km) compute({ ...run.o, km: +b.dataset.vsKm }, true); }));

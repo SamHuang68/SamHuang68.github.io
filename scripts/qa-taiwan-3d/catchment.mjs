@@ -373,7 +373,12 @@ export default async function run(browser, opts) {
     await setHash(page, '#basin=121.6250,24.1390,,50');
     await basinDone(page, 121.625);
     const a = await summary(page);
-    await page.reload({ waitUntil: 'load' });
+    // 重新整理會取消舊頁面進行中的圖磚請求：WebKit 記成「due to access control checks」，Firefox 記成 NetworkError／aborted（同 travel-smoke）。
+    // 只排除舊頁面卸載期間（到新頁面開始載入為止）的這幾種訊息，新頁面自己的錯誤照算
+    const n0 = errors.length;
+    await page.reload({ waitUntil: 'commit' });
+    errors.push(...errors.splice(n0).filter((e) => !/NetworkError when attempting to fetch resource|The operation was aborted|Load failed|due to access control checks|error occured reading the Blob argument/.test(e)));
+    await page.waitForLoadState('load');
     await waitFor(page, () => window.__tw3d && window.__tw3d.map.loaded());
     await basinDone(page, 121.625);
     const b = await summary(page);
@@ -395,12 +400,16 @@ export default async function run(browser, opts) {
   {
     const { ctx, page, errors, pageErrors } = await open(browser, '#cam=121.6000,24.0000,7,0,0', { dem: true });
     // 20. 第 1 階段讀取失敗：面板留「再試一次」，恢復後重試成功（失敗的圖磚沒有留在快取裡）
+    // 開頁後 900 ms 的 go() 會再套用一次網址：太快改網址，同一個 #basin= 會算兩次，第二次把第一次的重試鈕換掉（Firefox 重現）。
+    // 實際使用時開場畫面（#veil）擋住操作到 go() 之後，所以等它收起再改網址
+    await waitFor(page, () => getComputedStyle(document.getElementById('veil')).visibility === 'hidden', null, 30000);
     await page.evaluate(() => { window.__dem = { fail: 12 }; });
     await setHash(page, '#basin=121.6250,24.1390');
     await waitFor(page, () => !!document.getElementById('bsRetry'), null, 60000);
     await grab(page);
     const f20 = await page.evaluate(() => ({ stats: document.getElementById('profileStats').textContent, S: !!window.__bsm.run.S }));
-    const warned = errors.filter((e) => /^\[basin\].*DEM 503/.test(e)).length;
+    // Firefox 的 console 文字只寫「[basin] Error」，不含錯誤訊息；Chromium、WebKit 寫「[basin] Error: DEM 503 …」
+    const warned = errors.filter((e) => /^\[basin\] (.*DEM 503|Error$)/.test(e)).length;
     await page.evaluate(() => { window.__dem = {}; });
     await page.click('#bsRetry');
     await basinDone(page, 121.625);

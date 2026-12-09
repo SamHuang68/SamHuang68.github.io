@@ -351,6 +351,7 @@ export function startPicking() {
   // 鍵盤與螢幕閱讀器沒辦法點地圖：比照可視範圍、海嘯的情境鈕，提供「以畫面中央為出口」（日照時數也以畫面中央計算）
   setProfileMessage('<div class="tsu-pick"><div class="chips" role="group" aria-label="集水區出口"><button class="chip" type="button" id="bsCenter">以畫面中央為出口</button></div><p>點一下：從那裡往上游找出所有雨水會流到這一點的範圍（集水區），量面積與最長流路，再用合理化公式估洪峰流量。點的位置會自動移到 150 m 內最大的溪流上；拉近地圖點小溪比較準。用鍵盤時先在地圖上以方向鍵移動畫面，再按「以畫面中央為出口」。</p></div>');
   $('bsCenter').addEventListener('click', () => pick(map.getCenter()));
+  announce?.('集水區：在地圖上點溪流或溝谷裡的一點當出口，或按「以畫面中央為出口」。');
 }
 
 export function pick(lngLat) {
@@ -517,7 +518,7 @@ function renderPanel() {
   const cChips = CATS.map((c, i) => `<button class="chip" type="button" data-bs-cat="${i}" aria-pressed="${i === S.cat}" title="無開發整地 ${c.c.join('–')}；整地後 ${[...new Set(c.graded)].join('–')}">${c.name}</button>`).join('');
   const dChips = DEVS.map((d, i) => `<button class="chip" type="button" data-bs-dev="${i}" aria-pressed="${i === S.dev}">${d}</button>`).join('');
   setProfileMessage(`<div class="bs">
-    <div class="bs-left">${S.truncated ? '' : pathSvg()}<p class="bs-cursor" id="bsCursor">游標移到地圖上：看那一點的上游集水面積。</p></div>
+    <div class="bs-left">${S.truncated ? '' : pathSvg()}<p class="bs-cursor" id="bsCursor">${isMobile() ? '點地圖上一處' : '游標移到地圖上'}：看那一點的上游集水面積。</p></div>
     <div class="bs-side">
       <div class="bs-row"><label class="bs-k" for="bsP">年平均雨量</label><input class="range" type="range" id="bsP" min="1000" max="5000" step="100" value="${S.P}" aria-valuetext="${fmtInt(S.P)} 毫米"><b id="bsPv">${fmtInt(S.P)} mm</b></div>
       <div class="bs-row" role="group" aria-label="重現期距"><span class="bs-k">重現期距</span>${tChips}</div>

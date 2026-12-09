@@ -422,4 +422,83 @@ export default async function run(browser, opts) {
       ok('19 首頁指令面板搜尋得到台灣 3D 地景的海嘯、可視範圍、日照時數、集水區', miss.length === 0, JSON.stringify({ miss }));
       await ctx.close();
     }
+
+    // 20. 手機卡片開著（面板沒開）：矮螢幕 320×568 工具列也不壓卡片關閉鈕；「可視範圍」跟環繞、剖面、分享一樣收起（卡片上有「視域」）
+    {
+      const { ctx, page, errors } = await open(browser, '#spot=yushan', { viewport: { width: 320, height: 568 }, mobile: true });
+      await page.waitForSelector('#card:not([hidden])');
+      await waitFor(page, () => !window.__tw3d.map.isMoving() && getComputedStyle(document.getElementById('veil')).visibility === 'hidden', null, 30000);
+      await page.waitForTimeout(500);
+      const st = await page.evaluate(() => {
+        const close = document.getElementById('cardClose'), b = close.getBoundingClientRect();
+        const e = document.elementFromPoint((b.left + b.right) / 2, (b.top + b.bottom) / 2);
+        return { toolsB: Math.round(document.querySelector('.tools').getBoundingClientRect().bottom), closeT: Math.round(b.top), closeHit: !!e && close.contains(e),
+          shown: [...document.querySelectorAll('.tools .tool')].filter((x) => x.getClientRects().length).map((x) => x.id) };
+      });
+      ok('20 手機 320×568 卡片開著：工具列不壓卡片關閉鈕、可視範圍鈕收起', st.toolsB <= st.closeT && st.closeHit && !st.shown.includes('tView') && errors.length === 0, JSON.stringify({ ...st, errors: errors.slice(0, 2) }));
+      await ctx.close();
+    }
+
+    // 21. 手機從介紹卡開「視域」：卡片被面板藏起來時，工具列的分享、匯出與右下角 ⓘ 要回來（ⓘ 不被工具列蓋住）；
+    //     可視範圍右欄放不下時在欄內捲動，清單至少兩列、游標讀數不被壓扁；標題列統計、說明列不截斷；雷達字級
+    for (const [w, h, mobile] of [[375, 812, true], [1366, 768, false]]) {
+      const { ctx, page, errors } = await open(browser, '#spot=yushan', { viewport: { width: w, height: h }, mobile });
+      await page.waitForSelector('#card:not([hidden])');
+      await waitFor(page, () => !window.__tw3d.map.isMoving());
+      await page.click('#cardView');
+      await waitFor(page, () => window.__tw3d.vs.on && !!document.getElementById('vsList'), null, 120000);
+      await page.evaluate(async () => { window.__vsm = (await window.__tw3d.useViewshed()).debug; });
+      await waitFor(page, () => !window.__vsm.run.anim && window.__vsm.run.drawn === 720, null, 60000);
+      await waitFor(page, () => !window.__tw3d.map.isMoving() && getComputedStyle(document.getElementById('veil')).visibility === 'hidden', null, 30000);
+      await page.waitForTimeout(500);
+      // 右下角來源說明在地圖第一次 idle 時才收成 ⓘ（app.js）；Chromium 的軟體繪圖較慢，要等收起來再量，否則量到的是展開中的說明框
+      await waitFor(page, () => !document.querySelector('.maplibregl-ctrl-attrib.maplibregl-compact-show'), null, 30000);
+      const st = await page.evaluate(() => {
+        const hit = (el) => { const b = el.getBoundingClientRect(), e = document.elementFromPoint((b.left + b.right) / 2, (b.top + b.bottom) / 2); return !!e && el.contains(e); };
+        const cut = (el) => el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1;
+        const T = document.querySelector('.tools'), list = document.getElementById('vsList'), cur = document.getElementById('vsCursor'), side = document.querySelector('.vs-side');
+        const svg = document.querySelector('.vs-radar'), rb = svg.getBoundingClientRect(), k = Math.min(rb.width, rb.height) / 244;
+        const px = (sel) => +(parseFloat(getComputedStyle(svg.querySelector(sel)).fontSize) * k).toFixed(1);
+        const s = { cls: ['card-open', 'profile-open'].every((c) => document.body.classList.contains(c)), list: list.clientHeight, cursor: cur.clientHeight, cursorCut: cut(cur),
+          sideScroll: getComputedStyle(side).overflowY, statsCut: cut(document.getElementById('profileStats')), noteCut: cut(document.getElementById('profileNote')),
+          axisPx: px('.vs-axis'), dirPx: px('.vs-dir'), closeHit: hit(document.getElementById('profileClose')) };
+        if (innerWidth <= 760) {
+          const ib = document.querySelector('.maplibregl-ctrl-attrib-button'), sh = document.getElementById('tShare'), shot = document.getElementById('tShot');
+          s.attribHit = hit(ib);
+          s.attribOpacity = getComputedStyle(document.querySelector('.maplibregl-ctrl-bottom-right')).opacity;
+          s.toolsB = Math.round(T.getBoundingClientRect().bottom);
+          s.attribT = Math.round(ib.getBoundingClientRect().top);
+          s.shown = !!sh.getClientRects().length && !!shot.getClientRects().length;
+          T.scrollTop = T.scrollHeight;
+          s.shareHit = hit(sh);
+          T.scrollTop = 0;
+        }
+        return s;
+      });
+      const mob = w <= 760;
+      ok(`21 ${w}×${h} 卡片開「視域」：清單 ≥ 50 px、游標讀數不壓扁不截斷、標題列與說明列完整${mob ? '、分享與 ⓘ 回來' : ''}`,
+        st.cls && st.list >= 50 && st.cursor >= 18 && !st.cursorCut && st.sideScroll === 'auto' && !st.statsCut && !st.noteCut && st.closeHit && st.axisPx >= 7 && st.dirPx >= 8 &&
+        (!mob || (st.shown && st.shareHit && st.attribHit && st.attribOpacity === '1' && st.toolsB <= st.attribT)) && errors.length === 0,
+        JSON.stringify({ ...st, errors: errors.slice(0, 2) }));
+      await ctx.close();
+    }
+
+    // 22. 橫向手機 812×375（寬度超過 760，用桌面版面）：工具列不超出畫面，14 顆都捲得到、點得到
+    {
+      const { ctx, page, errors } = await open(browser, '#cam=121,23.7,7,0,0', { viewport: { width: 812, height: 375 }, mobile: true });
+      await waitFor(page, () => !window.__tw3d.map.isMoving() && getComputedStyle(document.getElementById('veil')).visibility === 'hidden', null, 30000);
+      const st = await page.evaluate(() => {
+        const T = document.querySelector('.tools'), r = T.getBoundingClientRect(), miss = [];
+        const btns = [...T.querySelectorAll('.tool')].filter((b) => b.getClientRects().length);
+        for (const b of btns) {
+          b.scrollIntoView({ block: 'nearest' });
+          const q = b.getBoundingClientRect(), e = document.elementFromPoint((q.left + q.right) / 2, (q.top + q.bottom) / 2);
+          if (!e || !b.contains(e)) miss.push(b.id);
+        }
+        T.scrollTop = 0;
+        return { top: Math.round(r.top), bottom: Math.round(r.bottom), n: btns.length, miss };
+      });
+      ok('22 橫向手機 812×375：工具列在畫面內，14 顆都點得到', st.top >= 0 && st.bottom <= 375 && st.n === 14 && !st.miss.length && errors.length === 0, JSON.stringify({ ...st, errors: errors.slice(0, 2) }));
+      await ctx.close();
+    }
 }
