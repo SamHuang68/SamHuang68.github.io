@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>台灣 3D 地景</title>
   <meta name="description" content="在 3D 地球上飛覽台灣：即時串流衛星影像與實測地形，80 處導覽點、14 條主題路線、日照與海平面模擬、地形剖面、半世紀地震目錄與隱沒帶震源剖面，以及自行車環島、健行步道與百岳旅遊專項。">
-  <meta name="app-version" content="2.10.0">
+  <meta name="app-version" content="2.11.0">
   <meta name="theme-color" content="#0b0d10">
   <meta property="og:type" content="website">
   <meta property="og:title" content="台灣 3D 地景">
@@ -18,7 +18,7 @@
   <link rel="preconnect" href="https://tiles.openfreemap.org" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Serif+TC:wght@600;700&display=swap">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@6.14.0/dist/maplibre-gl.css">
-  <link rel="stylesheet" href="app.css?v=2.10.0">
+  <link rel="stylesheet" href="app.css?v=2.11.0">
 </head>
 <body>
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -44,6 +44,7 @@
       <symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 21s-6.5-6.2-6.5-11a6.5 6.5 0 0 1 13 0c0 4.8-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.3"/></symbol>
       <symbol id="i-skyline" viewBox="0 0 24 24"><path d="M2 19h20M3 16l4-6 3 3.5 5-7.5 6 10"/><circle cx="18.5" cy="6.5" r="2"/></symbol>
       <symbol id="i-drop" viewBox="0 0 24 24"><path d="M12 3.5c3.5 4.5 6 7.8 6 11a6 6 0 0 1-12 0c0-3.2 2.5-6.5 6-11z"/></symbol>
+      <symbol id="i-basin" viewBox="0 0 24 24"><path d="M12 21.5v-6.3M12 15.2 7.2 10M12 15.2l4.6-4.4M7.2 10 5.6 6M7.2 10l2.6-3.6M16.6 10.8l2-3.8M16.6 10.8l-2.2-4.4"/><path d="M12 21.5c-5.2-.8-9.3-5.2-8.9-10.6C3.5 6 7.4 2.6 12 2.6s8.5 3.4 8.9 8.3c.4 5.4-3.7 9.8-8.9 10.6z"/></symbol>
       <symbol id="i-wave" viewBox="0 0 24 24"><path d="M2.5 16.5c2.2 0 2.9-1.6 4.8-1.6s2.6 1.6 4.7 1.6 2.8-1.6 4.7-1.6 2.6 1.6 4.8 1.6M3 11.5c3-6.5 10.5-7.5 13.5-3-2.6-.4-4.2 1-4.2 3"/></symbol>
       <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.5 12S6 5.8 12 5.8 21.5 12 21.5 12 18 18.2 12 18.2 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/></symbol>
       <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 16V5M7 9.5 12 4.5l5 5M5 20h14"/></symbol>
@@ -335,6 +336,7 @@
     <button class="tool" id="tOrbit" type="button" title="環繞飛行 (O)" aria-label="環繞飛行" aria-pressed="false"><svg class="ic" aria-hidden="true"><use href="#i-orbit"/></svg></button>
     <button class="tool" id="tProfile" type="button" title="地形剖面與雙點通視" aria-label="地形剖面" aria-pressed="false"><svg class="ic" aria-hidden="true"><use href="#i-profile"/></svg></button>
     <button class="tool" id="tRain" type="button" title="落雨順流追蹤 (R)：點選山坡看雨水流向何處出海" aria-label="落雨順流追蹤" aria-pressed="false"><svg class="ic" aria-hidden="true"><use href="#i-drop"/></svg></button>
+    <button class="tool" id="tBasin" type="button" title="集水區與洪峰流量 (W)：點溪流上一點，看上游集水區、集流時間與洪峰流量" aria-label="集水區與洪峰流量" aria-pressed="false"><svg class="ic" aria-hidden="true"><use href="#i-basin"/></svg></button>
     <button class="tool" id="tWave" type="button" title="海嘯走時模擬 (T)：點海上當震源，看海嘯波前何時抵達各港口" aria-label="海嘯走時模擬" aria-pressed="false"><svg class="ic" aria-hidden="true"><use href="#i-wave"/></svg></button>
     <button class="tool" id="tView" type="button" title="可視範圍 (V)：點一個地方，看從那裡看得到哪裡、看得到哪些百岳" aria-label="可視範圍" aria-pressed="false"><svg class="ic" aria-hidden="true"><use href="#i-eye"/></svg></button>
     <button class="tool" id="tShot" type="button" title="匯出畫面" aria-label="匯出目前畫面為圖片"><svg class="ic" aria-hidden="true"><use href="#i-camera"/></svg></button>
@@ -410,6 +412,7 @@
       <li><b>海嘯走時模擬</b>：快捷鍵 T。以 Terrarium 水深（zoom 6，約 2.2 km 一格，東經 112.5–129.4°、北緯 16.6–27.1°）在瀏覽器裡用惠更斯原理找最快路徑，波速取長波速度 √(g·h)，與美國太平洋海嘯警報中心作業用的 TTT 走時軟體同一原理（Wessel, 2009）。沿岸最淺以 10 m 計波速。只算第一波理論到達時間，不算浪高、溢淹，也不判斷地震會不會引發海嘯；實際到達常比理論略晚。2024 年 4 月 3 日花蓮外海地震可對照日本氣象廳在與那國島的實測。實際警報以中央氣象署為準。</li>
       <li><b>可視範圍</b>：快捷鍵 V，百岳與導覽點介紹卡的「視域」也可開啟。以 Terrarium 地形（半徑 30／80／150 km 分別用 zoom 11／10／9，約 70／140／280 m 一格）在瀏覽器裡從觀測點朝範圍邊界每一格投射視線，沿途記住最大仰角，判斷每一格看不看得到（放射掃描法）；含地球曲率與大氣折射（等效地球半徑 7,323 km）。百岳與導覽點另以真實高度各拉一條視線判斷。不含建物、樹木、天氣與能見度；格網會把山頂與稜線平滑得略低，結果僅供參考。</li>
       <li><b>山影與日照時數</b>：「圖層與模擬」→「日照時間」下方的「真實山影」與「日照時數地圖」。以 Terrarium 地形（畫面中央半邊 5–40 km 的方格，手機最多 30 km，外加 25 km 遮擋邊界；半邊 25 km 以內（手機 12 km）用 zoom 11，約 70 m 一格，否則 zoom 10，約 140 m）在瀏覽器裡沿太陽方位逐格傳遞陰影高度（line sweep），含地球曲率與大氣折射（等效地球半徑 7,323 km）。太陽上緣的視仰角（幾何仰角加 Sæmundsson 大氣折射，再加日面半徑 0.267°）高於地形、且高過平地日出門檻（−0.833°，加上山高造成的地平線下沉）才算照得到，平地上與日出、日落一致。日照時數於台灣時間 04:30–19:00 每 10 分鐘取一個太陽位置（共 87 個），整個範圍用中心點的太陽位置，範圍邊緣的日出、日落時刻最多差約 2 分鐘；太陽仰角很低時，25 km 以外的山不算遮擋。只算直射，不含建物、樹木、雲量與散射；結果僅供參考。</li>
+      <li><b>集水區與洪峰流量</b>：快捷鍵 W。以 Terrarium 地形（先用 zoom 12、半邊 8 km，約 35 m 一格；集水區碰到邊界就改 zoom 10、半邊 40 km，再改 zoom 9、半邊 130 km）在瀏覽器裡填窪（Priority-Flood，Barnes 等 2014）後以 D8 最陡下降決定流向，點選點吸附到 150 m 內最大的溪流格（上游通到格網邊界的優先），往上游找出集水區、面積與最長流路；換較粗的格網時，出口改選與上一層集水區重疊最多（重疊÷聯集最大）的格。集流時間、降雨強度與洪峰流量依水土保持技術規範（114 年 5 月 7 日版）：第 19 條集流時間（漫地流 300 m、流速 0.3–0.6 m/s，河道用芮哈公式）、第 16 條無因次降雨強度公式（年平均降雨量由使用者輸入）、第 18 條逕流係數表（集水區狀況由使用者選，預設依平均坡度簡化預選）、第 17 條合理化公式（只用於 1,000 公頃以內）。不含人工排水、涵管、水庫操作與土地利用；平地的河道有堤防、排水靠渠道，集水區平均坡度不到 5% 時面板會提醒範圍可能不準。結果只供學習與量級參考，不能取代水土保持計畫或水利設計。</li>
       <li><b>繪圖引擎</b>：MapLibre GL JS 6.14（BSD-3-Clause）。</li>
     </ul>
     <form method="dialog"><button class="btn" type="submit">關閉</button></form>
@@ -421,6 +424,6 @@
 
   <noscript><p class="noscript">這個頁面需要 JavaScript 與 WebGL。也可改看<a href="classic.html">舊版介面</a>。</p></noscript>
 
-  <script type="module" src="app.js?v=2.10.0"></script>
+  <script type="module" src="app.js?v=2.11.0"></script>
 </body>
 </html>

@@ -1405,6 +1405,7 @@ const tsu = { picking: false, on: false };
 // 可視範圍：picking＝等著點觀測點，on＝畫面上有一次計算結果（程式在 viewshed.js）
 const vs = { picking: false, on: false };
 const sm = { shade: false, on: false }; // 山影開關；on＝日照時數地圖開著
+const bs = { picking: false, on: false }; // 集水區：picking＝等點選、on＝結果開著
 
 // 地震目錄開著時，直線剖面加高並多畫一層震源深度
 function syncProfileDepth() {
@@ -1447,9 +1448,11 @@ function stopPicking() {
   rain.picking = false;
   tsu.picking = false;
   vs.picking = false;
+  bs.picking = false;
   $('tRain')?.setAttribute('aria-pressed', 'false');
   $('tWave')?.setAttribute('aria-pressed', String(tsu.on));
   $('tView')?.setAttribute('aria-pressed', String(vs.on));
+  $('tBasin')?.setAttribute('aria-pressed', String(bs.on));
   document.body.classList.remove('map-cursor-pick');
 }
 
@@ -2844,7 +2847,7 @@ const travelEarlyClicks = [];
 function useTravel() {
   if (!travelImport) {
     travelTries++;
-    travelImport = import(`./travel.js?v=2.10.0${travelTries > 1 ? `&retry=${travelTries}` : ''}`).then((m) => {
+    travelImport = import(`./travel.js?v=2.11.0${travelTries > 1 ? `&retry=${travelTries}` : ''}`).then((m) => {
       m.init({ maplibregl, map, $, travel, ride, profile, beacon, cardEl, esc, pathIndex, clamp, fmtInt, isMobile, withTimeout,
         mapReady, viewPadding, relayout, distanceKm, bearingTo, compassWord, nextSunrise, computeHorizonSunrise, alpinePhysics, renderAlpineAtmoHtml, renderPathGradeHtml, clearSpot, closeCard, setPlayIcon, stopTour, stopOrbit,
         stopQuakes, closeProfile, profileForSpot, showPathProfile, setSheet, toast, announceCard, GRADE_STOPS, DIF_COLORS, EMPTY });
@@ -2862,7 +2865,7 @@ let W = null, tsuImport = null, tsuTries = 0;
 function useTsunami() {
   if (!tsuImport) {
     tsuTries++;
-    tsuImport = import(`./tsunami.js?v=2.10.0${tsuTries > 1 ? `&retry=${tsuTries}` : ''}`).then((m) => {
+    tsuImport = import(`./tsunami.js?v=2.11.0${tsuTries > 1 ? `&retry=${tsuTries}` : ''}`).then((m) => {
       m.init({ map, $, esc, fmtInt, clamp, demTile, openProfile, setProfileMessage, setProfileNote, setProfileSummary,
         prep: prepPanelTool, toast, isMobile, setSheet, stopTour, stopOrbit, stopRide, stopQuakes, viewPadding, tsu, reduceMQ, EMPTY });
       W = m;
@@ -2873,7 +2876,7 @@ function useTsunami() {
   return tsuImport;
 }
 
-// 海嘯模擬、可視範圍與日照時數地圖借用剖面面板：先收掉直線剖面、震源剖面、落雨與這三個工具，視窗縮放時才不會重畫舊剖面
+// 海嘯模擬、可視範圍、日照時數地圖與集水區借用剖面面板：先收掉直線剖面、震源剖面、落雨與這幾個工具，視窗縮放時才不會重畫舊剖面
 function prepPanelTool() {
   profile.picking = false;
   profile.pts = [];
@@ -2913,7 +2916,7 @@ const loadPeaks = () => (travel.data.peaks ? Promise.resolve(travel.data.peaks) 
 function useViewshed() {
   if (!vsImport) {
     vsTries++;
-    vsImport = import(`./viewshed.js?v=2.10.0${vsTries > 1 ? `&retry=${vsTries}` : ''}`).then((m) => {
+    vsImport = import(`./viewshed.js?v=2.11.0${vsTries > 1 ? `&retry=${vsTries}` : ''}`).then((m) => {
       m.init({ map, $, esc, fmtInt, clamp, demGrid, worldX, worldY, lonAt, latAt, elevationAt, openProfile, setProfileMessage, setProfileNote, setProfileSummary,
         prep: prepPanelTool, toast, isMobile, setSheet, stopTour, stopOrbit, stopRide, viewPadding, vs, reduceMQ, EMPTY, compassWord, distanceKm, bearingTo, loadPeaks, SPOTS });
       V = m;
@@ -2947,7 +2950,7 @@ const setSeason = (k) => document.querySelector(`#seasonSeg [data-season="${k}"]
 function useSunshade() {
   if (!smImport) {
     smTries++;
-    smImport = import(`./sunshade.js?v=2.10.0${smTries > 1 ? `&retry=${smTries}` : ''}`).then((m) => {
+    smImport = import(`./sunshade.js?v=2.11.0${smTries > 1 ? `&retry=${smTries}` : ''}`).then((m) => {
       m.init({ map, $, esc, fmtInt, clamp, demGrid, worldX, worldY, lonAt, latAt, sunPosition, sunDate, state, SEASONS, setSeason,
         openProfile, closeProfile, setProfileMessage, setProfileNote, setProfileSummary, prep: prepPanelTool, toast, isMobile, setSheet,
         stopTour, stopOrbit, stopRide, viewPadding, sm, reduceMQ, compassWord, EMPTY });
@@ -2971,11 +2974,45 @@ function openSunMap(fn) {
   });
 }
 
-// 借用剖面面板的工具（海嘯模擬、可視範圍、日照時數地圖）一起收掉
+// ---------------------------------------------------------------- 集水區與洪峰流量（程式在 catchment.js，第一次用到時才載入）
+let BS = null, bsImport = null, bsTries = 0;
+function useBasin() {
+  if (!bsImport) {
+    bsTries++;
+    bsImport = import(`./catchment.js?v=2.11.0${bsTries > 1 ? `&retry=${bsTries}` : ''}`).then((m) => {
+      m.init({ map, $, esc, fmtInt, clamp, demGrid, worldX, worldY, lonAt, latAt, openProfile, setProfileMessage, setProfileNote, setProfileSummary,
+        prep: prepPanelTool, toast, isMobile, setSheet, stopTour, stopOrbit, stopRide, viewPadding, bs, reduceMQ, EMPTY,
+        startCustomRide: (opts) => useTravel().then((t) => t.startCustomRide(opts)) });
+      BS = m;
+      return m;
+    });
+    bsImport.catch(() => { bsImport = null; });
+  }
+  return bsImport;
+}
+
+function clearBasin() {
+  BS?.clear();
+  bs.picking = false;
+  bs.on = false;
+  $('tBasin')?.setAttribute('aria-pressed', 'false');
+}
+
+function openBasin(fn) {
+  $('tBasin').setAttribute('aria-pressed', 'true');
+  return useBasin().then(fn, (err) => {
+    console.warn('[basin]', err);
+    $('tBasin').setAttribute('aria-pressed', String(bs.on));
+    toast('集水區工具載入失敗，請稍後再試');
+  });
+}
+
+// 借用剖面面板的工具（海嘯模擬、可視範圍、日照時數地圖、集水區）一起收掉
 function clearPanelTools() {
   clearTsunami();
   clearViewshed();
   clearSunMap();
+  clearBasin();
 }
 
 // 模組還沒載入時不會有旅遊選取或騎乘，這些動作直接略過
@@ -3185,6 +3222,7 @@ function shareUrl() {
   if (tsu.on && location.hash.startsWith('#tsunami=')) return base + location.hash;
   if (vs.on && location.hash.startsWith('#view=')) return base + location.hash;
   if (sm.on && location.hash.startsWith('#sunmap=')) return base + location.hash;
+  if (bs.on && location.hash.startsWith('#basin=')) return base + location.hash;
   if (profile.section && !profileEl.hidden) return `${base}#section=${profile.section}`;
   if (state.current) return `${base}#spot=${state.current.id}`;
   if (travel.sel) return `${base}${T.travelHash()}`;
@@ -3406,6 +3444,7 @@ function bindUI() {
   $('tRain').addEventListener('click', () => (rain.picking ? closeProfile() : startRainPicking()));
   $('tWave').addEventListener('click', () => (tsu.picking || tsu.on ? closeProfile() : openTsunami((m) => m.startPicking())));
   $('tView').addEventListener('click', () => (vs.picking || vs.on ? closeProfile() : openViewshed((m) => m.startPicking())));
+  $('tBasin').addEventListener('click', () => (bs.picking || bs.on ? closeProfile() : openBasin((m) => m.startPicking())));
   $('tShot').addEventListener('click', exportShot);
   $('tShare').addEventListener('click', share);
   $('tFull').addEventListener('click', () => {
@@ -3488,6 +3527,7 @@ function bindUI() {
     else if (k === 'r') $('tRain').click();
     else if (k === 't') $('tWave').click();
     else if (k === 'v') $('tView').click();
+    else if (k === 'w') $('tBasin').click();
     else if (k === 'f') $('tFull').click();
   });
 
@@ -3520,7 +3560,9 @@ function bindMap() {
   map.on('click', (e) => {
     if (tsu.picking) { W?.pick(e.lngLat); return; }
     if (vs.picking) { V?.pick(e.lngLat); return; }
+    if (bs.picking) { BS?.pick(e.lngLat); return; }
     if (sm.on) SM?.hover(e.lngLat); // 手機沒有游標：點一下讀日照時數，不擋原本的點選
+    if (bs.on) BS?.hover(e.lngLat); // 同上：點一下讀上游集水面積
     if (rain.picking) { traceRaindrop(e.lngLat); return; }
     if (profile.picking) { pickPoint(e.lngLat); return; }
     const pad = isMobile() ? 14 : 6;
@@ -3554,7 +3596,7 @@ function bindMap() {
     map.on('mouseenter', layer, () => { if (!profile.picking) map.getCanvas().style.cursor = 'pointer'; });
     map.on('mouseleave', layer, () => { if (hoverId === null) map.getCanvas().style.cursor = ''; });
   }
-  map.on('mousemove', (e) => { updateHudPos(e.lngLat); if (tsu.on) W?.hover(e.lngLat); if (vs.on) V?.hover(e.lngLat); if (sm.on) SM?.hover(e.lngLat); });
+  map.on('mousemove', (e) => { updateHudPos(e.lngLat); if (tsu.on) W?.hover(e.lngLat); if (vs.on) V?.hover(e.lngLat); if (sm.on) SM?.hover(e.lngLat); if (bs.on) BS?.hover(e.lngLat); });
   map.on('moveend', () => SM?.onMove());
   map.on('move', updateHudCam);
 
@@ -3593,6 +3635,11 @@ function applyHash() {
   if (h.has('sunmap')) {
     const v = h.get('sunmap');
     openSunMap((m) => m.openHash(v));
+    return true;
+  }
+  if (h.has('basin')) {
+    const v = h.get('basin');
+    openBasin((m) => m.openHash(v));
     return true;
   }
   if (h.has('bike')) {
@@ -3659,4 +3706,4 @@ map.on('load', () => {
 addEventListener('hashchange', () => applyHash());
 
 // 方便除錯：在 console 存取 map
-window.__tw3d = { map, state, tour, quake, profile, rain, tsu, useTsunami, vs, useViewshed, sm, useSunshade, travel, ride, SPOTS, TOURS, elevationAt, sunPosition, nextSunrise, computeHorizonSunrise, computeSolarEnvelope, computeSeismogenicMetrics, alpinePhysics, analyzePathGrades, computeLineOfSight, openSkyline, traceRaindrop, importGpxText, demFixes };
+window.__tw3d = { map, state, tour, quake, profile, rain, tsu, useTsunami, vs, useViewshed, sm, useSunshade, bs, useBasin, travel, ride, SPOTS, TOURS, elevationAt, sunPosition, nextSunrise, computeHorizonSunrise, computeSolarEnvelope, computeSeismogenicMetrics, alpinePhysics, analyzePathGrades, computeLineOfSight, openSkyline, traceRaindrop, importGpxText, demFixes };
