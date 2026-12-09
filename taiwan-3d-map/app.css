@@ -497,7 +497,7 @@ body.profile-open .player { bottom: calc(var(--gap) + var(--profile-h) + 36px + 
 /* 開啟地震目錄時，剖面多一層「地底下」的震源分布 */
 :root { --profile-h: 212px; }
 body.profile-deep { --profile-h: max(212px, min(344px, 50vh)); }
-body.profile-tsu, body.profile-vs { --profile-h: max(212px, min(290px, 44vh)); }
+body.profile-tsu, body.profile-vs, body.profile-sm { --profile-h: max(212px, min(290px, 44vh)); }
 .profile-note { margin: 2px 16px 0; font-size: 12px; line-height: 1.45; color: var(--text-dim); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 /* 海嘯走時模擬：借用剖面面板 */
 .tsu-pick { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: center; gap: 8px; padding: 0 4px; }
@@ -550,6 +550,22 @@ body.profile-tsu, body.profile-vs { --profile-h: max(212px, min(290px, 44vh)); }
 .vs-cursor { margin: 0; font-size: 11.5px; color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .vs-cursor b { color: var(--text); font-weight: 600; }
 @media (max-width: 760px) { .vs { gap: 8px; } .vs-radar { max-width: 36%; } .vs-cursor { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; } }
+/* 日照時數地圖（sunshade.js）：借用剖面面板，左邊色階與日期、右邊游標讀數與一天的見光時段 */
+.sm { display: flex; gap: 18px; height: 100%; min-height: 0; }
+.sm-side { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; min-height: 0; }
+.sm-legend { display: grid; gap: 3px; }
+.sm-bar { height: 10px; border-radius: 5px; background: linear-gradient(90deg, rgb(40, 20, 78) 0%, rgb(76, 48, 148) 21.4%, rgb(44, 124, 184) 42.9%, rgb(48, 170, 150) 57.1%, rgb(150, 204, 92) 71.4%, rgb(246, 214, 84) 85.7%, rgb(255, 240, 176) 100%); }
+.sm-ticks { display: flex; justify-content: space-between; font: 10.5px var(--mono); color: var(--text-faint); font-variant-numeric: tabular-nums; }
+.sm-unit { font-size: 11px; color: var(--text-faint); }
+.sm-scrub { margin: 0; min-height: 1.3em; font-size: 11.5px; color: var(--text-dim); }
+.sm-cursor { margin: 0; font-size: 12px; line-height: 1.5; color: var(--text-dim); }
+.sm-cursor b { color: var(--text); font-weight: 600; }
+.sm-strip { display: block; width: 100%; height: auto; max-height: 64px; }
+.sm-lit { fill: #ffd76a; }
+.sm-open { fill: rgba(255, 255, 255, .26); }
+.sm-tick { stroke: rgba(255, 255, 255, .12); }
+.sm-axis { font: 9px var(--mono); fill: var(--text-faint); }
+@media (max-width: 760px) { .sm { flex-direction: column; gap: 6px; overflow-y: auto; } .sm-side { flex: none; } }
 .profile-chart .crust { fill: rgba(255, 255, 255, .025); stroke: rgba(255, 255, 255, .07); }
 .profile-chart .panel-label { font-size: 11px; font-weight: 600; fill: var(--text-dim); letter-spacing: .04em; }
 .profile-chart .hypo { stroke: rgba(8, 10, 14, .8); stroke-width: .6; }

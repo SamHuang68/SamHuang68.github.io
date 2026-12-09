@@ -5,16 +5,15 @@
 // 地形是 Terrarium 圖磚：半徑 30／80／150 km 分別用 zoom 11／10／9（約 70／140／280 m 一格），
 // 不含建物、樹木與天氣；山頂與稜線被格網平滑後略低，遠方的山與遮擋都可能被低估。
 
-let map, $, esc, fmtInt, clamp, demTile, elevationAt, openProfile, setProfileMessage, setProfileNote, setProfileSummary,
+let map, $, esc, fmtInt, clamp, demGrid, worldX, worldY, lonAt, latAt, elevationAt, openProfile, setProfileMessage, setProfileNote, setProfileSummary,
   prep, toast, isMobile, setSheet, stopTour, stopOrbit, stopRide, viewPadding, vs, reduceMQ, EMPTY, compassWord, distanceKm, bearingTo, loadPeaks, SPOTS;
 
 export function init(api) {
-  ({ map, $, esc, fmtInt, clamp, demTile, elevationAt, openProfile, setProfileMessage, setProfileNote, setProfileSummary,
+  ({ map, $, esc, fmtInt, clamp, demGrid, worldX, worldY, lonAt, latAt, elevationAt, openProfile, setProfileMessage, setProfileNote, setProfileSummary,
     prep, toast, isMobile, setSheet, stopTour, stopOrbit, stopRide, viewPadding, vs, reduceMQ, EMPTY, compassWord, distanceKm, bearingTo, loadPeaks, SPOTS } = api);
 }
 
 const R_EFF = 7323e3; // 等效地球半徑（公尺）
-const R_MERC = 6378137; // 網路麥卡托的地球半徑
 const RAD = Math.PI / 180;
 const EYES = [1.8, 30, 120];
 const EYE_WORDS = { 1.8: '站著', 30: '十層樓', 120: '無人機' };
@@ -28,39 +27,6 @@ const PRESETS = {
   t101: { label: '台北 101 觀景台', short: '101 觀景台', lon: 121.5645, lat: 25.034, eye: 382, km: 80, note: '89 樓室內觀景台離地約 382 m。地形資料不含建物，周圍大樓的遮擋沒有算進去。' },
 };
 const inArea = (lon, lat) => lon > 118 && lon < 124 && lat > 20.5 && lat < 27;
-
-// ---------------------------------------------------------------- 麥卡托格網
-const worldX = (lon, WORLD) => ((lon + 180) / 360) * WORLD;
-const worldY = (lat, WORLD) => { const s = Math.sin(lat * RAD); return (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * WORLD; };
-const lonAt = (x, WORLD) => (x / WORLD) * 360 - 180;
-const latAt = (y, WORLD) => Math.atan(Math.sinh(Math.PI * (1 - (2 * y) / WORLD))) / RAD;
-
-// 以觀測點所在格為中心、邊長 2·half+1 的方格；E 為各格高程，K 為各列每格公尺數（麥卡托的比例尺隨緯度變）
-async function loadField(o) {
-  const z = RANGES[o.km], WORLD = 256 * 2 ** z;
-  const ox = worldX(o.lon, WORLD), oy = worldY(o.lat, WORLD);
-  const k0 = (2 * Math.PI * R_MERC * Math.cos(o.lat * RAD)) / WORLD;
-  const half = Math.ceil((o.km * 1000) / k0) + 2, G = 2 * half + 1;
-  const x0 = Math.floor(ox) - half, y0 = Math.floor(oy) - half;
-  const jobs = [];
-  for (let ty = Math.floor(y0 / 256); ty <= Math.floor((y0 + G - 1) / 256); ty++) {
-    for (let tx = Math.floor(x0 / 256); tx <= Math.floor((x0 + G - 1) / 256); tx++) jobs.push(demTile(z, tx, ty).then((t) => ({ tx, ty, t })));
-  }
-  const tiles = await Promise.all(jobs);
-  const E = new Float32Array(G * G);
-  for (const { tx, ty, t } of tiles) {
-    if (t.size !== 256) throw new Error(`地形圖磚大小 ${t.size}`);
-    const gx0 = Math.max(0, tx * 256 - x0), gx1 = Math.min(G, (tx + 1) * 256 - x0);
-    const gy0 = Math.max(0, ty * 256 - y0), gy1 = Math.min(G, (ty + 1) * 256 - y0);
-    for (let gy = gy0; gy < gy1; gy++) {
-      const src = (gy + y0 - ty * 256) * 256 - tx * 256 + x0;
-      for (let gx = gx0; gx < gx1; gx++) E[gy * G + gx] = t.h[src + gx];
-    }
-  }
-  const K = new Float32Array(G);
-  for (let j = 0; j < G; j++) K[j] = (2 * Math.PI * R_MERC * Math.cos(latAt(y0 + j + 0.5, WORLD) * RAD)) / WORLD;
-  return { z, WORLD, G, half, x0, y0, E, K };
-}
 
 // 放射掃描：vis 0＝範圍外、1＝看不到、2＝看得到；D 為各格到觀測點的距離（公尺）。
 // 朝邊界每一格各投一條視線，相鄰兩條在任一行（列）相差不到一格，所以方格內每一格都至少被一條視線經過；
@@ -332,7 +298,7 @@ async function compute(o, frame) {
     const peaks = await loadPeaks().then((d) => d?.peaks || []).catch(() => []);
     if (token !== run.token) return;
     if (!o.label) { const n = nameOf(o, peaks); if (n) Object.assign(o, n); }
-    const [F, ground0] = await Promise.all([loadField(o), o.ground != null ? o.ground : elevationAt(o.lon, o.lat, 12)]);
+    const [F, ground0] = await Promise.all([demGrid(o.lon, o.lat, o.km, RANGES[o.km]), o.ground != null ? o.ground : elevationAt(o.lon, o.lat, 12)]);
     if (token !== run.token) return;
     // 觀測點不低於自己那一格：格網把地面平均成 70–280 m 一格，觀測點若比所在格低，鄰格會擋住近處幾乎所有視線
     o.ground = Math.max(0, Number.isFinite(o.ground) ? o.ground : ground0, F.E[F.half * F.G + F.half]);
@@ -481,4 +447,4 @@ export function clear() {
 }
 
 // 測試與除錯用
-export const debug = { run, PRESETS, RANGES, EYES, sweep, sight, loadField, get canvas() { return canvas; } };
+export const debug = { run, PRESETS, RANGES, EYES, sweep, sight, get canvas() { return canvas; } };
