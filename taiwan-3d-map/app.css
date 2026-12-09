@@ -440,8 +440,8 @@ body.panel-collapsed .panel-toggle { left: var(--gap); }
 .tool { width: 38px; height: 38px; display: grid; place-items: center; border: 0; border-radius: 10px; background: none; color: var(--text-dim); position: relative; }
 .tool:hover { color: var(--text); background: rgba(255, 255, 255, .07); }
 .tool[aria-pressed="true"] { color: var(--accent); background: rgba(233, 180, 76, .12); }
-.tool:nth-child(2), .tool:nth-child(5), .tool:nth-child(9) { margin-top: 5px; }
-.tool:nth-child(2)::before, .tool:nth-child(5)::before, .tool:nth-child(9)::before { content: ""; position: absolute; top: -3px; left: 9px; right: 9px; height: 1px; background: var(--line); }
+.tool:nth-child(2), .tool:nth-child(5), .tool:nth-child(11) { margin-top: 5px; }
+.tool:nth-child(2)::before, .tool:nth-child(5)::before, .tool:nth-child(11)::before { content: ""; position: absolute; top: -3px; left: 9px; right: 9px; height: 1px; background: var(--line); }
 .compass .ic { transition: transform .15s linear; }
 
 /* ---------- 路線播放器 ---------- */
@@ -497,7 +497,7 @@ body.profile-open .player { bottom: calc(var(--gap) + var(--profile-h) + 36px + 
 /* 開啟地震目錄時，剖面多一層「地底下」的震源分布 */
 :root { --profile-h: 212px; }
 body.profile-deep { --profile-h: max(212px, min(344px, 50vh)); }
-body.profile-tsu { --profile-h: max(212px, min(290px, 44vh)); }
+body.profile-tsu, body.profile-vs { --profile-h: max(212px, min(290px, 44vh)); }
 .profile-note { margin: 2px 16px 0; font-size: 12px; line-height: 1.45; color: var(--text-dim); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 /* 海嘯走時模擬：借用剖面面板 */
 .tsu-pick { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: center; gap: 8px; padding: 0 4px; }
@@ -524,6 +524,32 @@ body.profile-tsu { --profile-h: max(212px, min(290px, 44vh)); }
 .tsu-cursor { margin: 0; font-size: 11.5px; color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tsu-cursor b { color: var(--text); font-weight: 600; }
 @media (prefers-reduced-motion: reduce) { .tsu-list li { transition: none; } }
+/* 可視範圍：左邊雷達圖（各方位最遠看得到的距離），右邊眼高、半徑與看得到的百岳 */
+.vs { display: flex; gap: 14px; height: 100%; min-height: 0; }
+.vs-radar { flex: none; width: auto !important; height: 100% !important; aspect-ratio: 1; max-width: 42%; }
+.vs-ring { fill: none; stroke: rgba(255, 255, 255, .1); }
+.vs-axis { font: 8.5px var(--mono); fill: var(--text-faint); }
+.vs-dir { font: 600 10px var(--mono); fill: var(--text-dim); }
+.vs-reach { fill: rgba(255, 205, 96, .24); stroke: #ffd76a; stroke-width: 1.4; stroke-linejoin: round; }
+.vs-dot { fill: #fff3c4; }
+.vs-me { fill: #fff; stroke: var(--accent); stroke-width: 2; }
+.vs-side { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 5px; min-height: 0; }
+.vs-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.vs-row .chip { padding-block: 3px; }
+.vs-k { font-size: 11.5px; color: var(--text-faint); margin-right: 2px; }
+.vs-again { margin-left: auto; }
+.vs-h { margin: 2px 0 0; font-size: 12px; color: var(--text-dim); }
+.vs-h b { color: var(--text); font-weight: 600; }
+.vs-list { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 6px; overflow-y: auto; min-height: 0; flex: 1; align-content: flex-start; }
+.vs-t { display: inline-flex; align-items: baseline; gap: 5px; padding: 2px 8px; border: 1px solid rgba(255, 215, 106, .35); border-radius: 999px; background: rgba(255, 215, 106, .07); font: inherit; font-size: 12px; color: var(--text); cursor: pointer; }
+.vs-t::before { content: "▲"; font-size: 8px; color: #ffd76a; align-self: center; }
+.vs-t.spot { border-color: var(--line); background: none; color: var(--text-dim); }
+.vs-t.spot::before { content: "●"; color: var(--text-faint); }
+.vs-t b { font: 600 11.5px var(--mono); color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.vs-t:hover, .vs-t[aria-pressed="true"] { border-color: #ffd76a; background: rgba(255, 215, 106, .18); color: var(--text); }
+.vs-cursor { margin: 0; font-size: 11.5px; color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vs-cursor b { color: var(--text); font-weight: 600; }
+@media (max-width: 760px) { .vs { gap: 8px; } .vs-radar { max-width: 36%; } .vs-cursor { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; } }
 .profile-chart .crust { fill: rgba(255, 255, 255, .025); stroke: rgba(255, 255, 255, .07); }
 .profile-chart .panel-label { font-size: 11px; font-weight: 600; fill: var(--text-dim); letter-spacing: .04em; }
 .profile-chart .hypo { stroke: rgba(8, 10, 14, .8); stroke-width: .6; }
@@ -622,8 +648,8 @@ body:not(.panel-collapsed) .maplibregl-ctrl-bottom-right { left: calc(var(--inse
   .tools { top: 66px; transform: none; right: var(--gap); padding: 3px; }
   .tool { width: 36px; height: 36px; }
   #tZoomIn, #tZoomOut, #tFull { display: none; }
-  .tool:nth-child(5), .tool:nth-child(9) { margin-top: 0; }
-  .tool:nth-child(5)::before, .tool:nth-child(9)::before { display: none; }
+  .tool:nth-child(5), .tool:nth-child(11) { margin-top: 0; }
+  .tool:nth-child(5)::before, .tool:nth-child(11)::before { display: none; }
   body.sheet-open .tools { opacity: 0; pointer-events: none; }
   .panel-toggle { display: none; }
   .panel {

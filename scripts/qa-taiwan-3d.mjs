@@ -8,7 +8,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const SUITES = ['regress', 'quake-smoke', 'quake-review', 'travel-smoke', 'travel-review', 'gpx', 'sun-terrain-a11y', 'lazy-travel', 'tsunami'];
+const SUITES = ['regress', 'quake-smoke', 'quake-review', 'travel-smoke', 'travel-review', 'gpx', 'sun-terrain-a11y', 'lazy-travel', 'tsunami', 'viewshed'];
 const args = Object.fromEntries(process.argv.slice(2).map((s) => s.replace(/^--/, '').split(/=(.*)/s).slice(0, 2)));
 const engine = args.browser || 'chromium';
 const only = args.only ? args.only.split(',') : SUITES;

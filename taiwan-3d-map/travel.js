@@ -103,6 +103,7 @@ function showTravelCard(c) {
   $('cardRide').hidden = !(travel.sel?.mode === 'bike' || travel.sel?.kind === 'trail');
   $('cardOrbit').hidden = !$('cardRide').hidden;
   $('cardSkyline').hidden = travel.sel?.kind !== 'peak';
+  $('cardView').hidden = travel.sel?.kind !== 'peak';
   $('cardGpx').hidden = !gpxForSel();
   $('cardSun').hidden = true;
   $('cardHorizon').hidden = true;

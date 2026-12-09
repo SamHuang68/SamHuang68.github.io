@@ -908,6 +908,7 @@ function renderCard(s) {
   $('cardSun').hidden = true;
   $('cardHorizon').hidden = true;
   $('cardSkyline').hidden = s.elev < -100;
+  $('cardView').hidden = s.elev < -100;
   $('cardOrbit').hidden = false;
   $('cardPrev').setAttribute('aria-label', '上一個導覽點');
   $('cardNext').setAttribute('aria-label', '下一個導覽點');
@@ -1366,6 +1367,8 @@ const profile = { picking: false, pts: [], samples: null, token: 0, section: nul
 const rain = { picking: false, token: 0, samples: null };
 // 海嘯走時模擬：picking＝等著點震源，on＝畫面上有一次模擬結果（程式在 tsunami.js）
 const tsu = { picking: false, on: false };
+// 可視範圍：picking＝等著點觀測點，on＝畫面上有一次計算結果（程式在 viewshed.js）
+const vs = { picking: false, on: false };
 
 // 地震目錄開著時，直線剖面加高並多畫一層震源深度
 function syncProfileDepth() {
@@ -1407,8 +1410,10 @@ function stopPicking() {
   profile.pts = [];
   rain.picking = false;
   tsu.picking = false;
+  vs.picking = false;
   $('tRain')?.setAttribute('aria-pressed', 'false');
   $('tWave')?.setAttribute('aria-pressed', String(tsu.on));
+  $('tView')?.setAttribute('aria-pressed', String(vs.on));
   document.body.classList.remove('map-cursor-pick');
 }
 
@@ -1439,6 +1444,7 @@ function closeProfile() {
   $('tProfile').setAttribute('aria-pressed', 'false');
   $('tRain')?.setAttribute('aria-pressed', 'false');
   clearTsunami();
+  clearViewshed();
   map.getSource('profile').setData(EMPTY);
   map.getSource('cursor').setData(EMPTY);
   map.getSource('skyline')?.setData(EMPTY);
@@ -1505,6 +1511,7 @@ async function openSection(key) {
 // 改回直線剖面：清掉路徑剖面的標題與設定，必要時恢復震源層
 function resetPathProfile() {
   clearTsunami();
+  clearViewshed();
   profile.skyline = null;
   profile.meta = null;
   map.getSource('skyline')?.setData(EMPTY);
@@ -1940,6 +1947,7 @@ function profileKey(e) {
 function showPathProfile(samples, opts) {
   stopPicking();
   clearTsunami();
+  clearViewshed();
   clearSection();
   profile.token++;
   profile.skyline = null;
@@ -2071,6 +2079,7 @@ async function openSkyline(target) {
   if (isMobile()) setSheet(false);
   stopPicking();
   clearTsunami();
+  clearViewshed();
   clearSection();
   const token = ++profile.token;
   profile.path = null;
@@ -2534,6 +2543,7 @@ async function importGpxText(xmlText, fallbackName = '自訂 GPX 軌跡') {
   $('cardProfileLabel').textContent = '軌跡剖面';
   $('cardOrbit').hidden = true;
   $('cardSkyline').hidden = true;
+  $('cardView').hidden = true;
   $('cardGpx').hidden = true;
   $('cardRide').hidden = false;
   cardEl.hidden = false;
@@ -2802,7 +2812,7 @@ const travelEarlyClicks = [];
 function useTravel() {
   if (!travelImport) {
     travelTries++;
-    travelImport = import(`./travel.js?v=2.8.3${travelTries > 1 ? `&retry=${travelTries}` : ''}`).then((m) => {
+    travelImport = import(`./travel.js?v=2.9.0${travelTries > 1 ? `&retry=${travelTries}` : ''}`).then((m) => {
       m.init({ maplibregl, map, $, travel, ride, profile, beacon, cardEl, esc, pathIndex, clamp, fmtInt, isMobile, withTimeout,
         mapReady, viewPadding, relayout, distanceKm, bearingTo, compassWord, nextSunrise, computeHorizonSunrise, alpinePhysics, renderAlpineAtmoHtml, renderPathGradeHtml, clearSpot, closeCard, setPlayIcon, stopTour, stopOrbit,
         stopQuakes, closeProfile, profileForSpot, showPathProfile, setSheet, toast, announceCard, GRADE_STOPS, DIF_COLORS, EMPTY });
@@ -2820,9 +2830,9 @@ let W = null, tsuImport = null, tsuTries = 0;
 function useTsunami() {
   if (!tsuImport) {
     tsuTries++;
-    tsuImport = import(`./tsunami.js?v=2.8.3${tsuTries > 1 ? `&retry=${tsuTries}` : ''}`).then((m) => {
+    tsuImport = import(`./tsunami.js?v=2.9.0${tsuTries > 1 ? `&retry=${tsuTries}` : ''}`).then((m) => {
       m.init({ map, $, esc, fmtInt, clamp, demTile, openProfile, setProfileMessage, setProfileNote, setProfileSummary,
-        prep: prepTsunami, toast, isMobile, setSheet, stopTour, stopOrbit, stopRide, stopQuakes, viewPadding, tsu, reduceMQ, EMPTY });
+        prep: prepPanelTool, toast, isMobile, setSheet, stopTour, stopOrbit, stopRide, stopQuakes, viewPadding, tsu, reduceMQ, EMPTY });
       W = m;
       return m;
     });
@@ -2831,8 +2841,8 @@ function useTsunami() {
   return tsuImport;
 }
 
-// 海嘯模擬借用剖面面板：先收掉直線剖面、震源剖面、落雨與上一次模擬，視窗縮放時才不會重畫舊剖面
-function prepTsunami() {
+// 海嘯模擬與可視範圍借用剖面面板：先收掉直線剖面、震源剖面、落雨、海嘯模擬與可視範圍，視窗縮放時才不會重畫舊剖面
+function prepPanelTool() {
   profile.picking = false;
   profile.pts = [];
   profile.samples = null;
@@ -2861,6 +2871,40 @@ function openTsunami(fn) {
     console.warn('[tsunami]', err);
     $('tWave').setAttribute('aria-pressed', String(tsu.on));
     toast('海嘯走時模擬載入失敗，請稍後再試');
+  });
+}
+
+// ---------------------------------------------------------------- 可視範圍（程式在 viewshed.js，第一次用到時才載入）
+let V = null, vsImport = null, vsTries = 0;
+// 百岳清單在旅遊模組的資料裡；環景稜線也是這樣借用
+const loadPeaks = () => (travel.data.peaks ? Promise.resolve(travel.data.peaks) : useTravel().then((t) => t.loadTravel('peaks')));
+function useViewshed() {
+  if (!vsImport) {
+    vsTries++;
+    vsImport = import(`./viewshed.js?v=2.9.0${vsTries > 1 ? `&retry=${vsTries}` : ''}`).then((m) => {
+      m.init({ map, $, esc, fmtInt, clamp, demTile, elevationAt, openProfile, setProfileMessage, setProfileNote, setProfileSummary,
+        prep: prepPanelTool, toast, isMobile, setSheet, stopTour, stopOrbit, stopRide, viewPadding, vs, reduceMQ, EMPTY, compassWord, distanceKm, bearingTo, loadPeaks, SPOTS });
+      V = m;
+      return m;
+    });
+    vsImport.catch(() => { vsImport = null; });
+  }
+  return vsImport;
+}
+
+function clearViewshed() {
+  V?.clear();
+  vs.picking = false;
+  vs.on = false;
+  $('tView')?.setAttribute('aria-pressed', 'false');
+}
+
+function openViewshed(fn) {
+  $('tView').setAttribute('aria-pressed', 'true');
+  return useViewshed().then(fn, (err) => {
+    console.warn('[viewshed]', err);
+    $('tView').setAttribute('aria-pressed', String(vs.on));
+    toast('可視範圍載入失敗，請稍後再試');
   });
 }
 
@@ -3069,6 +3113,7 @@ function shareUrl() {
   if (tour.def) return `${base}#tour=${tour.def.id}`;
   // 海嘯模擬算完才會寫入網址、清除時移除；之後又選了導覽點等，網址已換成那一項
   if (tsu.on && location.hash.startsWith('#tsunami=')) return base + location.hash;
+  if (vs.on && location.hash.startsWith('#view=')) return base + location.hash;
   if (profile.section && !profileEl.hidden) return `${base}#section=${profile.section}`;
   if (state.current) return `${base}#spot=${state.current.id}`;
   if (travel.sel) return `${base}${T.travelHash()}`;
@@ -3260,6 +3305,10 @@ function bindUI() {
     const target = travel.sel?.kind === 'peak' ? T?.peakByRank(travel.sel.rank) : state.current;
     if (target) openSkyline(target);
   });
+  $('cardView').addEventListener('click', () => {
+    const target = travel.sel?.kind === 'peak' ? T?.peakByRank(travel.sel.rank) : state.current;
+    if (target) openViewshed((m) => m.runTarget(target));
+  });
   $('cardRide').addEventListener('click', () => {
     if (!travel.sel && travel.customRide) travel.customRide();
   });
@@ -3274,6 +3323,7 @@ function bindUI() {
   $('tProfile').addEventListener('click', () => (profileEl.hidden || rain.picking ? startPicking() : closeProfile()));
   $('tRain').addEventListener('click', () => (rain.picking ? closeProfile() : startRainPicking()));
   $('tWave').addEventListener('click', () => (tsu.picking || tsu.on ? closeProfile() : openTsunami((m) => m.startPicking())));
+  $('tView').addEventListener('click', () => (vs.picking || vs.on ? closeProfile() : openViewshed((m) => m.startPicking())));
   $('tShot').addEventListener('click', exportShot);
   $('tShare').addEventListener('click', share);
   $('tFull').addEventListener('click', () => {
@@ -3355,6 +3405,7 @@ function bindUI() {
     else if (k === 'o') $('tOrbit').click();
     else if (k === 'r') $('tRain').click();
     else if (k === 't') $('tWave').click();
+    else if (k === 'v') $('tView').click();
     else if (k === 'f') $('tFull').click();
   });
 
@@ -3386,6 +3437,7 @@ function bindMap() {
 
   map.on('click', (e) => {
     if (tsu.picking) { W?.pick(e.lngLat); return; }
+    if (vs.picking) { V?.pick(e.lngLat); return; }
     if (rain.picking) { traceRaindrop(e.lngLat); return; }
     if (profile.picking) { pickPoint(e.lngLat); return; }
     const pad = isMobile() ? 14 : 6;
@@ -3419,7 +3471,7 @@ function bindMap() {
     map.on('mouseenter', layer, () => { if (!profile.picking) map.getCanvas().style.cursor = 'pointer'; });
     map.on('mouseleave', layer, () => { if (hoverId === null) map.getCanvas().style.cursor = ''; });
   }
-  map.on('mousemove', (e) => { updateHudPos(e.lngLat); if (tsu.on) W?.hover(e.lngLat); });
+  map.on('mousemove', (e) => { updateHudPos(e.lngLat); if (tsu.on) W?.hover(e.lngLat); if (vs.on) V?.hover(e.lngLat); });
   map.on('move', updateHudCam);
 
   // 使用者動手操作就暫停路線、停止環繞
@@ -3447,6 +3499,11 @@ function applyHash() {
   if (h.has('tsunami')) {
     const v = h.get('tsunami');
     openTsunami((m) => m.openHash(v));
+    return true;
+  }
+  if (h.has('view')) {
+    const v = h.get('view');
+    openViewshed((m) => m.openHash(v));
     return true;
   }
   if (h.has('bike')) {
@@ -3513,4 +3570,4 @@ map.on('load', () => {
 addEventListener('hashchange', () => applyHash());
 
 // 方便除錯：在 console 存取 map
-window.__tw3d = { map, state, tour, quake, profile, rain, tsu, useTsunami, travel, ride, SPOTS, TOURS, elevationAt, sunPosition, nextSunrise, computeHorizonSunrise, computeSolarEnvelope, computeSeismogenicMetrics, alpinePhysics, analyzePathGrades, computeLineOfSight, openSkyline, traceRaindrop, importGpxText, demFixes };
+window.__tw3d = { map, state, tour, quake, profile, rain, tsu, useTsunami, vs, useViewshed, travel, ride, SPOTS, TOURS, elevationAt, sunPosition, nextSunrise, computeHorizonSunrise, computeSolarEnvelope, computeSeismogenicMetrics, alpinePhysics, analyzePathGrades, computeLineOfSight, openSkyline, traceRaindrop, importGpxText, demFixes };

@@ -228,6 +228,7 @@ export default async function run(browser, opts) {
     // 15. 介紹卡按鈕列：每顆按鈕都在卡片內、文字完整、卡片不用橫向捲動，「›」在最右（2.8.3 修正）。
     //     2.8.2 以前按鈕列不換行：導覽點卡片 6 顆、百岳卡片 7 顆（含 GPX 下載）放不下，「分享」「›」超出卡片。
     //     舊測試只比瀏覽器視窗右緣，所以沒抓到。這裡逐一點每個導覽點，再用網址開百岳第 1 名（含 GPX 下載鈕）。
+    //     2.9.0 起導覽點與百岳卡片多一顆「視域」：導覽點 7 顆、百岳 8 顆。
     for (const [w, h, mobile] of [[1440, 900, false], [1024, 768, false], [375, 812, true]]) {
       const { ctx, page, errors } = await open(browser, '#cam=121,23.7,7,0,0', { viewport: { width: w, height: h }, mobile });
       const check = () => {
@@ -256,7 +257,7 @@ export default async function run(browser, opts) {
       const total = await page.evaluate(() => window.__tw3d.SPOTS.length);
       const badSpots = spots.filter((s) => s.bad.length);
       ok(`15 ${w} 寬：介紹卡按鈕都在卡片內、文字完整、不用橫向捲動`,
-        spots.length > 0 && spots.length === total && !badSpots.length && peak.n === 7 && !peak.bad.length && !errors.length,
+        spots.length > 0 && spots.length === total && !badSpots.length && peak.n === 8 && !peak.bad.length && !errors.length,
         JSON.stringify({ spots: spots.length, total, badSpots: badSpots.length, firstBad: badSpots.slice(0, 2), peak, errors: errors.slice(0, 2) }));
       await ctx.close();
     }
