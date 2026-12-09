@@ -25,12 +25,14 @@ const NS = (DAY1 - DAY0) / STEP; // 87 段
 const WORDS = Math.ceil(NS / 32); // 每格記錄哪幾段照得到（3 個 32 位元）
 const H_MAX = 14; // 色階上限（小時）
 const SEASON_WORDS = { today: '今天', spring: '春分', summer: '夏至', autumn: '秋分', winter: '冬至' };
-const inArea = (lon, lat) => lon > 119 && lon < 123 && lat > 21.5 && lat < 26.5;
+// 範圍同 viewshed.js：含金門、馬祖、澎湖、蘭嶼與綠島
+const inArea = (lon, lat) => lon > 118 && lon < 124 && lat > 20.5 && lat < 27;
 // 平地日出門檻加山高的地平線下沉（同 nextSunrise）；反過來，某個太陽仰角下海拔至少多高才看得到太陽
 const dipAlt = (e) => -0.833 - (1.76 / 60) * Math.sqrt(Math.max(0, e));
 const needElev = (alt) => (alt >= -0.833 ? -Infinity : (((-0.833 - alt) * 60) / 1.76) ** 2);
-// 太陽上緣的視仰角：大氣折射用 Sæmundsson 公式，日面半徑 0.267°；幾何仰角 −0.833° 時約為 0°
-export const effAlt = (alt) => { const h = Math.max(-2, alt); return alt + 1.02 / 60 / Math.tan((h + 10.3 / (h + 5.11)) * RAD) + 0.267; };
+// 太陽上緣的視仰角：大氣折射用 Sæmundsson 公式，日面半徑 0.267°；幾何仰角 −0.833° 時約為 0°。
+// 上限 89.99°：太陽接近天頂（夏至正午的北回歸線一帶）時加上日面半徑會超過 90°，tan 變負，整片會被判成陰影
+export const effAlt = (alt) => { const h = Math.max(-2, alt); return Math.min(89.99, alt + 1.02 / 60 / Math.tan((h + 10.3 / (h + 5.11)) * RAD) + 0.267); };
 
 // ---------------------------------------------------------------- 陰影掃描
 // F：{ G, E, K }（E 已把海面壓成 0 m）；az、alt：太陽方位與仰角（度）。
@@ -110,7 +112,9 @@ function ensureLayers() {
   const c = map.getCenter();
   map.addSource('sunshade', { type: 'canvas', canvas, coordinates: [[c.lng - 0.01, c.lat + 0.01], [c.lng + 0.01, c.lat + 0.01], [c.lng + 0.01, c.lat - 0.01], [c.lng - 0.01, c.lat - 0.01]], animate: false });
   map.addSource('sunshade-fx', { type: 'geojson', data: EMPTY, attribution: '地形 Mapzen Terrarium／山影與日照時數為本站計算' });
-  const before = map.getLayer('parks') ? 'parks' : undefined;
+  // 山影一律在可視範圍、集水區、海嘯色塊下面：插在目前最下層的那一個（都還沒建時是 parks）之下；
+  // 那三個工具插在 parks 正下方，之後才建也會在山影上面，疊放順序不再取決於先用哪個工具
+  const before = map.getLayersOrder().find((id) => ['tsunami', 'viewshed', 'basin', 'parks'].includes(id));
   map.addLayer({ id: 'sunshade', type: 'raster', source: 'sunshade', layout: { visibility: 'none' }, paint: { 'raster-opacity': 1, 'raster-fade-duration': 0, 'raster-resampling': 'linear' } }, before);
   map.addLayer({ id: 'sunshade-box', type: 'line', source: 'sunshade-fx', layout: { visibility: 'none' }, paint: { 'line-color': '#ffd76a', 'line-width': 1.2, 'line-opacity': 0.6, 'line-dasharray': [3, 2] } }, map.getLayer('cursor') ? 'cursor' : undefined);
 }
@@ -205,9 +209,10 @@ export async function setShade(on) {
     hint.hidden = true;
     return;
   }
-  if (sm.on) closeProfile(); // 日照時數地圖開著時先收掉，兩種圖不疊在一起
+  // 先檢查範圍：被拒絕時不動已開著的日照時數地圖
   const v = viewArea();
   if (!inArea(v.lon, v.lat)) { toast('請先把畫面移到台灣'); sm.shade = false; $('sunShade').checked = false; return; }
+  if (sm.on) closeProfile(); // 日照時數地圖開著時先收掉，兩種圖不疊在一起
   run.mode = 'shade';
   hint.hidden = false;
   const token = ++run.token;
@@ -217,7 +222,7 @@ export async function setShade(on) {
     drawShade();
   } catch (err) {
     console.warn('[sunshade]', err);
-    if (token === run.token) hint.textContent = '地形資料讀取失敗，請稍後再試。';
+    if (token === run.token) { hint.textContent = '地形資料讀取失敗，請稍後再試。'; toast('山影的地形資料讀取失敗'); }
   }
 }
 
@@ -237,7 +242,13 @@ export function onMove() {
     const v = viewArea();
     if (run.mode !== 'shade' || covers(run.A, v) || !inArea(v.lon, v.lat)) return;
     const token = ++run.token;
-    ensureArea(v, token).then((A) => { if (A) drawShade(); }, (err) => console.warn('[sunshade]', err));
+    // 讀取失敗時舊範圍的陰影還留著，說明列改寫失敗（手機面板可能收著，另跳提示）；token 過期（已關山影或又移動）不寫
+    ensureArea(v, token).then((A) => { if (A) drawShade(); }, (err) => {
+      console.warn('[sunshade]', err);
+      if (token !== run.token) return;
+      $('shadeHint').textContent = '地形資料讀取失敗，移動地圖或重新打開山影再試。';
+      toast('山影的地形資料讀取失敗');
+    });
   }, 400);
 }
 
@@ -296,14 +307,18 @@ function paintHours(A, cnt, H, over) {
 const hm = (mins) => (mins >= 60 ? `${Math.floor(mins / 60)} 小時${mins % 60 ? ` ${mins % 60} 分` : ''}` : `${mins} 分`);
 const clock = (mins) => `${String(Math.floor(mins / 60)).padStart(2, '0')}:${String(mins % 60).padStart(2, '0')}`;
 const dateText = (H) => `${SEASON_WORDS[state.season] || ''} ${H.month}/${H.day}`;
+// 時數是晴天時地形允許的直射上限：氣象站的日照時數只計直接日射達 120 W/m² 的時間（WMO），太陽很低時不算。
+// 說明列固定截成兩行，句尾再加字會把原本的限制句截掉，所以放在色階單位（看得到）與螢幕閱讀器摘要
+const SKY_CAP = '數值是晴天時地形允許的直射上限；氣象站的日照時數只計直接日射達 120 W/m² 的時間，太陽很低時不算，數值會較低。';
 
 export async function openHours(v) {
+  // 先檢查範圍：被拒絕時不清掉原本的工具、剖面、導覽與山影
+  v = v || viewArea();
+  if (!inArea(v.lon, v.lat)) { toast('請先把畫面移到台灣'); return; }
   prep();
   stopOrbit(); stopTour(); stopRide();
   if (isMobile()) setSheet(false);
   if (sm.shade) setShade(false);
-  v = v || viewArea();
-  if (!inArea(v.lon, v.lat)) { toast('請先把畫面移到台灣'); return; }
   sm.on = true;
   run.mode = 'hours';
   document.body.classList.add('profile-sm');
@@ -370,11 +385,13 @@ function computeHours(A) {
   run.raf = requestAnimationFrame(tick);
 }
 
+// 動畫中 upload() 只 play 不 pause；中途停下時要自己 pause，否則圖源一直在播放，地圖每一幀都重畫、不會閒置
 function stopAnim() {
   if (!run.anim) return;
   run.anim = false;
   run.replay = false;
   cancelAnimationFrame(run.raf);
+  map.getSource('sunshade')?.pause();
 }
 
 // 重播：從已記錄的每段見光位元重畫一天，不必重算
@@ -452,14 +469,11 @@ function renderPanel(busy) {
   const kind = (k) => `<button class="chip" type="button" data-sm-season="${k}" aria-pressed="${state.season === k}">${SEASON_WORDS[k]}</button>`;
   setProfileNote(`每 10 分鐘取一次太陽位置（整個範圍用中心點的太陽位置），沿太陽方位投影山影，含地球曲率與大氣折射；見光判斷同環景稜線。地形約 ${Math.round(A.F.K[A.F.half])} m 一格，不含建物、樹木與雲，只算直射、不算散射與雲量。`);
   const s = busy ? null : stats();
-  if (s) {
-    $('profileStats').innerHTML = `${esc(dateText(H))} · ${A.half * 2} km 見方 · 陸地平均直射 <b>${hm(Math.round(s.avg / 10) * 10)}</b>（沒有山擋 ${hm(s.flat)}）· 不到 4 小時的陸地 <b>${Math.round(s.low * 100)}%</b>`;
-    setProfileSummary(`${dateText(H)}，畫面中央 ${A.half * 2} 公里見方內，陸地平均一天直射陽光 ${hm(Math.round(s.avg / 10) * 10)}，沒有山擋時為 ${hm(s.flat)}；最少 ${hm(s.min)}、最多 ${hm(s.max)}；不到 4 小時的陸地占 ${Math.round(s.low * 100)}%。`);
-  }
+  if (s) $('profileStats').innerHTML = `${esc(dateText(H))} · ${A.half * 2} km 見方 · 陸地平均直射 <b>${hm(Math.round(s.avg / 10) * 10)}</b>（沒有山擋 ${hm(s.flat)}）· 不到 4 小時的陸地 <b>${Math.round(s.low * 100)}%</b>`;
   const ticks = [0, 2, 4, 6, 8, 10, 12, 14].map((h) => `<span>${h}</span>`).join('');
   setProfileMessage(`<div class="sm">
     <div class="sm-side">
-      <div class="sm-legend" aria-hidden="true"><div class="sm-bar"></div><div class="sm-ticks">${ticks}</div><div class="sm-unit">一天直射陽光（小時）</div></div>
+      <div class="sm-legend" aria-hidden="true"><div class="sm-bar"></div><div class="sm-ticks">${ticks}</div><div class="sm-unit">一天直射陽光（小時，晴天上限）</div></div>
       <div class="vs-row" role="group" aria-label="日期"><span class="vs-k">日期</span>${Object.keys(SEASON_WORDS).map(kind).join('')}</div>
       <div class="vs-row"><button class="chip" type="button" id="smReplay"${busy ? ' disabled' : ''}>重播一天</button><button class="chip" type="button" id="smAgain">改算目前畫面</button></div>
       ${s ? `<p class="vs-h">陸地最少 <b>${hm(s.min)}</b>、最多 <b>${hm(s.max)}</b> · 拖「日照時間」滑桿可看各時刻的山影</p>` : '<p class="vs-h">一天的山影正在掃過…</p>'}
@@ -470,6 +484,8 @@ function renderPanel(busy) {
       <div id="smStrip"></div>
     </div>
   </div>`);
+  // 摘要要在 setProfileMessage 之後寫：setProfileMessage 會清空摘要（同 viewshed.js）
+  if (s) setProfileSummary(`${dateText(H)}，畫面中央 ${A.half * 2} 公里見方內，陸地平均一天直射陽光 ${hm(Math.round(s.avg / 10) * 10)}，沒有山擋時為 ${hm(s.flat)}；最少 ${hm(s.min)}、最多 ${hm(s.max)}；不到 4 小時的陸地占 ${Math.round(s.low * 100)}%。${SKY_CAP}`);
   const box = $('profileChart');
   box.querySelectorAll('[data-sm-season]').forEach((b) => b.addEventListener('click', () => { if (b.dataset.smSeason !== state.season) setSeason(b.dataset.smSeason); }));
   $('smReplay').addEventListener('click', replay);
@@ -520,8 +536,11 @@ export function openHash(v) {
   const o = { lon: +lon, lat: +lat, half: Math.round(clamp(+half || 20, 5, 40)) };
   if (season && season !== state.season && SEASON_WORDS[season]) setSeason(season);
   if (!Number.isFinite(o.lon) || !Number.isFinite(o.lat) || !inArea(o.lon, o.lat)) return openHours();
+  // 先開面板再框鏡頭：openHours 在第一個 await 之前已同步打開面板、停掉導覽，
+  // frameArea 的 padding 才含面板高度，飛行也不會被 stopTour 的 map.stop 中斷
+  const p = openHours(o);
   frameArea(o);
-  return openHours(o);
+  return p;
 }
 
 // 收掉日照時數地圖（關剖面面板、換其他面板工具時）；山影開關不受影響
