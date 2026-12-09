@@ -440,8 +440,9 @@ body.panel-collapsed .panel-toggle { left: var(--gap); }
 .tool { width: 38px; height: 38px; display: grid; place-items: center; border: 0; border-radius: 10px; background: none; color: var(--text-dim); position: relative; }
 .tool:hover { color: var(--text); background: rgba(255, 255, 255, .07); }
 .tool[aria-pressed="true"] { color: var(--accent); background: rgba(233, 180, 76, .12); }
-.tool:nth-child(2), .tool:nth-child(5), .tool:nth-child(12) { margin-top: 5px; }
-.tool:nth-child(2)::before, .tool:nth-child(5)::before, .tool:nth-child(12)::before { content: ""; position: absolute; top: -3px; left: 9px; right: 9px; height: 1px; background: var(--line); }
+/* 分組：回到全島｜指北、縮放｜視角與分析工具｜匯出、分享、全螢幕。用按鈕 ID 標分組起點，不用 nth-child，加按鈕時分隔線不會跟著位移 */
+#tCompass, #tPitch, #tShot { margin-top: 5px; }
+#tCompass::before, #tPitch::before, #tShot::before { content: ""; position: absolute; top: -3px; left: 9px; right: 9px; height: 1px; background: var(--line); }
 .compass .ic { transition: transform .15s linear; }
 
 /* ---------- 路線播放器 ---------- */
@@ -685,8 +686,8 @@ body:not(.panel-collapsed) .maplibregl-ctrl-bottom-right { left: calc(var(--inse
   .tools { top: 66px; transform: none; right: var(--gap); padding: 3px; }
   .tool { width: 36px; height: 36px; }
   #tZoomIn, #tZoomOut, #tFull { display: none; }
-  .tool:nth-child(5), .tool:nth-child(12) { margin-top: 0; }
-  .tool:nth-child(5)::before, .tool:nth-child(12)::before { display: none; }
+  #tPitch, #tShot { margin-top: 0; }
+  #tPitch::before, #tShot::before { display: none; }
   body.sheet-open .tools { opacity: 0; pointer-events: none; }
   /* 剖面面板開著時，工具列下緣停在面板上方 8 px（同右下角控制項的算法），放不下就在工具列裡捲動，不壓住面板關閉鈕 */
   body.profile-open .tools { max-height: calc(100vh - 66px - var(--peek) - 8px - var(--profile-h) - var(--safe-b) - 8px); max-height: calc(100dvh - 66px - var(--peek) - 8px - var(--profile-h) - var(--safe-b) - 8px); overflow-y: auto; overscroll-behavior: contain; }
