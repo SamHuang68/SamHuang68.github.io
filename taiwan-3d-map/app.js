@@ -670,6 +670,36 @@ function relayout(duration = 450) {
   map.easeTo({ padding: viewPadding(), duration: reduceMQ.matches ? 0 : duration });
 }
 
+// 窄桌面（2.11.2）：借用面板的工具（海嘯、可視範圍、日照時數、集水區）開啟或重算時，結果面板被左邊的探索面板與
+// 右邊的介紹卡夾住、寬度不到 420 px，就自動收起探索面板。寬度算法同 app.css 的 --inset-l、--inset-r（.profile 的左右界）。
+// 地形剖面、震源剖面、旅遊路線剖面多半從探索面板開，不自動收。
+// 只還原自動收的：結果面板開著時使用者自己按過收合鈕，就照使用者的；關掉結果面板時，自動收起的才展開回來
+const TOOL_PANEL_MIN_W = 420;
+const panelAuto = { tool: false, collapsed: false, user: false };
+
+function setPanelCollapsed(collapsed) {
+  document.body.classList.toggle('panel-collapsed', collapsed);
+  $('panelToggle').setAttribute('aria-expanded', String(!collapsed));
+  $('panelToggle').title = collapsed ? '展開面板' : '收合面板';
+  syncInert();
+}
+
+function fitToolPanel() {
+  const body = document.body.classList;
+  if (!panelAuto.tool || panelAuto.user || isMobile() || profileEl.hidden || body.contains('panel-collapsed')) return false;
+  const cs = getComputedStyle(document.documentElement), px = (name, d) => parseFloat(cs.getPropertyValue(name)) || d;
+  const gap = px('--gap', 20);
+  const left = gap + px('--panel-w', 344) + 12;
+  const right = gap + px('--tools-w', 46) + 12 + (body.contains('card-open') ? px('--card-w', 384) + 12 : 0);
+  if (innerWidth - left - right >= TOOL_PANEL_MIN_W) return false;
+  // 焦點在探索面板裡（例如在面板上按快捷鍵開工具）：面板收起後會變 inert，焦點改放到結果面板標題
+  const focusIn = panelEl.contains(document.activeElement);
+  setPanelCollapsed(true);
+  panelAuto.collapsed = true;
+  if (focusIn) $('profileTitle').focus();
+  return true;
+}
+
 // ---------------------------------------------------------------- 日照
 // 夜光圖磚（NASA Black Marble）全島視角約 3.5–4.5 MB，白天看不到，預設不載。
 // 一碰日照時間或季節控制就先載入，拖到黃昏時圖磚已經備妥，不會一格格冒出來。
@@ -1498,13 +1528,15 @@ function stopPicking() {
   document.body.classList.remove('map-cursor-pick');
 }
 
-function openProfile() {
+function openProfile(tool) {
   stopOrbit();
   pauseTour();
   profileEl.hidden = false;
   document.body.classList.add('profile-open');
   $('tProfile').setAttribute('aria-pressed', 'true');
   syncProfileDepth();
+  panelAuto.tool = tool === true;
+  fitToolPanel();
   relayout();
 }
 
@@ -1528,6 +1560,8 @@ function closeProfile() {
   map.getSource('profile').setData(EMPTY);
   map.getSource('cursor').setData(EMPTY);
   map.getSource('skyline')?.setData(EMPTY);
+  if (panelAuto.collapsed) setPanelCollapsed(false);
+  panelAuto.tool = panelAuto.collapsed = panelAuto.user = false;
   relayout();
 }
 
@@ -2889,7 +2923,7 @@ const travelEarlyClicks = [];
 function useTravel() {
   if (!travelImport) {
     travelTries++;
-    travelImport = import(`./travel.js?v=2.11.1${travelTries > 1 ? `&retry=${travelTries}` : ''}`).then((m) => {
+    travelImport = import(`./travel.js?v=2.11.2${travelTries > 1 ? `&retry=${travelTries}` : ''}`).then((m) => {
       m.init({ maplibregl, map, $, travel, ride, profile, beacon, cardEl, esc, pathIndex, clamp, fmtInt, isMobile, withTimeout,
         mapReady, viewPadding, relayout, distanceKm, bearingTo, compassWord, nextSunrise, computeHorizonSunrise, alpinePhysics, renderAlpineAtmoHtml, renderPathGradeHtml, clearSpot, closeCard, setPlayIcon, stopTour, stopOrbit,
         stopQuakes, closeProfile, profileForSpot, showPathProfile, setSheet, toast, announceCard, announce, GRADE_STOPS, DIF_COLORS, EMPTY });
@@ -2909,7 +2943,7 @@ let W = null, tsuImport = null, tsuTries = 0;
 function useTsunami() {
   if (!tsuImport) {
     tsuTries++;
-    tsuImport = import(`./tsunami.js?v=2.11.1${tsuTries > 1 ? `&retry=${tsuTries}` : ''}`).then((m) => {
+    tsuImport = import(`./tsunami.js?v=2.11.2${tsuTries > 1 ? `&retry=${tsuTries}` : ''}`).then((m) => {
       m.init({ map, $, esc, fmtInt, clamp, demTile, openProfile: openToolPanel, setProfileMessage, setProfileNote, setProfileSummary,
         prep: prepPanelTool, toast, announce, isMobile, setSheet, stopTour, stopOrbit, stopRide, stopQuakes, viewPadding, tsu, reduceMQ, EMPTY });
       W = m;
@@ -2939,7 +2973,7 @@ function prepPanelTool() {
 
 // 傳給借用面板工具的 openProfile：面板被工具占用時「地形剖面」鈕不算按下（同落雨順流），按它就改開直線剖面
 function openToolPanel() {
-  openProfile();
+  openProfile(true);
   $('tProfile').setAttribute('aria-pressed', 'false');
 }
 
@@ -2967,7 +3001,7 @@ const loadPeaks = () => (travel.data.peaks ? Promise.resolve(travel.data.peaks) 
 function useViewshed() {
   if (!vsImport) {
     vsTries++;
-    vsImport = import(`./viewshed.js?v=2.11.1${vsTries > 1 ? `&retry=${vsTries}` : ''}`).then((m) => {
+    vsImport = import(`./viewshed.js?v=2.11.2${vsTries > 1 ? `&retry=${vsTries}` : ''}`).then((m) => {
       m.init({ map, $, esc, fmtInt, clamp, demGrid, worldX, worldY, lonAt, latAt, elevationAt, openProfile: openToolPanel, setProfileMessage, setProfileNote, setProfileSummary,
         prep: prepPanelTool, toast, announce, isMobile, setSheet, stopTour, stopOrbit, stopRide, viewPadding, vs, reduceMQ, EMPTY, compassWord, distanceKm, bearingTo, loadPeaks, SPOTS });
       V = m;
@@ -3001,7 +3035,7 @@ const setSeason = (k) => document.querySelector(`#seasonSeg [data-season="${k}"]
 function useSunshade() {
   if (!smImport) {
     smTries++;
-    smImport = import(`./sunshade.js?v=2.11.1${smTries > 1 ? `&retry=${smTries}` : ''}`).then((m) => {
+    smImport = import(`./sunshade.js?v=2.11.2${smTries > 1 ? `&retry=${smTries}` : ''}`).then((m) => {
       m.init({ map, $, esc, fmtInt, clamp, demGrid, worldX, worldY, lonAt, latAt, sunPosition, sunDate, state, SEASONS, setSeason,
         openProfile: openToolPanel, closeProfile, setProfileMessage, setProfileNote, setProfileSummary, prep: prepPanelTool, toast, announce, isMobile, setSheet,
         stopTour, stopOrbit, stopRide, viewPadding, sm, reduceMQ, compassWord, EMPTY });
@@ -3030,7 +3064,7 @@ let BS = null, bsImport = null, bsTries = 0;
 function useBasin() {
   if (!bsImport) {
     bsTries++;
-    bsImport = import(`./catchment.js?v=2.11.1${bsTries > 1 ? `&retry=${bsTries}` : ''}`).then((m) => {
+    bsImport = import(`./catchment.js?v=2.11.2${bsTries > 1 ? `&retry=${bsTries}` : ''}`).then((m) => {
       m.init({ map, $, esc, fmtInt, clamp, demGrid, worldX, worldY, lonAt, latAt, openProfile: openToolPanel, setProfileMessage, setProfileNote, setProfileSummary,
         prep: prepPanelTool, toast, announce, isMobile, setSheet, stopTour, stopOrbit, stopRide, viewPadding, bs, reduceMQ, EMPTY,
         // travel.js 第一次下載期間關了集水區就不起飛；下載失敗要有提示
@@ -3345,10 +3379,9 @@ function setSheet(open) {
 }
 
 function togglePanel() {
-  const collapsed = document.body.classList.toggle('panel-collapsed');
-  $('panelToggle').setAttribute('aria-expanded', String(!collapsed));
-  $('panelToggle').title = collapsed ? '展開面板' : '收合面板';
-  syncInert();
+  setPanelCollapsed(!document.body.classList.contains('panel-collapsed'));
+  // 結果面板開著時使用者自己收合或展開：這次不再自動收，關面板時也不替使用者展開
+  if (!profileEl.hidden) { panelAuto.user = true; panelAuto.collapsed = false; }
   setTimeout(() => relayout(), 60);
 }
 
@@ -3596,7 +3629,7 @@ function bindUI() {
   syncInert();
   mobileMQ.addEventListener('change', () => { syncInert(); relayout(0); });
   let resizeTimer = 0;
-  addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => { drawProfile(); }, 150); });
+  addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => { drawProfile(); if (fitToolPanel()) relayout(); }, 150); });
 }
 
 // ---------------------------------------------------------------- 地圖互動
