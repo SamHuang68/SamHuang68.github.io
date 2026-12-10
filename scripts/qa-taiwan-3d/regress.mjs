@@ -501,4 +501,98 @@ export default async function run(browser, opts) {
       ok('22 橫向手機 812×375：工具列在畫面內，14 顆都點得到', st.top >= 0 && st.bottom <= 375 && st.n === 14 && !st.miss.length && errors.length === 0, JSON.stringify({ ...st, errors: errors.slice(0, 2) }));
       await ctx.close();
     }
+
+    // 23. 窄桌面（2.11.2，Sam 選 B）：借用面板的工具開啟時，結果面板被探索面板與介紹卡夾到不到 420 px，就自動收起探索面板
+    //     （面板 inert、收合鈕改成「展開面板」）；關掉結果面板後展開回來。使用者在結果面板開著時自己展開，就照使用者的：
+    //     工具重算、視窗變窄都不再收，關面板時維持展開。1366×768 寬度足夠不收，視窗縮到 1024 時才收。
+    //     焦點在探索面板裡按 V 開工具：面板收起後焦點移到結果面板標題，不掉回頁面開頭
+    {
+      const st = (page) => page.evaluate(() => {
+        const P = document.getElementById('profile'), t = document.getElementById('panelToggle'), r = P.getBoundingClientRect();
+        return { collapsed: document.body.classList.contains('panel-collapsed'), inert: document.getElementById('panel').inert, exp: t.getAttribute('aria-expanded'), title: t.title,
+          open: !P.hidden, w: Math.round(r.width), active: document.activeElement?.id || document.activeElement?.tagName };
+      });
+      // .profile 的 left 轉場 0.45 s。SwiftShader 重畫 3D 地形一幀可能要好幾秒，轉場與 resize 事件都要等出幀才前進，
+      // 所以等轉場真的結束，不用固定時間
+      const settle = (page) => waitFor(page, () => document.getElementById('profile').getAnimations().length === 0, null, 30000);
+      // 視窗縮放：先確認 resize 事件已派發，再給 app 的 150 ms 防抖時間，「不收」的檢查才不會在事件之前就量
+      const resizeTo = async (page, width) => {
+        await page.evaluate(() => { window.__rs = 0; addEventListener('resize', () => { window.__rs++; }); });
+        await page.setViewportSize({ width, height: 768 });
+        await waitFor(page, () => window.__rs > 0, null, 30000);
+        await page.waitForTimeout(600);
+      };
+      const openView = async (page) => {
+        await page.waitForSelector('#card:not([hidden])');
+        await waitFor(page, () => !window.__tw3d.map.isMoving());
+        await page.click('#cardView');
+        await waitFor(page, () => window.__tw3d.vs.on && !!document.getElementById('vsList'), null, 120000);
+        await page.evaluate(async () => { window.__vsm = (await window.__tw3d.useViewshed()).debug; });
+        await waitFor(page, () => !window.__vsm.run.anim && window.__vsm.run.drawn === 720, null, 60000);
+        await settle(page);
+      };
+      // a. 1024×768：卡片開「視域」→ 自動收；關面板 → 展開回來
+      {
+        const { ctx, page, errors } = await open(browser, '#spot=yushan', { viewport: { width: 1024, height: 768 } });
+        const before = await st(page);
+        await openView(page);
+        const on = await st(page);
+        await page.click('#profileClose');
+        await settle(page);
+        const off = await st(page);
+        ok('23 1024×768 卡片開著時開工具：自動收起探索面板、結果面板 ≥ 420 px；關面板後展開回來',
+          !before.collapsed && on.collapsed && on.inert && on.exp === 'false' && on.title === '展開面板' && on.w >= 420 &&
+          !off.open && !off.collapsed && !off.inert && off.exp === 'true' && off.title === '收合面板' && errors.length === 0,
+          JSON.stringify({ before, on, off, errors: errors.slice(0, 2) }));
+        await ctx.close();
+      }
+      // b. 使用者自己展開：工具重算（鍵盤按眼高）與視窗變窄都不再收，關面板時維持展開
+      {
+        const { ctx, page, errors } = await open(browser, '#spot=yushan', { viewport: { width: 1024, height: 768 } });
+        await openView(page);
+        await page.click('#panelToggle');
+        await settle(page);
+        const user = await st(page);
+        await page.focus('[data-vs-eye="30"]');
+        await page.keyboard.press('Enter');
+        await waitFor(page, () => window.__vsm.run.o.eye === 30 && window.__vsm.run.drawn === 720 && !window.__vsm.run.anim, null, 120000);
+        await resizeTo(page, 1000);
+        await settle(page);
+        const after = await st(page);
+        await page.click('#profileClose');
+        await settle(page);
+        const off = await st(page);
+        ok('23 使用者在結果面板開著時自己展開：重算、視窗變窄都不再收，關面板後維持展開',
+          !user.collapsed && user.exp === 'true' && !after.collapsed && after.open && !off.open && !off.collapsed && off.exp === 'true' && errors.length === 0,
+          JSON.stringify({ user, after, off, errors: errors.slice(0, 2) }));
+        await ctx.close();
+      }
+      // c. 1366×768 卡片開著寬度足夠不收；視窗縮到 1024 時收起
+      {
+        const { ctx, page, errors } = await open(browser, '#spot=yushan', { viewport: { width: 1366, height: 768 } });
+        await openView(page);
+        const wide = await st(page);
+        await resizeTo(page, 1024);
+        await waitFor(page, () => document.body.classList.contains('panel-collapsed'), null, 30000).catch(() => {});
+        await settle(page);
+        const narrow = await st(page);
+        ok('23 1366×768 寬度足夠不收；視窗縮到 1024 時收起',
+          !wide.collapsed && wide.w >= 420 && narrow.collapsed && narrow.w >= 420 && errors.length === 0, JSON.stringify({ wide, narrow, errors: errors.slice(0, 2) }));
+        await ctx.close();
+      }
+      // d. 焦點在探索面板的分頁鈕上按 V：面板收起，焦點移到結果面板標題
+      {
+        const { ctx, page, errors } = await open(browser, '#spot=yushan', { viewport: { width: 1024, height: 768 } });
+        await page.waitForSelector('#card:not([hidden])');
+        await waitFor(page, () => !window.__tw3d.map.isMoving());
+        await page.focus('#tab-layers');
+        await page.keyboard.press('v');
+        await waitFor(page, () => window.__tw3d.vs.picking || window.__tw3d.vs.on, null, 120000);
+        await settle(page);
+        const k = await st(page);
+        ok('23 焦點在探索面板裡按 V 開工具：面板收起，焦點移到結果面板標題',
+          k.collapsed && k.inert && k.active === 'profileTitle' && errors.length === 0, JSON.stringify({ k, errors: errors.slice(0, 2) }));
+        await ctx.close();
+      }
+    }
 }
