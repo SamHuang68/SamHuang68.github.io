@@ -17,8 +17,10 @@ export default {
     if (hit) return hit;
     const [source, ttl] = feed;
     let failure = 'fetch';
+    const controller = new AbortController();
+    const timer = setTimeout(()=>controller.abort(),12000);
     try {
-      const upstream = await fetch(source,{redirect:'error',signal:AbortSignal.timeout(12000)});
+      const upstream = await fetch(source,{redirect:'manual',signal:controller.signal});
       failure = 'http-' + upstream.status;
       if (!upstream.ok) throw Error();
       failure = 'content';
@@ -32,8 +34,10 @@ export default {
       if (cache) ctx.waitUntil(cache.put(url.href,result.clone()));
       return result;
     } catch (error) {
-      const kind = error.name==='TimeoutError' ? 'timeout' : failure;
+      const kind = controller.signal.aborted ? 'timeout' : failure==='fetch' ? 'fetch-'+error.name : failure;
       return new Response(kind,{status:502,headers:{...headers,'Cache-Control':'no-store'}});
+    } finally {
+      clearTimeout(timer);
     }
   }
 };
