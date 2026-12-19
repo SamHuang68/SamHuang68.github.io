@@ -742,11 +742,12 @@ const GPX_LICENSE = {
 function gpxXml({ mode, name, wpts, trks, hash }) {
   const ll = ([lon, lat]) => `lat="${lat.toFixed(5)}" lon="${lon.toFixed(5)}"`;
   const ele = (e) => (Number.isFinite(e) ? `<ele>${Math.round(e)}</ele>` : '');
-  const [author, license] = GPX_LICENSE[mode];
+  const [author, license] = GPX_LICENSE[mode] || [];
   const data = travel.data[mode];
   return [
     '<?xml version="1.0" encoding="UTF-8"?>',
     '<gpx version="1.1" creator="台灣 3D 地景" xmlns="http://www.topografix.com/GPX/1/1">',
+    mode === 'trip' ? `<metadata><name>${esc(name)}</name><desc>臺灣地景導覽點，僅含航點，非導航軌跡。</desc><link href="${esc(location.origin + location.pathname + hash)}"/></metadata>` :
     `<metadata><name>${esc(name)}</name><desc>${esc(`${data.source}（${data.retrieved} 擷取）。距離與高度為地形資料推估值，出發前請核對官方路況與公告。`)}</desc>`
       + `<copyright author="${esc(author)}"><license>${license}</license></copyright>`
       + `<link href="${esc(location.origin + location.pathname + hash)}"><text>台灣 3D 地景</text></link><time>${new Date().toISOString()}</time></metadata>`,
@@ -813,7 +814,7 @@ function gpxForSel() {
   return g && (g.wpts.length || g.trks.length) ? g : null;
 }
 
-function downloadGpx(g) {
+export function downloadGpx(g) {
   if (!g) { toast('這個項目沒有可匯出的座標'); return; }
   const file = `${g.file.replace(/[\\/:*?"<>|]+/g, '').replace(/[\s→]+/g, '-')}.gpx`;
   const url = URL.createObjectURL(new Blob([gpxXml(g)], { type: 'application/gpx+xml' }));

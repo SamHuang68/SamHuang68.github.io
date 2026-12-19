@@ -4,12 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>台灣 3D 地景</title>
-  <meta name="description" content="在 3D 地球上飛覽台灣：即時串流衛星影像與實測地形，80 處導覽點、14 條主題路線、日照與海平面模擬、地形剖面、半世紀地震目錄與隱沒帶震源剖面，以及自行車環島、健行步道與百岳旅遊專項。">
-  <meta name="app-version" content="2.13.0">
+  <meta name="description" content="在 3D 地球上飛覽台灣：即時串流衛星影像與實測地形，80 處導覽點、附近探索、自訂行程、14 條主題路線、日照與海平面模擬、地形剖面、半世紀地震目錄與隱沒帶震源剖面，以及自行車環島、健行步道與百岳旅遊專項。">
+  <meta name="app-version" content="2.14.0">
   <meta name="theme-color" content="#0b0d10">
   <meta property="og:type" content="website">
   <meta property="og:title" content="台灣 3D 地景">
-  <meta property="og:description" content="即時衛星影像與實測地形，80 處導覽點、14 條主題路線、日照與海平面模擬。">
+  <meta property="og:description" content="即時衛星影像與實測地形，80 處導覽點、附近探索、自訂行程、14 條主題路線、日照與海平面模擬。">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230b0d10'/%3E%3Cpath d='M4 24 12 11l4 6 4-9 8 16z' fill='%23e9b44c'/%3E%3C/svg%3E">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -18,7 +18,7 @@
   <link rel="preconnect" href="https://tiles.openfreemap.org" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Serif+TC:wght@600;700&display=swap">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@6.14.0/dist/maplibre-gl.css">
-  <link rel="stylesheet" href="app.css?v=2.13.0">
+  <link rel="stylesheet" href="app.css?v=2.14.0">
 </head>
 <body>
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -89,6 +89,10 @@
 
     <section class="pane" id="pane-spots" role="tabpanel" aria-labelledby="tab-spots">
       <div class="chips" id="groupChips" role="group" aria-label="依分類篩選"></div>
+      <div class="trip-entry">
+        <button class="btn" id="tripOpen" aria-haspopup="dialog">我的行程</button>
+        <button class="btn" id="tripNear" aria-haspopup="dialog"><svg class="ic" aria-hidden="true"><use href="#i-pin"/></svg>我的位置附近</button>
+      </div>
       <ol class="spot-list" id="spotList"></ol>
     </section>
 
@@ -307,6 +311,7 @@
     <div class="card-top">
       <span class="tag" id="cardTag"></span>
       <span class="card-index" id="cardIndex"></span>
+      <button class="btn" id="tripAdd" aria-haspopup="dialog" hidden>＋ 行程</button>
       <button class="icon-btn card-close" id="cardClose" type="button" aria-label="關閉介紹">
         <svg class="ic" aria-hidden="true"><use href="#i-close"/></svg>
       </button>
@@ -434,6 +439,30 @@
 
   <noscript><p class="noscript">這個頁面需要 JavaScript 與 WebGL。也可改看<a href="classic.html">舊版介面</a>。</p></noscript>
 
-  <script type="module" src="app.js?v=2.13.0"></script>
+  <dialog id="trip" aria-labelledby="tripTitle">
+    <header><h2 id="tripTitle">我的行程</h2><button class="btn" id="tripClose" autofocus>關閉</button></header>
+    <p id="tripSummary" role="status"></p>
+    <div class="trip-tools">
+      <button class="btn" id="tripMap">地圖預覽</button>
+      <button class="btn" id="tripPlay">逐站飛覽</button>
+      <button class="btn" id="tripShare">複製連結</button>
+      <button class="btn" id="tripGpx">匯出 GPX</button>
+    </div>
+    <p id="tripNotice" role="status"></p>
+    <button class="btn" id="tripMerge" hidden>加入我的行程</button>
+    <ol id="tripStops" aria-label="行程站點"></ol>
+    <section id="tripFind">
+      <h3>新增導覽點</h3>
+      <input id="tripQuery" type="search" aria-label="搜尋行程導覽點" placeholder="搜尋地名或分類，例如日月潭、山岳">
+      <div class="trip-tools">
+        <button class="btn" id="tripCenter">地圖中心附近</button>
+        <button class="btn" id="tripLocate">我的位置附近</button>
+      </div>
+      <p id="tripOrigin" role="status"></p>
+      <ul id="tripMatches" aria-label="符合的導覽點"></ul>
+    </section>
+  </dialog>
+  <button class="btn" id="tripBack" hidden>返回行程</button>
+  <script type="module" src="app.js?v=2.14.0"></script>
 </body>
 </html>

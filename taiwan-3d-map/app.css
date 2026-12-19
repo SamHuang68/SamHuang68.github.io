@@ -1,4 +1,4 @@
-/* 台灣 3D 地景 2.0：全幅地圖 + 玻璃面板。版面以 --inset-* 讓浮層與地圖可視中心對齊。 */
+/* 台灣 3D 地景 2.14：全幅地圖 + 玻璃面板。版面以 --inset-* 讓浮層與地圖可視中心對齊。 */
 :root {
   --ink: #0b0d10;
   --glass: rgba(16, 18, 22, 0.74);
@@ -764,4 +764,48 @@ body:not(.panel-collapsed) .maplibregl-ctrl-bottom-right { left: calc(var(--inse
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}
+
+/* 行程編排與地圖預覽 */
+.trip-entry { display:flex; gap:6px; margin:0 0 9px }
+.trip-entry .btn { flex:1; padding:0 4px }
+#tripOpen, #tripAdd, #tripMerge, #tripPlay, #tripBack { color:var(--accent); border-color:#e9b44c66 }
+#tripAdd { white-space:nowrap; padding:0 8px; height:32px; margin-left:auto }
+#tripAdd:not([hidden]) + .card-close { margin-left:0 }
+#trip { width:min(540px,95vw); max-width:95vw; max-height:90dvh; margin:auto; padding:0 16px 16px;
+  border:1px solid var(--line-strong); border-radius:var(--radius); background:#15181d; box-shadow:var(--shadow); overscroll-behavior:contain }
+#trip header, #trip li, .trip-tools { display:flex; align-items:center; gap:6px }
+#trip header { position:sticky; top:0; background:#15181d; padding:12px 0; z-index:1; justify-content:space-between }
+#trip h2, #trip h3 { font:700 21px/1.4 var(--serif); margin:0 }
+#trip h3 { font-size:17px; margin:18px 0 10px }
+#trip p, #trip small { display:block; font:13px/1.6 var(--sans); color:var(--text-dim); margin:6px 0 }
+#trip #tripSummary { color:var(--accent); margin-top:0 }
+.trip-tools { flex-wrap:wrap; margin:10px 0 }
+.trip-tools button { flex:1 0 auto }
+#trip .btn { min-height:40px; height:auto; padding:6px 9px }
+#trip button:disabled { opacity:.42; cursor:default }
+#trip ol, #trip ul { list-style:none; margin:0; padding:0 }
+#trip li { border-bottom:1px solid var(--line); padding:7px 0 }
+#trip li .btn { min-width:36px; padding:4px; font-size:15px }
+#trip .trip-name { flex:1; text-align:left; padding:4px; border:0; background:none; font-size:15px; color:var(--text); overflow-wrap:anywhere }
+#trip .trip-name:hover { color:var(--accent) }
+#trip small { margin:2px 0 0; font-size:12px }
+#tripQuery { width:100%; padding:10px; font-size:16px; background:var(--ink); color:var(--text); border:1px solid var(--line-strong); border-radius:9px }
+.trip-pin, #trip li b { display:grid; place-items:center; width:26px; height:26px; border-radius:50%; background:var(--accent); color:var(--accent-ink); font:700 13px var(--mono) }
+.trip-pin { border:2px solid white; box-shadow:0 2px 8px #000; pointer-events:none }
+#tripBack { position:absolute; z-index:5; left:50%; transform:translateX(-50%); top:72px; background:#15181d }
+@media(max-width:460px) {
+  #trip { padding-inline:10px }
+  #trip .trip-tools button { flex-basis:45% }
+  #trip li { gap:4px }
+}
+
+/* 橫向窄視窗保留搜尋與景點分類之間的空間。 */
+@media (min-width:761px) and (max-width:920px) {
+  body.card-open .search-trigger { left:calc(100vw - var(--inset-r)); transform:translateX(-100%); width:142px; padding-inline:10px; gap:6px }
+  body.card-open .brand-text p { max-width:126px; font-size:11px; line-height:1.2 }
+  body.card-open .brand { padding-right:8px; gap:6px }
+}
+@media (min-width:761px) and (max-width:785px) {
+  body.card-open .search-trigger { width:116px; padding-inline:6px; gap:3px; font-size:12px }
 }

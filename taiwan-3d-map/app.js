@@ -1,4 +1,4 @@
-// 台灣 3D 地景 2.1
+// 台灣 3D 地景 2.14
 // MapLibre GL JS 6 globe + 3D terrain。影像與地形都即時串流公開圖磚：
 //   衛星 Esri World Imagery、地形 AWS Terrarium（含海底水深）、地名與建築 OpenFreeMap。
 // 游標高程、地形剖面與「海面壓平」地形都直接解碼同一份 Terrarium 圖磚，不另備資料。
@@ -953,6 +953,7 @@ function flyToSpot(s, extra = {}) {
 
 let selectedFid = null;
 function selectSpot(s, { fly = true } = {}) {
+  endPreview();
   stopOrbit();
   stopRide();
   clearTravelSel();
@@ -968,6 +969,7 @@ function selectSpot(s, { fly = true } = {}) {
 }
 
 function renderCard(s) {
+  syncTripButtons();
   const g = GROUPS[s.group];
   cardEl.style.setProperty('--c', g.color);
   $('cardTag').textContent = g.label;
@@ -1240,6 +1242,7 @@ function announceCard() {
 
 // 只清掉導覽點的選取（地圖高亮、信標、清單標記），不關卡片
 function clearSpot() {
+  $('tripAdd').hidden = true;
   if (selectedFid !== null) map.setFeatureState({ source: 'spots', id: selectedFid }, { selected: false });
   selectedFid = null;
   state.current = null;
@@ -1284,7 +1287,7 @@ function startTour(def, i = 0) {
     return el;
   }));
   document.querySelectorAll('#tourList button').forEach((b) => b.setAttribute('aria-current', String(b.dataset.tour === def.id)));
-  history.replaceState(null, '', `#tour=${def.id}`);
+  history.replaceState(null, '', tourHash(def));
   goStop();
 }
 
@@ -1314,7 +1317,7 @@ function goStop() {
   const token = ++tour.token;
   const s = byId.get(tour.def.stops[tour.i]);
   selectSpot(s, { fly: false });
-  history.replaceState(null, '', `#tour=${tour.def.id}`);
+  history.replaceState(null, '', tourHash(tour.def));
   $('playerStop').textContent = `${tour.i + 1}. ${s.short}`;
   tour.dwellDone = 0;
   tour.arrived = false;
@@ -2923,7 +2926,7 @@ const travelEarlyClicks = [];
 function useTravel() {
   if (!travelImport) {
     travelTries++;
-    travelImport = import(`./travel.js?v=2.13.0${travelTries > 1 ? `&retry=${travelTries}` : ''}`).then((m) => {
+    travelImport = import(`./travel.js?v=2.14.0${travelTries > 1 ? `&retry=${travelTries}` : ''}`).then((m) => {
       m.init({ maplibregl, map, $, travel, ride, profile, beacon, cardEl, esc, pathIndex, clamp, fmtInt, isMobile, withTimeout,
         mapReady, viewPadding, relayout, distanceKm, bearingTo, compassWord, nextSunrise, computeHorizonSunrise, alpinePhysics, renderAlpineAtmoHtml, renderPathGradeHtml, clearSpot, closeCard, setPlayIcon, stopTour, stopOrbit,
         stopQuakes, closeProfile, profileForSpot, showPathProfile, setSheet, toast, announceCard, announce, GRADE_STOPS, DIF_COLORS, EMPTY });
@@ -3164,6 +3167,250 @@ function updateHudCam() {
   $('tPitch').setAttribute('aria-pressed', String(map.getPitch() > 8));
 }
 
+// ---------------------------------------------------------------- 自訂行程
+// 行程只保存既有導覽點識別碼。分享預覽與個人清單分開，定位結果不寫入儲存空間或網址。
+const tripKey = 'tw3d-trip-v1';
+const tripDialog = $('trip');
+const tripPoint = s => [s.lon, s.lat];
+const tripHash = ids => '#trip=' + ids.join(',');
+const tourHash = def => def.custom ? tripHash(def.stops) : '#tour=' + def.id;
+const validStops = ids => Array.isArray(ids) && ids.length <= SPOTS.length &&
+  new Set(ids).size === ids.length && ids.every(id => byId.has(id));
+let savedStops = [], sharedStops = null, originPoint, originLabel, locationRequest = 0;
+let storageWarning = '';
+try {
+  const ids = JSON.parse(localStorage.getItem(tripKey) ?? '[]');
+  if (!validStops(ids)) throw Error();
+  savedStops = ids;
+} catch {
+  storageWarning = '無法讀取原行程，本次變更只留在此頁。';
+}
+
+function syncTripButtons() {
+  $('tripOpen').textContent = '我的行程 · ' + savedStops.length;
+  $('tripAdd').hidden = !state.current;
+  $('tripAdd').textContent = savedStops.includes(state.current?.id) ? '查看行程' : '＋ 行程';
+}
+
+function saveStops(ids) {
+  savedStops = ids;
+  if (!storageWarning) {
+    try { localStorage.setItem(tripKey, JSON.stringify(ids)); }
+    catch { storageWarning = '無法儲存，關閉頁面前請先複製連結。'; }
+  }
+  syncTripButtons();
+  renderTrip();
+}
+
+function openTrip(shared = null) {
+  endPreview();
+  pauseTour();
+  pauseRide();
+  stopOrbit();
+  sharedStops = shared;
+  $('tripQuery').value = '';
+  const c = map.getCenter();
+  originPoint = [c.lng, c.lat];
+  originLabel = '地圖中心';
+  renderTrip();
+  if (!tripDialog.open) tripDialog.showModal();
+  tripDialog.scrollTop = 0;
+}
+
+function tripRow(s, caption, number) {
+  const row = document.createElement('li');
+  if (number) {
+    const badge = document.createElement('b');
+    badge.textContent = number;
+    row.append(badge);
+  }
+  const name = document.createElement('button');
+  name.className = 'trip-name';
+  name.textContent = s.short;
+  const detail = document.createElement('small');
+  detail.textContent = caption;
+  name.append(detail);
+  name.onclick = () => {
+    tripDialog.close();
+    if (isMobile()) setSheet(false);
+    stopTour();
+    selectSpot(s);
+  };
+  row.append(name);
+  return row;
+}
+
+function rowAction(row, text, label, disabled, click) {
+  const button = document.createElement('button');
+  button.className = 'btn';
+  button.textContent = text;
+  button.setAttribute('aria-label', label);
+  button.disabled = disabled;
+  button.onclick = click;
+  row.append(button);
+}
+
+function renderTrip() {
+  const ids = sharedStops || savedStops;
+  $('tripTitle').textContent = sharedStops ? '分享的行程' : '我的行程';
+  $('tripMerge').hidden = !sharedStops;
+  $('tripFind').hidden = !!sharedStops;
+  $('tripNotice').textContent = sharedStops ? '預覽不會更動你的行程。加入時只會附加未重複的站點。' : storageWarning || '自動儲存在此瀏覽器。點選地名可查看地景。';
+  for (const id of ['tripMap','tripPlay','tripGpx','tripShare']) $(id).disabled = !ids.length;
+  let total = 0;
+  $('tripStops').replaceChildren(...ids.map((id, i) => {
+    const s = byId.get(id);
+    const km = i ? distanceKm(tripPoint(byId.get(ids[i-1])), tripPoint(s)) : 0;
+    total += km;
+    const row = tripRow(s, i ? '距前站 ' + km.toFixed(1) + ' 公里' : '起點', i+1);
+    if (!sharedStops) {
+      const change = (to, action) => {
+        const next = ids.slice();
+        next.splice(i, 1);
+        if (to >= 0) next.splice(to, 0, id);
+        saveStops(next);
+        const dest = to < 0 ? Math.min(i, next.length-1) : to;
+        const buttons = $('tripStops').children[dest]?.querySelectorAll('button');
+        (buttons && !buttons[action].disabled ? buttons[action] : buttons?.[0] || $('tripQuery')).focus();
+      };
+      rowAction(row, '↑', '上移' + s.short, !i, () => change(i-1,1));
+      rowAction(row, '↓', '下移' + s.short, i === ids.length-1, () => change(i+1,2));
+      rowAction(row, '×', '移除' + s.short, false, () => change(-1,3));
+    }
+    return row;
+  }));
+  $('tripSummary').textContent = ids.length ? ids.length + ' 站 · 直線合計 ' + total.toFixed(1) + ' 公里，非道路里程。GPX 僅含航點。' : '從下方加入第一站，或從景點卡片加入行程。';
+  if (!sharedStops) renderMatches();
+}
+
+function renderMatches() {
+  const key = $('tripQuery').value.trim().replaceAll('臺','台').toLowerCase();
+  const list = SPOTS.filter(s => !savedStops.includes(s.id) &&
+    [s.name,s.short,s.badge,GROUPS[s.group].label].join(' ').replaceAll('臺','台').toLowerCase().includes(key))
+    .map(s => ({s,km:distanceKm(originPoint,tripPoint(s))})).sort((a,b) => a.km-b.km);
+  $('tripOrigin').textContent = list.length ? '依與' + originLabel + '的直線距離排序 · ' + list.length + ' 處' : '沒有符合的未加入景點，請換個關鍵字。';
+  $('tripMatches').replaceChildren(...list.map(({s,km},i) => {
+    const row = tripRow(s, GROUPS[s.group].label + ' · ' + km.toFixed(1) + ' 公里');
+    rowAction(row, '加入', '加入' + s.short, false, () => {
+      saveStops([...savedStops,s.id]);
+      const rows = $('tripMatches').children;
+      (rows[Math.min(i,rows.length-1)]?.lastElementChild || $('tripQuery')).focus();
+    });
+    return row;
+  }));
+}
+
+$('tripOpen').onclick = () => openTrip();
+$('tripClose').onclick = () => tripDialog.close();
+$('tripAdd').onclick = () => {
+  const id = state.current?.id;
+  if (!id) return;
+  openTrip();
+  if (!savedStops.includes(id)) saveStops([...savedStops,id]);
+};
+$('tripQuery').oninput = renderMatches;
+$('tripMerge').onclick = () => {
+  const merged = [...new Set([...savedStops,...sharedStops])];
+  openTrip();
+  saveStops(merged);
+  $('tripClose').focus();
+};
+$('tripCenter').onclick = () => {
+  locationRequest++;
+  const c = map.getCenter();
+  originPoint = [c.lng,c.lat];
+  originLabel = '地圖中心';
+  renderMatches();
+};
+tripDialog.addEventListener('close', () => {
+  locationRequest++;
+  originPoint = null;
+  if (location.hash.startsWith('#trip=') && !tour.def?.custom && $('tripBack').hidden)
+    history.replaceState(null,'',location.pathname + location.search);
+});
+function locateNearby() {
+  const request = ++locationRequest;
+  const fail = () => {
+    if (request !== locationRequest) return;
+    $('tripCenter').click();
+    $('tripOrigin').textContent = '無法定位，已依地圖中心排序。請確認位置權限後重試。';
+  };
+  if (!navigator.geolocation) return fail();
+  $('tripOrigin').textContent = '定位中，位置只用於本頁排序…';
+  navigator.geolocation.getCurrentPosition(({coords}) => {
+    if (request !== locationRequest) return;
+    originPoint = [coords.longitude,coords.latitude];
+    originLabel = '目前位置';
+    renderMatches();
+  }, fail, {timeout:10000});
+}
+$('tripLocate').onclick = locateNearby;
+$('tripNear').onclick = () => { openTrip(); locateNearby(); };
+$('tripShare').onclick = async () => {
+  const url = location.origin + location.pathname + tripHash(sharedStops || savedStops);
+  try {
+    await navigator.clipboard.writeText(url);
+    $('tripNotice').textContent = '已複製行程連結。' + storageWarning;
+  } catch { prompt('請複製行程連結',url); }
+};
+$('tripGpx').onclick = async () => {
+  const ids = sharedStops || savedStops;
+  try {
+    const m = await useTravel();
+    m.downloadGpx({mode:'trip',name:'我的行程',file:'臺灣地景行程',hash:tripHash(ids),trks:[],
+      wpts:ids.map((id,i) => {
+        const s = byId.get(id);
+        return {p:tripPoint(s),e:s.elev,name:(i+1) + '. ' + s.short,desc:s.name};
+      })});
+  } catch { $('tripNotice').textContent = '匯出失敗，請確認網路後重試。'; }
+};
+$('tripPlay').onclick = () => {
+  const stops = sharedStops || savedStops;
+  tripDialog.close();
+  if (isMobile()) setSheet(false);
+  startTour({id:'custom',custom:true,title:'自訂行程',stops});
+};
+
+const tripPins = [];
+function endPreview() {
+  if ($('tripBack').hidden) return;
+  tripPins.splice(0).forEach(pin => pin.remove());
+  if (map.getLayer('trip-path')) map.removeLayer('trip-path');
+  if (map.getSource('trip-path')) map.removeSource('trip-path');
+  $('tripBack').hidden = true;
+  if (location.hash.startsWith('#trip=')) history.replaceState(null,'',location.pathname + location.search);
+}
+$('tripMap').onclick = () => {
+  const ids = sharedStops || savedStops;
+  tripDialog.close();
+  if (isMobile()) setSheet(false);
+  stopTour();
+  stopRide();
+  closeProfile();
+  closeCard();
+  const points = ids.map(id => tripPoint(byId.get(id)));
+  const bounds = new maplibregl.LngLatBounds();
+  points.forEach((point,i) => {
+    bounds.extend(point);
+    const element = document.createElement('div');
+    element.className = 'trip-pin';
+    element.textContent = i+1;
+    tripPins.push(new maplibregl.Marker({element}).setLngLat(point).addTo(map));
+  });
+  if (points.length > 1) {
+    map.addSource('trip-path',{type:'geojson',data:{type:'Feature',properties:{},geometry:{type:'LineString',coordinates:points}}});
+    map.addLayer({id:'trip-path',type:'line',source:'trip-path',paint:{'line-color':'#ffcb62','line-width':3,'line-dasharray':[2,2]}});
+  }
+  $('tripBack').hidden = false;
+  history.replaceState(null,'',tripHash(ids));
+  map.stop();
+  map.setPadding(viewPadding());
+  if (points.length === 1) map.easeTo({center:points[0],zoom:11,pitch:0});
+  else map.fitBounds(bounds,{padding:{top:64,bottom:64,left:30,right:30},maxZoom:12,pitch:0,linear:true});
+};
+$('tripBack').onclick = () => openTrip(sharedStops);
+syncTripButtons();
+
 // ---------------------------------------------------------------- 搜尋
 const searchDlg = $('search'), searchInput = $('searchInput'), searchList = $('searchResults');
 let searchItems = [], searchSel = 0;
@@ -3303,7 +3550,8 @@ function toast(msg) {
 
 function shareUrl() {
   const base = location.origin + location.pathname;
-  if (tour.def) return `${base}#tour=${tour.def.id}`;
+  if (tour.def) return base + tourHash(tour.def);
+  if (!$('tripBack').hidden) return base + tripHash(sharedStops || savedStops);
   // 海嘯模擬算完才會寫入網址、清除時移除；之後又選了導覽點等，網址已換成那一項
   if (tsu.on && location.hash.startsWith('#tsunami=')) return base + location.hash;
   if (vs.on && location.hash.startsWith('#view=')) return base + location.hash;
@@ -3418,6 +3666,7 @@ function bindRadioGroup(selector) {
 }
 
 function goHome() {
+  endPreview();
   stopTour(); stopOrbit(); stopRide();
   map.flyTo({ ...HOME(), padding: viewPadding(), speed: 1.1, curve: 1.4 });
 }
@@ -3586,6 +3835,7 @@ function bindUI() {
   $('aboutOpen').addEventListener('click', () => $('about').showModal());
 
   document.addEventListener('keydown', (e) => {
+    if (tripDialog.open) return;
     const tag = e.target.tagName;
     // 焦點在滑桿、核取方塊、選項鈕上時只放行 Esc（關面板、停止飛覽）；方向鍵與字母快捷鍵仍留給控制項本身
     const typing = (tag === 'INPUT' || tag === 'TEXTAREA' || e.target.isContentEditable)
@@ -3707,6 +3957,11 @@ function bindMap() {
 // ---------------------------------------------------------------- 網址狀態
 function applyHash() {
   const h = new URLSearchParams(location.hash.slice(1));
+  if (h.has('trip')) {
+    const ids = h.get('trip').split(',');
+    if (validStops(ids)) { openTrip(ids); return true; }
+    toast('行程連結含有重複或未知的站點');
+  }
   if (h.has('spot') && byId.has(h.get('spot'))) { selectSpot(byId.get(h.get('spot'))); return true; }
   if (h.has('section') && SECTIONS[h.get('section')]) {
     if (profile.section !== h.get('section')) openSection(h.get('section'));
