@@ -140,7 +140,8 @@ export function score(route,speeds,events) {
 }
 
 // 只在使用者主動開啟時查詢，每兩分鐘重算已取得的候選道路。
-const feedBase = '/traffic';
+const feedBase = ['localhost','127.0.0.1','[::1]'].includes(location.hostname)
+  ? '/traffic' : 'https://taiwan-3d-traffic.samhuang68.workers.dev';
 let geometry, snapshot;
 const pairs = new Map();
 
