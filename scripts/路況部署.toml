@@ -1,0 +1,10 @@
+name = "taiwan-3d-traffic"
+main = "路況服務.mjs"
+compatibility_date = "2026-06-01"
+workers_dev = true
+preview_urls = false
+no_bundle = true
+
+# 公開交通來源位於臺灣，讓讀取資料的執行位置靠近來源。
+[placement]
+region = "gcp:asia-east1"
