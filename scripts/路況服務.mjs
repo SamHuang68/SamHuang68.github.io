@@ -16,9 +16,12 @@ export default {
     const hit = await cache?.match(url.href);
     if (hit) return hit;
     const [source, ttl] = feed;
+    let failure = 'fetch';
     try {
       const upstream = await fetch(source,{redirect:'error',signal:AbortSignal.timeout(12000)});
+      failure = 'http-' + upstream.status;
       if (!upstream.ok) throw Error();
+      failure = 'content';
       const body = await upstream.text();
       const events = url.pathname === '/events';
       if (events ? !body.includes('"result"') : !body.includes('<SectionID>')) throw Error();
@@ -28,8 +31,9 @@ export default {
       }});
       if (cache) ctx.waitUntil(cache.put(url.href,result.clone()));
       return result;
-    } catch {
-      return new Response(null,{status:502,headers:{...headers,'Cache-Control':'no-store'}});
+    } catch (error) {
+      const kind = error.name==='TimeoutError' ? 'timeout' : failure;
+      return new Response(kind,{status:502,headers:{...headers,'Cache-Control':'no-store'}});
     }
   }
 };
