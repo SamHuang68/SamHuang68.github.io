@@ -4,12 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>台灣 3D 地景</title>
-  <meta name="description" content="在 3D 地球上飛覽台灣：即時串流衛星影像與實測地形，80 處導覽點、附近探索、自訂行程、14 條主題路線、日照與海平面模擬、地形剖面、半世紀地震目錄與隱沒帶震源剖面，以及自行車環島、健行步道與百岳旅遊專項。">
-  <meta name="app-version" content="2.14.0">
+  <meta name="description" content="在 3D 地球上飛覽台灣：即時串流衛星影像與實測地形，80 處導覽點、附近探索、自訂行程、行車估時與即時路況、14 條主題路線、日照與海平面模擬、地形剖面、半世紀地震目錄與隱沒帶震源剖面，以及自行車環島、健行步道與百岳旅遊專項。">
+  <meta name="app-version" content="2.15.0">
   <meta name="theme-color" content="#0b0d10">
   <meta property="og:type" content="website">
   <meta property="og:title" content="台灣 3D 地景">
-  <meta property="og:description" content="即時衛星影像與實測地形，80 處導覽點、附近探索、自訂行程、14 條主題路線、日照與海平面模擬。">
+  <meta property="og:description" content="即時衛星影像與實測地形，80 處導覽點、附近探索、自訂行程、行車估時與即時路況、14 條主題路線、日照與海平面模擬。">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230b0d10'/%3E%3Cpath d='M4 24 12 11l4 6 4-9 8 16z' fill='%23e9b44c'/%3E%3C/svg%3E">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -18,7 +18,7 @@
   <link rel="preconnect" href="https://tiles.openfreemap.org" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Serif+TC:wght@600;700&display=swap">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@6.14.0/dist/maplibre-gl.css">
-  <link rel="stylesheet" href="app.css?v=2.14.0">
+  <link rel="stylesheet" href="app.css?v=2.15.0">
 </head>
 <body>
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -450,6 +450,31 @@
     </div>
     <p id="tripNotice" role="status"></p>
     <button class="btn" id="tripMerge" hidden>加入我的行程</button>
+    <details id="drive">
+      <summary>開車規劃 · 導航與即時路況</summary>
+      <div class="trip-tools">
+        <button class="btn" id="driveRoute">計算車程</button>
+        <button class="btn" id="driveSort">最佳排序</button>
+      </div>
+      <label id="driveLock"><input type="checkbox" id="lockEnd"> 固定終點（起點一律固定）</label>
+      <p id="driveMessage" role="status"></p>
+      <button class="btn" id="driveApply" hidden>套用建議順序</button>
+      <div id="driveResult" hidden>
+        <strong id="driveTotal"></strong>
+        <ol id="driveLegs" aria-label="各段車程"></ol>
+        <button class="btn" id="driveMap">在地圖查看道路</button>
+      </div>
+      <label for="driveTarget">選擇目的地</label>
+      <select id="driveTarget"></select>
+      <div class="trip-tools">
+        <a class="btn" id="driveGo" target="_blank" rel="noopener noreferrer">從現在位置導航 ↗</a>
+        <button class="btn" id="driveLive" aria-expanded="false" aria-controls="driveFrame">即時路況</button>
+      </div>
+      <div id="driveFrame" hidden></div>
+      <p><a id="driveTraffic" target="_blank" rel="noopener noreferrer">Google 地圖路況 ↗</a> · <a href="https://www.pbs.gov.tw/pbs-road" target="_blank" rel="noopener noreferrer">警廣通報 ↗</a></p>
+      <p>查詢車程或排序時，景點座標會送至 <a href="https://routing.openstreetmap.de/about.html" target="_blank" rel="noopener">OSRM</a>。車程不含即時壅塞與停留時間。導航由 Google 地圖提供，請先確認實際入口與道路管制。</p>
+      <p>© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap 貢獻者</a> · <a href="https://www.openstreetmap.org/fixthemap" target="_blank" rel="noopener">回報圖資問題</a></p>
+    </details>
     <ol id="tripStops" aria-label="行程站點"></ol>
     <section id="tripFind">
       <h3>新增導覽點</h3>
@@ -462,7 +487,8 @@
       <ul id="tripMatches" aria-label="符合的導覽點"></ul>
     </section>
   </dialog>
+  <div id="driveCredit" hidden>OSRM · © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap 貢獻者</a> · <a href="https://www.openstreetmap.org/fixthemap" target="_blank" rel="noopener">回報圖資問題</a></div>
   <button class="btn" id="tripBack" hidden>返回行程</button>
-  <script type="module" src="app.js?v=2.14.0"></script>
+  <script type="module" src="app.js?v=2.15.0"></script>
 </body>
 </html>

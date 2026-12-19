@@ -809,3 +809,22 @@ body:not(.panel-collapsed) .maplibregl-ctrl-bottom-right { left: calc(var(--inse
 @media (min-width:761px) and (max-width:785px) {
   body.card-open .search-trigger { width:116px; padding-inline:6px; gap:3px; font-size:12px }
 }
+
+/* 道路行程 */
+#drive { margin:10px 0; padding:10px; border:1px solid #7fd1ae55; border-radius:12px; background:#7fd1ae08 }
+#drive summary { cursor:pointer; font-size:15px; font-weight:700; padding:5px 0; color:#90e2c0 }
+#drive a { color:#90e2c0; text-underline-offset:3px }
+#drive .btn { flex:1 1 auto; text-decoration:none; text-align:center }
+#drive label { display:block; font-size:14px; margin:10px 0 5px }
+#drive input { accent-color:#90e2c0 }
+#drive select { width:100%; color:var(--text); background:var(--ink); padding:9px; border-radius:8px; border:1px solid var(--line-strong); font-size:16px }
+#trip #driveMessage { white-space:pre-line; color:var(--accent) }
+#driveTotal { display:block; color:#90e2c0; font-size:18px; margin-top:12px }
+#driveLegs li { font-size:14px; justify-content:space-between }
+#driveLegs span { min-width:0; overflow-wrap:anywhere }
+#driveLegs .btn { flex:0 0 auto; font-size:13px }
+#driveMap, #driveApply { margin-top:8px; width:100%; background:#17463b }
+#driveFrame iframe { width:100%; height:clamp(300px,50vh,430px); border:0; border-radius:10px }
+#driveCredit { position:fixed; left:50%; transform:translateX(-50%); bottom:calc(var(--safe-b) + 38px); z-index:5; font-size:11px; white-space:nowrap; background:var(--glass-strong); padding:3px 6px; border-radius:6px }
+#driveCredit a { color:#90e2c0 }
+@media (max-width:760px) { #driveCredit { bottom:calc(var(--safe-b) + 85px) } }
