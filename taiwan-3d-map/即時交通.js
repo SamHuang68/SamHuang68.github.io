@@ -57,7 +57,12 @@ export function readEvents(rows,now=Date.now()) {
   const events=[],seen=new Set();
   let latest=0;
   for (const row of rows) {
+    if (!row || typeof row.happentime!=='string') continue;
     const time=Date.parse(row.happendate+'T'+row.happentime.slice(0,8)+'+08:00');
+    if (!Number.isFinite(time) || time>now+60000) continue;
+    // 更新時間只判斷來源是否持續更新，不延長舊事故或封路的採計期限。
+    const updated=Date.parse(String(row.modDttm).slice(0,19).replace(' ','T')+'+08:00');
+    if (fresh(updated,now,30)) latest=Math.max(latest,updated);
     if (!fresh(time,now,90)) continue;
     latest=Math.max(latest,time);
     const text=(row.comment||'').replace(/\s/g,'');
@@ -78,6 +83,43 @@ export function readEvents(rows,now=Date.now()) {
   }
   if (!fresh(latest,now,30)) throw Error('警廣資料逾時');
   return {events,latest};
+}
+
+// 高公局發布的是現行事件清單。EventStep 是續報序號，不能當作解除旗標。
+export function readFreeway(text,now=Date.now()) {
+  const doc=xml(text),time=Date.parse(field(doc,'UpdateTime'));
+  const list=doc.querySelector('LiveEventList > LiveEvents');
+  if (!list || field(doc,'AuthorityCode')!=='NFB' || !fresh(time,now,10))
+    throw Error('國道事件資料逾時或格式不符');
+  const reports=new Map();
+  for (const node of list.querySelectorAll('LiveEvent')) {
+    const id=field(node,'EventID'),step=Number(field(node,'EventStep'));
+    if (id && !(reports.get(id)?.step>=step)) reports.set(id,{node,step});
+  }
+  const events=[];
+  for (const {node} of reports.values()) {
+    const start=Date.parse(field(node,'EffectiveTime'));
+    const end=field(node,'EndTime') || field(node,'ExpireTime');
+    if (!(start<=now) || (end && !(Date.parse(end)>now))) continue;
+    const description=field(node,'Description');
+    if (/已解除|已排除|恢復通行|已開放|演練|預告/.test(description)) continue;
+    const road=field(node,'FreeExpressHighway Road').normalize('NFKC').match(/^國道([一二三四五六七八九十]|\d+)號$/);
+    const point=field(node,'Positions').match(/^POINT\s*\(([\d.]+)\s+([\d.]+)\)$/i);
+    if (!road || !point || !(point[1]>118 && point[1]<123 && point[2]>21 && point[2]<27)) continue;
+    const ref=String(Number(road[1]) || '〇一二三四五六七八九十'.indexOf(road[1]));
+    const regulation=field(node,'Impact Regulation');
+    const both=['3','7'].includes(regulation) || field(node,'Impact BlockWay')==='2';
+    const direction=both?'雙向':field(node,'FreeExpressHighway Direction');
+    if (!/北|南|東|西|雙向/.test(direction)) continue;
+    const closed=(field(node,'Impact Severity')==='2' || ['1','3','7'].includes(regulation))
+      && !/匝道|出入口|交流道入口|交流道出口|單線放行/.test(description);
+    const type=field(node,'EventType');
+    const kind=closed?'封路':type==='1'?'事故':type==='3'?'壅塞':null;
+    if (!kind) continue;
+    const [x,y]=xy([point[1],point[2]]);
+    events.push({x,y,kind,direction,ref,time:start,freeway:true});
+  }
+  return {freewayTime:time,events};
 }
 
 function aligns(dir,dx,dy) {
@@ -135,11 +177,15 @@ export function score(route,speeds,events) {
     covered+=s.length;
     delay+=Math.max(0,3.6*s.length/Math.max(1,speed)-s.seconds);
   }
-  const hits=events.filter(e=>route.parts.some(p=>{
+  const matches=events.filter(e=>route.parts.some(p=>{
     if (Math.abs(e.x-p.x)>p.len+50 || Math.abs(e.y-p.y)>p.len+50) return false;
     if (e.ref ? e.ref!==p.ref : p.highway) return false;
     return aligns(e.direction,p.dx,p.dy) && gap(p,e.x,e.y)<(e.ref?48:25);
   }));
+  // 先對應行車方向與路線，再合併警廣及高公局相近的同類通報。
+  const hits=matches.filter((e,i)=>!e.freeway || !matches.some((other,j)=>
+    j<i && !other.freeway && e.kind===other.kind && e.ref===other.ref &&
+    Math.hypot(e.x-other.x,e.y-other.y)<150));
   const blocked=hits.some(e=>e.kind==='封路');
   const risk=hits.reduce((s,e)=>s+(e.kind==='事故'?600:e.kind==='壅塞'?300:0),0);
   // 同一車流可能同時有低速及通報，採較大的延誤值避免直接重複相加。
@@ -161,10 +207,13 @@ async function feed(path) {
 
 export async function traffic(force) {
   if (!force && snapshot && fresh(snapshot.loaded,Date.now(),2) &&
+      (!snapshot.latest || fresh(snapshot.latest,Date.now(),30)) &&
+      (!snapshot.freewayTime || fresh(snapshot.freewayTime,Date.now(),10)) &&
       (!snapshot.time || fresh(snapshot.time,Date.now(),10))) return snapshot;
   if (!geometry) geometry=feed('/sections').then(r=>r.text()).then(roadGrid).catch(e=>{geometry=null;throw e;});
-  const [roads,speed,events]=await Promise.allSettled([
-    geometry, feed('/speed').then(r=>r.text()), feed('/events').then(r=>r.json()).then(data=>readEvents(data.result))
+  const [roads,speed,events,backup]=await Promise.allSettled([
+    geometry, feed('/speed').then(r=>r.text()), feed('/events').then(r=>r.json()).then(data=>readEvents(data.result)),
+    feed('/freeway-events').then(r=>r.text()).then(text=>readFreeway(text))
   ]);
   let flow;
   if (roads.value && speed.value) {
@@ -172,8 +221,10 @@ export async function traffic(force) {
     catch { geometry=null; }
   }
   snapshot=null;
-  if (!flow && !events.value) throw Error('即時來源失效或逾時，已停止估算。請重試或關閉即時重算。');
-  snapshot={loaded:Date.now(),roads:roads.value,speeds:new Map(),events:[],...flow,...events.value};
+  if (!flow && !events.value && !backup.value) throw Error('即時來源失效或逾時，已停止估算。請重試或關閉即時重算。');
+  snapshot={loaded:Date.now(),roads:roads.value,speeds:new Map(),...flow,
+    latest:events.value?.latest,freewayTime:backup.value?.freewayTime,
+    events:[...events.value?.events||[],...backup.value?.events||[]]};
   return snapshot;
 }
 
@@ -222,7 +273,10 @@ export async function compare(ids,points,live,sort,getRoutes,active,progress) {
   }
   if (live.time && !fresh(live.time,Date.now(),10)) throw Error('路況已過期，請重新查詢。');
   const clock=time=>new Date(time).toLocaleTimeString('zh-TW',{hour12:false,timeZone:'Asia/Taipei'});
-  const messages=[live.time?'國道車速 '+clock(live.time):'國道車速缺漏',live.latest?'警廣最新通報 '+clock(live.latest):'警廣缺漏'];
+  const messages=[live.time?'國道車速 '+clock(live.time):'國道車速缺漏'];
+  if (live.latest) messages.push('警廣更新 '+clock(live.latest));
+  if (live.freewayTime) messages.push((live.latest?'高公局事件 ':'警廣未更新或無回應，僅國道事件備援 ')+clock(live.freewayTime));
+  else messages.push(live.latest?'高公局事件暫不可用':'事件來源均無法使用，僅依車速與路網估時');
   if (excluded) messages.push('疑似封路，排除 '+excluded+' 條候選');
   if (changed) messages.push(changed+' 段改採替代道路');
   if (warnings.size) messages.push('第 '+[...warnings].map(i=>i+1).join('、')+' 站離道路超過百公尺');

@@ -3,6 +3,7 @@ const freeway = 'https://tisvcloud.freeway.gov.tw/history/motc20/';
 const feeds = new Map([
   ['/speed', [freeway + 'LiveTraffic.xml', 55]],
   ['/sections', [freeway + 'SectionShape.xml', 43200]],
+  ['/freeway-events', [freeway + 'LiveEvents.xml', 60]],
   ['/events', ['https://rtr.pbs.gov.tw/NMP103_PbsWS/resources/roadData/opendata', 60]],
 ]);
 
@@ -26,7 +27,8 @@ export default {
       failure = 'content';
       const body = await upstream.text();
       const events = url.pathname === '/events';
-      if (events ? !body.includes('"result"') : !body.includes('<SectionID>')) throw Error();
+      const marker = events ? '"result"' : url.pathname === '/freeway-events' ? '<LiveEventList' : '<SectionID>';
+      if (!body.includes(marker)) throw Error();
       const result = new Response(body,{headers:{
         ...headers,'Cache-Control':'public, max-age=' + ttl,
         'Content-Type':events ? 'application/json; charset=utf-8' : 'application/xml; charset=utf-8',

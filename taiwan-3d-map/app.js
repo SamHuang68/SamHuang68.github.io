@@ -3715,7 +3715,7 @@ function updateLiveMap() {
 }
 
 async function queryTraffic(ids,sort,force,token) {
-  const api=await import('./即時交通.js?v=2.17.0');
+  const api=await import('./即時交通.js?v=2.18.0');
   const live=await api.traffic(force);
   if (token!==requestId) return;
   const result=await api.compare(ids,ids.map(id=>tripPoint(byId.get(id))),live,sort,
@@ -3750,7 +3750,7 @@ async function queryDrive(sort,force=false) {
     clearTimeout(autoTimer);
     liveSort=sort;
     $('trafficRefresh').disabled=true;
-    $('trafficState').textContent='正在更新國道車速與警廣通報…';
+    $('trafficState').textContent='正在更新國道車速、警廣及高公局事件…';
   }
   const ids = driveIds();
   const token = ++requestId;
