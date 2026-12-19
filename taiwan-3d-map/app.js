@@ -1,4 +1,4 @@
-// 台灣 3D 地景 2.16
+// 台灣 3D 地景 2.17
 // MapLibre GL JS 6 globe + 3D terrain。影像與地形都即時串流公開圖磚：
 //   衛星 Esri World Imagery、地形 AWS Terrarium（含海底水深）、地名與建築 OpenFreeMap。
 // 游標高程、地形剖面與「海面壓平」地形都直接解碼同一份 Terrarium 圖磚，不另備資料。
@@ -3493,7 +3493,133 @@ function resetDrive() {
   selectDestination();
 }
 
+// 以同一次路況快照比較通行時間，避免拿不同時間的估算互相比較。
+function legChoices(leg, index) {
+  const box = document.createElement('details');
+  box.className = 'leg-choices';
+  box.dataset.leg = index;
+  const summary = document.createElement('summary');
+  const first = leg.choices[0];
+  const saving = first.duration - leg.duration;
+  const reason = first.blocked ? '原路疑似封閉，已改道' :
+    saving > 0 ? '改道省約 ' + (saving < 60 ? Math.round(saving) + ' 秒' : Math.round(saving/60) + ' 分') :
+    leg.choices.length === 1 ? '僅有一條候選道路' : '原路估時最短';
+  summary.textContent = reason + ' · 查看比較';
+  box.append(summary);
+  for (const [i,option] of leg.choices.entries()) {
+    const item = document.createElement('div');
+    item.className = 'leg-choice';
+    if (option.selected) item.classList.add('chosen');
+    const title = document.createElement('strong');
+    title.textContent = (option.selected ? '✓ ' : '') + (i ? '替代 ' + i : '原路') + ' · ' + option.name;
+    const time = document.createElement('strong');
+    time.textContent = option.blocked ? '疑似封路' : driveTime(option.duration);
+    const detail = document.createElement('small');
+    detail.textContent = driveLength(option.distance) + ' · 車速涵蓋 ' + driveLength(Math.min(option.distance,option.covered)) +
+      (option.events ? ' · ' + option.events : '') +
+      (option.blocked ? ' · 已排除' : ' · 估計延誤 ' + Math.ceil(option.delay/60) + ' 分');
+    item.append(title,time,detail);
+    box.append(item);
+  }
+  return box;
+}
+
+let speedLine = null;
+const roadDot = document.createElement('div');
+roadDot.className = 'speed-dot';
+const roadMarker = new maplibregl.Marker({element:roadDot});
+const speedSlider = $('speedSlider');
+function buildSpeedLine(route) {
+  const samples = [], features = [], stops = [];
+  let distance = 0, slow = null;
+  for (const [legIndex,leg] of route.legs.entries()) {
+    const length = leg.bands.reduce((sum,b)=>sum+b.len,0);
+    let feature;
+    for (const band of leg.bands) {
+      const speed = band.speed;
+      const color = speed == null ? '#bbc3cf' : speed < 40 ? '#ff795e' : speed < 70 ? '#ffc45b' : '#52e6c4';
+      const start = distance;
+      distance += band.len * leg.distance / length;
+      const sample = {...band,start,end:distance,color,legIndex};
+      samples.push(sample);
+      if (speed != null && (!slow || speed < slow.speed)) slow = sample;
+      if (!feature || feature.properties.color !== color) {
+        feature = {type:'Feature',properties:{color},geometry:{type:'LineString',coordinates:[band.a]}};
+        features.push(feature);
+        stops.push({color,start});
+      }
+      feature.geometry.coordinates.push(band.b);
+    }
+  }
+  return distance ? {distance,samples,slow,stops,data:{type:'FeatureCollection',features}} : null;
+}
+
+function locateSpeed(move=false,zoom=false) {
+  if (!speedLine) return;
+  const position = Math.min(+speedSlider.value,speedLine.distance);
+  const b = speedLine.samples.find(s=>s.end>=position) || speedLine.samples.at(-1);
+  const f = clamp((position-b.start)/(b.end-b.start || 1),0,1);
+  const center = b.a.map((x,i)=>x+(b.b[i]-x)*f);
+  const label = b.speed == null ? '無車速資料' : b.speed + ' km/h';
+  $('speedPlace').textContent = driveLength(position) + ' · ' + b.name;
+  $('speedReading').textContent = label;
+  $('speedReading').style.color = roadDot.style.background = b.color;
+  speedSlider.setAttribute('aria-valuetext','第 ' + (b.legIndex+1) + ' 段，' + $('speedPlace').textContent + '，' + label);
+  roadMarker.setLngLat(center);
+  if (move) map.easeTo({center,zoom:zoom ? 12 : map.getZoom(),duration:reduceMQ.matches ? 0 : zoom ? 560 : 90});
+}
+
+function showSpeedLine() {
+  const strip = $('speedStrip');
+  if (!speedLine) return clearSpeedLine();
+  const {distance,stops,slow,data} = speedLine;
+  if (map.getSource('trip-speeds')) map.getSource('trip-speeds').setData(data);
+  else {
+    map.addSource('trip-speeds',{type:'geojson',data});
+    map.addLayer({id:'trip-speeds',type:'line',source:'trip-speeds',
+      paint:{'line-width':5,'line-color':['get','color']}});
+  }
+  const old = strip.hidden ? null : +speedSlider.value;
+  strip.hidden=false;
+  speedSlider.max=Math.ceil(distance);
+  speedSlider.value=old ?? (slow ? (slow.start+slow.end)/2 : distance/2);
+  $('speedBar').style.background='linear-gradient(to right,'+stops.map((s,i)=>
+    s.color+' '+100*s.start/distance+'% '+100*(stops[i+1]?.start ?? distance)/distance+'%').join(',')+')';
+  $('speedSlow').disabled=!slow;
+  $('speedSlow').textContent=slow ? '最低速 ' + slow.speed + ' km/h' : '無車速資料';
+  locateSpeed();
+  roadMarker.addTo(map);
+}
+
+function clearSpeedLine() {
+  $('speedStrip').hidden=true;
+  roadMarker.remove();
+  if (map.getLayer('trip-speeds')) map.removeLayer('trip-speeds');
+  if (map.getSource('trip-speeds')) map.removeSource('trip-speeds');
+}
+
+speedSlider.oninput=()=>locateSpeed(true);
+$('speedSlow').onclick=()=>{
+  const slow=speedLine?.slow;
+  if (!slow) return;
+  speedSlider.value=(slow.start+slow.end)/2;
+  locateSpeed(true,true);
+};
+$('speedAll').onclick=()=>fitDrive();
+function fitDrive() {
+  if (!drivePath?.length) return;
+  const bounds=new maplibregl.LngLatBounds();
+  drivePath.forEach(point=>bounds.extend(point));
+  driveIds().forEach(id=>bounds.extend(tripPoint(byId.get(id))));
+  const pad=viewPadding();
+  const room=innerHeight-pad.top-pad.bottom;
+  const bottom=Math.min(room*0.49,innerHeight-$('speedStrip').getBoundingClientRect().top-pad.bottom+18);
+  map.fitBounds(bounds,{padding:{top:Math.min(72,room*0.22),bottom:Math.max(0,bottom),left:26,right:26},maxZoom:12,pitch:0,linear:true});
+}
+
 function renderDriveRoute(ids,route) {
+  speedLine=route.legs.every(leg=>leg.bands) ? buildSpeedLine(route) : null;
+  const expanded=new Set([...$('driveLegs').querySelectorAll('details[open]')].map(el=>el.dataset.leg));
   drivePath = route.geometry.coordinates;
   $('driveTotal').textContent = driveLength(route.distance) + ' · 約 ' + driveTime(route.duration);
   $('driveLegs').replaceChildren(...route.legs.map((leg,i) => {
@@ -3515,6 +3641,11 @@ function renderDriveRoute(ids,route) {
     link.textContent = '路線 ↗';
     link.setAttribute('aria-label',text.firstChild.textContent + '的 Google 地圖路線');
     row.append(text,link);
+    if (leg.choices) {
+      const choices=legChoices(leg,i);
+      choices.open=expanded.has(String(i));
+      row.append(choices);
+    }
     return row;
   }));
   $('driveResult').hidden=false;
@@ -3525,6 +3656,7 @@ function invalidateDrive() {
   clearTimeout(autoTimer);
   requestId++;
   liveSort=false;
+  speedLine=null;
   drivePath=proposal=null;
   $('driveResult').hidden=$('driveApply').hidden=true;
   $('trafficState').textContent='';
@@ -3579,10 +3711,11 @@ function updateLiveMap() {
     return;
   }
   map.getSource('trip-path')?.setData({type:'Feature',properties:{},geometry:{type:'LineString',coordinates:drivePath}});
+  showSpeedLine();
 }
 
 async function queryTraffic(ids,sort,force,token) {
-  const api=await import('./即時交通.js?v=2.16.0');
+  const api=await import('./即時交通.js?v=2.17.0');
   const live=await api.traffic(force);
   if (token!==requestId) return;
   const result=await api.compare(ids,ids.map(id=>tripPoint(byId.get(id))),live,sort,
@@ -3734,6 +3867,7 @@ $('driveMap').onclick = () => previewTrip(drivePath);
 const tripPins = [];
 function endPreview() {
   if ($('tripBack').hidden) return;
+  clearSpeedLine();
   tripPins.splice(0).forEach(pin => pin.remove());
   if (map.getLayer('trip-path')) map.removeLayer('trip-path');
   if (map.getSource('trip-path')) map.removeSource('trip-path');
@@ -3765,17 +3899,25 @@ function previewTrip(path) {
   if (points.length > 1) {
     map.addSource('trip-path',{type:'geojson',data:{type:'Feature',properties:{},geometry:{type:'LineString',coordinates:path || points}}});
     map.addLayer({id:'trip-path',type:'line',source:'trip-path',paint:path
-      ? {'line-color':'#63ffe0','line-width':5}
+      ? {'line-color':speedLine?'#132830':'#63ffe0','line-width':speedLine?8:5}
       : {'line-color':'#ffcb62','line-width':3,'line-dasharray':[2,2]}});
   }
   $('tripBack').hidden = false;
   history.replaceState(null,'',tripHash(ids));
   map.stop();
   map.setPadding(viewPadding());
-  if (points.length === 1) map.easeTo({center:points[0],zoom:11,pitch:0});
+  if (path && speedLine) { showSpeedLine(); fitDrive(); }
+  else if (points.length === 1) map.easeTo({center:points[0],zoom:11,pitch:0});
   else map.fitBounds(bounds,{padding:{top:64,bottom:64,left:30,right:30},maxZoom:12,pitch:0,linear:true});
 };
-$('tripBack').onclick = () => openTrip(sharedStops);
+$('tripBack').onclick = () => {
+  const road=!$('driveCredit').hidden;
+  openTrip(sharedStops);
+  if (road && !$('driveResult').hidden) {
+    $('driveMap').focus({preventScroll:true});
+    $('driveTotal').scrollIntoView({block:'center'});
+  }
+};
 syncTripButtons();
 
 // ---------------------------------------------------------------- 搜尋

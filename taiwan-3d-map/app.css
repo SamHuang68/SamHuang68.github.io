@@ -834,3 +834,70 @@ body:not(.panel-collapsed) .maplibregl-ctrl-bottom-right { left: calc(var(--inse
 #drive #trafficRefresh { font-size:13px; padding:4px 7px }
 #trip #trafficState:not(:empty) { padding:8px; border-left:3px solid #90e2c0; color:var(--text); background:#7fd1ae0a }
 #trafficHelp summary { font-size:13px }
+
+/* 行程中的道路比較與地圖里程尺 */
+#driveLegs li:has(.leg-choices) { flex-wrap:wrap }
+#driveLegs li > span { flex:1 }
+.leg-choices { width:100%; min-width:0 }
+#drive .leg-choices summary { font-size:13px; padding:7px 0; color:#acd4e7 }
+.leg-choice { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:2px 8px; margin:5px 0; padding:9px; background:#10151b; border-radius:8px; font-size:13px }
+.leg-choice.chosen { background:#14362f; color:#98f4d9 }
+#trip .leg-choice small { grid-column:1/-1; color:#ccd5d8 }
+#speedStrip {
+  position:fixed; z-index:8; bottom:calc(62px + var(--safe-b)); left:var(--inset-l); right:var(--inset-r);
+  margin:auto; max-width:570px; padding:10px 14px; background:rgba(13,22,27,.96);
+  border:1px solid #ffffff38; border-radius:14px; box-shadow:0 6px 26px #0006;
+  font-size:13px; font-variant-numeric:tabular-nums
+}
+.speed-head,.speed-actions,.speed-key { display:flex; justify-content:space-between; align-items:center; gap:6px }
+#speedPlace { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+#speedReading { white-space:nowrap }
+.speed-track { position:relative; height:32px; margin:0 8px }
+#speedBar { position:absolute; top:11px; width:100%; height:10px; border-radius:4px }
+#speedSlider { position:absolute; inset:0 -8px; margin:0; width:calc(100% + 16px); height:32px; background:transparent; appearance:none; cursor:ew-resize; padding:0; border:none }
+#speedSlider::-webkit-slider-thumb { appearance:none; width:16px; height:22px; border-radius:6px; border:3px solid white; background:#11232a; box-shadow:0 0 4px #000 }
+#speedSlider::-moz-range-thumb { width:12px; height:16px; border:3px solid white; border-radius:5px; background:#11232a }
+#speedSlider:focus-visible { outline:2px solid var(--accent); border-radius:6px }
+.speed-actions .btn { height:32px; padding:0 8px; font-size:12px }
+.speed-key { font-size:11px; color:#dce7e9; gap:8px }
+.speed-key span { white-space:nowrap }
+.speed-key span::before { content:''; display:inline-block; height:8px; width:8px; background:var(--tone); border-radius:2px; margin-right:4px }
+.speed-dot { width:16px; height:16px; border:3px solid white; border-radius:50%; box-shadow:0 0 0 5px #142833aa,0 2px 8px #000; pointer-events:none }
+@media (max-width:945px) {
+  .speed-actions { flex-wrap:wrap }
+  .speed-key { width:100%; justify-content:space-around }
+  #speedStrip { padding:8px 10px }
+}
+@media (max-width:760px) {
+  #speedStrip { left:8px; right:8px; bottom:calc(109px + var(--safe-b)) }
+}
+@media (max-height:510px) {
+  #speedStrip { padding:5px 9px; bottom:calc(54px + var(--safe-b)) }
+  .speed-track { height:26px }
+  #speedSlider { height:26px }
+  #speedBar { top:8px }
+  .speed-actions { gap:3px }
+  .speed-actions .btn { height:27px }
+}
+@media (max-width:760px) and (max-height:510px) {
+  #speedStrip { bottom:calc(84px + var(--safe-b)) }
+  body:has(#speedStrip:not([hidden])) #driveCredit { bottom:calc(60px + var(--safe-b)) }
+}
+
+@media (min-width:761px) {
+  #tripBack { left:max(50%,calc(var(--inset-l) + 118px)) }
+  #driveCredit { left:calc((100% + var(--inset-l) - var(--inset-r)) / 2) }
+}
+@media (min-width:761px) and (max-height:510px) {
+  body:has(#speedStrip:not([hidden])) #driveCredit { bottom:calc(30px + var(--safe-b)) }
+}
+@media (max-width:760px) {
+  body:has(#speedStrip:not([hidden])) .tools {
+    max-height:calc(100dvh - 313px - var(--safe-b));
+    overflow-y:auto; overscroll-behavior:contain;
+  }
+  body:has(#speedStrip:not([hidden])) .tool { flex:none }
+}
+@media (max-width:760px) and (max-height:510px) {
+  body:has(#speedStrip:not([hidden])) .tools { max-height:max(40px,calc(100dvh - 265px - var(--safe-b))) }
+}

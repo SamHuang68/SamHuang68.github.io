@@ -47,7 +47,7 @@ export function readSpeeds(text,roads,now=Date.now()) {
   for (const node of doc.querySelectorAll('LiveTraffic')) {
     const speed=Number(field(node,'TravelSpeed'));
     if (field(node,'TravelSpeed').trim() && speed>=0 && speed<=160 && fresh(Date.parse(field(node,'DataCollectTime')),now,10))
-      speeds.set(field(node,'SectionID'),Math.max(1,speed));
+      speeds.set(field(node,'SectionID'),speed);
   }
   if (!speeds.size) throw Error('車速資料不足');
   return {time,speeds};
@@ -91,13 +91,19 @@ function aligns(dir,dx,dy) {
 
 // 路線幾何只比對一次。更新車速時重用分段長度與基準秒數。
 export function prepare(route,grid) {
-  const sections=new Map(),parts=[];
+  const sections=new Map(),parts=[],bands=[],names=new Map();
   for (const step of route.legs[0].steps) {
     const highway=/高速公路|國道|五股楊梅高架|汐止五股高架/.test(step.name);
     const ref=highway ? step.ref?.match(/\d+/)?.[0] : null;
+    const name=step.name || step.ref || '未命名路段';
+    if (step.name || step.ref) names.set(name,(names.get(name)||0)+step.distance);
     segments(step.geometry.coordinates,p=>{
       parts.push({...p,ref,highway});
-      if (!highway || !step.distance) return;
+      const at=t=>[(p.x+p.dx*t)/101700,(p.y+p.dy*t)/111200];
+      if (!highway || !step.distance) {
+        bands.push({name,len:p.len,a:at(0),b:at(1)});
+        return;
+      }
       const count=Math.ceil(p.len/60);
       for (let j=0;j<count;j++) {
         const x=p.x+p.dx*(j+0.5)/count,y=p.y+p.dy*(j+0.5)/count;
@@ -107,6 +113,7 @@ export function prepare(route,grid) {
           const d=gap(q,x,y);
           if (d<nearest) { nearest=d; id=q.id; }
         }
+        bands.push({name,id,len:p.len/count,a:at(j/count),b:at((j+1)/count)});
         if (!id) continue;
         const s=sections.get(id)||{length:0,seconds:0};
         const length=p.len/count;
@@ -116,16 +123,17 @@ export function prepare(route,grid) {
       }
     });
   }
-  return {sections,parts,base:route.duration,distance:route.distance,geometry:route.geometry};
+  const name=[...names].sort((a,b)=>b[1]-a[1])[0]?.[0] || '未命名路段';
+  return {sections,parts,bands,name,base:route.duration,distance:route.distance,geometry:route.geometry};
 }
 
 export function score(route,speeds,events) {
   let delay=0,covered=0;
   for (const [id,s] of route.sections) {
     const speed=speeds.get(id);
-    if (!speed) continue;
+    if (speed==null) continue;
     covered+=s.length;
-    delay+=Math.max(0,3.6*s.length/speed-s.seconds);
+    delay+=Math.max(0,3.6*s.length/Math.max(1,speed)-s.seconds);
   }
   const hits=events.filter(e=>route.parts.some(p=>{
     if (Math.abs(e.x-p.x)>p.len+50 || Math.abs(e.y-p.y)>p.len+50) return false;
@@ -203,7 +211,13 @@ export async function compare(ids,points,live,sort,getRoutes,active,progress) {
     costs[i][j]=best.duration;
     if (j===i+1) {
       if (best!==candidates[0] && !best.blocked) changed++;
-      legs.push(best);
+      const chosen=pair.routes[candidates.indexOf(best)];
+      const choices=candidates.map((item,k)=>({
+        selected:item===best,name:pair.routes[k].name,duration:item.duration,distance:item.distance,
+        covered:item.covered,delay:item.delay,blocked:item.blocked,events:[...new Set(item.hits.map(e=>e.kind))].join('、')
+      }));
+      const bands=chosen.bands.map(b=>({...b,speed:live.speeds.get(b.id)}));
+      legs.push({...best,bands,choices});
     }
   }
   if (live.time && !fresh(live.time,Date.now(),10)) throw Error('路況已過期，請重新查詢。');
