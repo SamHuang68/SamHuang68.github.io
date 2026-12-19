@@ -1,4 +1,4 @@
-// 台灣 3D 地景 2.15
+// 台灣 3D 地景 2.16
 // MapLibre GL JS 6 globe + 3D terrain。影像與地形都即時串流公開圖磚：
 //   衛星 Esri World Imagery、地形 AWS Terrarium（含海底水深）、地名與建築 OpenFreeMap。
 // 游標高程、地形剖面與「海面壓平」地形都直接解碼同一份 Terrarium 圖磚，不另備資料。
@@ -3215,6 +3215,7 @@ function openTrip(shared = null) {
   renderTrip();
   if (!tripDialog.open) tripDialog.showModal();
   tripDialog.scrollTop = 0;
+  resumeTraffic();
 }
 
 function tripRow(s, caption, number) {
@@ -3472,7 +3473,13 @@ function resetDrive() {
   const key = ids.join(',') + (sharedStops ? ':shared' : '');
   if (key === driveKey) return;
   driveKey = key;
-  requestId++;
+  invalidateDrive();
+  lastLive=0;
+  $('trafficRefresh').disabled=false;
+  $('trafficOption').hidden=ids.length<2 || ids.length>5;
+  if ($('trafficOption').hidden) $('trafficOn').checked=false;
+  $('trafficRefresh').hidden=!$('trafficOn').checked;
+  $('trafficHint').textContent=ids.length>5?'即時比對限 2 至 5 站，較長行程仍可使用一般路網排序。':'即時重算開啟後，行程或道路預覽可見時每兩分鐘更新。';
   drivePath = proposal = null;
   $('drive').hidden = !ids.length;
   $('driveResult').hidden = $('driveApply').hidden = true;
@@ -3486,7 +3493,132 @@ function resetDrive() {
   selectDestination();
 }
 
-async function queryDrive(sort) {
+function renderDriveRoute(ids,route) {
+  drivePath = route.geometry.coordinates;
+  $('driveTotal').textContent = driveLength(route.distance) + ' · 約 ' + driveTime(route.duration);
+  $('driveLegs').replaceChildren(...route.legs.map((leg,i) => {
+    const row = document.createElement('li');
+    const text = document.createElement('span');
+    text.textContent = byId.get(ids[i]).short + ' → ' + byId.get(ids[i+1]).short;
+    const info = document.createElement('small');
+    info.textContent = driveLength(leg.distance) + ' · ' + driveTime(leg.duration);
+    if (leg.hits) {
+      const kinds=leg.hits.map(e=>e.kind).join('、');
+      info.textContent+=' · '+(kinds?kinds+'，':'')+'延誤約 '+Math.ceil(leg.delay/60)+' 分';
+    }
+    text.append(info);
+    const link = document.createElement('a');
+    link.className = 'btn';
+    link.href = directions + drivePoint(ids[i+1]) + '&origin=' + drivePoint(ids[i]);
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    link.textContent = '路線 ↗';
+    link.setAttribute('aria-label',text.firstChild.textContent + '的 Google 地圖路線');
+    row.append(text,link);
+    return row;
+  }));
+  $('driveResult').hidden=false;
+}
+
+let autoTimer, liveSort=false, lastLive=0;
+function invalidateDrive() {
+  clearTimeout(autoTimer);
+  requestId++;
+  liveSort=false;
+  drivePath=proposal=null;
+  $('driveResult').hidden=$('driveApply').hidden=true;
+  $('trafficState').textContent='';
+}
+function scheduleTraffic() {
+  clearTimeout(autoTimer);
+  if (!$('trafficOn').checked || !lastLive) return;
+  autoTimer=setTimeout(()=>{
+    if (!document.hidden && ((tripDialog.open && $('drive').open) || !$('driveCredit').hidden)) {
+      queryDrive(liveSort,true);
+    }
+  },Math.max(1000,120000-(Date.now()-lastLive)));
+}
+function resumeTraffic() {
+  if (document.hidden || !$('trafficOn').checked || !lastLive || $('driveRoute').disabled) return;
+  if (Date.now()-lastLive>=120000 && ((tripDialog.open && $('drive').open) || !$('driveCredit').hidden))
+    queryDrive(liveSort,true);
+  else scheduleTraffic();
+}
+document.addEventListener('visibilitychange',resumeTraffic);
+$('drive').addEventListener('toggle',resumeTraffic);
+$('trafficOn').onchange=()=>{
+  invalidateDrive();
+  lastLive=0;
+  $('trafficRefresh').hidden=!$('trafficOn').checked;
+  $('trafficRefresh').disabled=false;
+  $('driveRoute').disabled=driveIds().length<2;
+  $('driveSort').disabled=driveIds().length<3;
+  $('driveMessage').textContent='已切換為一般路網估時。';
+  if ($('trafficOn').checked) queryDrive(false,true);
+};
+$('trafficRefresh').onclick=()=>queryDrive(liveSort,true);
+
+async function fetchPair(points,token) {
+  await new Promise(resolve=>setTimeout(resolve,Math.max(0,nextQuery-Date.now())));
+  if (token!==requestId) throw Error('行程已變更');
+  nextQuery=Date.now()+1200;
+  const coords=points.map(p=>p.join(',')).join(';');
+  const url='https://routing.openstreetmap.de/routed-car/route/v1/driving/'+coords+
+    '?overview=full&geometries=geojson&steps=true&alternatives=3';
+  const r=await fetch(url,{signal:AbortSignal.timeout(20000)});
+  if (r.status===429) nextQuery=Date.now()+30000;
+  if (!r.ok && r.status!==400) throw Error('道路服務暫時無法使用。');
+  return r.json();
+}
+
+function updateLiveMap() {
+  if ($('driveCredit').hidden) return;
+  if (!drivePath) {
+    endPreview();
+    openTrip(sharedStops);
+    return;
+  }
+  map.getSource('trip-path')?.setData({type:'Feature',properties:{},geometry:{type:'LineString',coordinates:drivePath}});
+}
+
+async function queryTraffic(ids,sort,force,token) {
+  const api=await import('./即時交通.js?v=2.16.0');
+  const live=await api.traffic(force);
+  if (token!==requestId) return;
+  const result=await api.compare(ids,ids.map(id=>tripPoint(byId.get(id))),live,sort,
+    points=>fetchPair(points,token),()=>token===requestId,
+    (i,n)=>$('driveMessage').textContent='比對候選道路 '+i+' / '+n+'…');
+  if (!result || token!==requestId) return;
+  const status=$('driveMessage');
+  $('trafficState').textContent=result.messages;
+  drivePath=null;
+  $('driveResult').hidden=true;
+  if (result.route) {
+    renderDriveRoute(ids,result.route);
+    status.textContent='已依最新可用資料選路。未涵蓋的路段沿用一般估時。';
+  } else status.textContent='目前順序有路段封閉或無法通行，沒有可用的替代道路。';
+  if (sort) {
+    const {order,before,after}=driveOrder(result.costs,$('lockEnd').checked);
+    if (!Number.isFinite(after)) status.textContent='候選道路無法連通所有站點，未變更行程。';
+    else if (after>=before-0.01) status.textContent='依目前路況，未找到更快的站序。';
+    else {
+      proposal=order.map(i=>ids[i]);
+      status.textContent=(Number.isFinite(before)?driveTime(before):'原順序無法通行')+' → '+driveTime(after)+'。\n'+proposal.map(id=>byId.get(id).short).join(' → ');
+      $('driveApply').hidden=false;
+    }
+  }
+  updateLiveMap();
+}
+
+async function queryDrive(sort,force=false) {
+  const useLive=$('trafficOn').checked;
+  if (useLive && driveIds().length<2) return;
+  if (useLive) {
+    clearTimeout(autoTimer);
+    liveSort=sort;
+    $('trafficRefresh').disabled=true;
+    $('trafficState').textContent='正在更新國道車速與警廣通報…';
+  }
   const ids = driveIds();
   const token = ++requestId;
   const service = sort ? 'table' : 'route';
@@ -3497,6 +3629,18 @@ async function queryDrive(sort) {
   proposal = null;
   status.textContent = sort ? '正在比較各站之間的行車時間…' : '正在取得汽車路線…';
   try {
+    if (useLive) {
+      try { await queryTraffic(ids,sort,force,token); }
+      catch (error) {
+        if (token!==requestId) return;
+        drivePath=null;
+        $('driveResult').hidden=true;
+        $('trafficState').textContent='資料不完整，未沿用先前估算。';
+        status.textContent=/^[一-龥]/.test(error.message)?error.message:'無法取得路況，請稍後重試或關閉即時重算。';
+        updateLiveMap();
+      }
+      return;
+    }
     let data = driveCache.get(key);
     if (!data) {
       await new Promise(resolve => setTimeout(resolve, Math.max(0,nextQuery-Date.now())));
@@ -3546,25 +3690,7 @@ async function queryDrive(sort) {
       const route = data.routes[0];
       if (route.legs.length !== ids.length-1 || !route.geometry?.coordinates?.length ||
           ![route,...route.legs].every(x => Number.isFinite(x.duration) && Number.isFinite(x.distance))) throw Error();
-      drivePath = route.geometry.coordinates;
-      $('driveTotal').textContent = driveLength(route.distance) + ' · 約 ' + driveTime(route.duration);
-      $('driveLegs').replaceChildren(...route.legs.map((leg,i) => {
-        const row = document.createElement('li');
-        const text = document.createElement('span');
-        text.textContent = byId.get(ids[i]).short + ' → ' + byId.get(ids[i+1]).short;
-        const info = document.createElement('small');
-        info.textContent = driveLength(leg.distance) + ' · ' + driveTime(leg.duration);
-        text.append(info);
-        const link = document.createElement('a');
-        link.className = 'btn';
-        link.href = directions + drivePoint(ids[i+1]) + '&origin=' + drivePoint(ids[i]);
-        link.target = '_blank';
-        link.rel = 'noopener noreferrer';
-        link.textContent = '路線 ↗';
-        link.setAttribute('aria-label',text.firstChild.textContent + '的 Google 地圖路線');
-        row.append(text,link);
-        return row;
-      }));
+      renderDriveRoute(ids,route);
       const offsets = ids.flatMap((id,i) => snapped[i].distance >= 100 ? [byId.get(id).short + '約 ' + Math.round(snapped[i].distance) + ' 公尺'] : []);
       status.textContent = offsets.length ? '景點與道路有落差，請確認入口。' + offsets.join('、') : '依路網估算，不含即時路況。';
       $('driveResult').hidden = false;
@@ -3573,6 +3699,11 @@ async function queryDrive(sort) {
     if (token === requestId) status.textContent = '道路服務暫時無法回應。請稍後重試，或使用下方 Google 地圖導航。';
   } finally {
     if (token === requestId) {
+      if (useLive) {
+        $('trafficRefresh').disabled=false;
+        lastLive=Date.now();
+        scheduleTraffic();
+      }
       $('driveRoute').disabled = false;
       $('driveSort').disabled = ids.length < 3;
     }
@@ -3581,6 +3712,7 @@ async function queryDrive(sort) {
 $('driveRoute').onclick = () => queryDrive(false);
 $('driveSort').onclick = () => queryDrive(true);
 $('lockEnd').onchange = () => {
+  if ($('trafficOn').checked && liveSort) { queryDrive(true); return; }
   if (proposal) {
     proposal = null;
     $('driveApply').hidden = true;
@@ -3589,8 +3721,9 @@ $('lockEnd').onchange = () => {
 };
 $('driveApply').onclick = () => {
   if (!proposal || sharedStops) return;
+  if ($('trafficOn').checked && Date.now()-lastLive>=120000) { queryDrive(true,true); return; }
   saveStops(proposal);
-  queryDrive(false);
+  queryDrive($('trafficOn').checked);
 };
 $('driveTarget').onchange = selectDestination;
 $('driveLive').onclick = () => setTraffic($('driveFrame').hidden);

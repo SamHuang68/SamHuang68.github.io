@@ -1,0 +1,35 @@
+// 固定公開資料來源，不接收目的地、座標、查詢字串或任意轉送網址。
+const freeway = 'https://tisvcloud.freeway.gov.tw/history/motc20/';
+const feeds = new Map([
+  ['/speed', [freeway + 'LiveTraffic.xml', 55]],
+  ['/sections', [freeway + 'SectionShape.xml', 43200]],
+  ['/events', ['https://rtr.pbs.gov.tw/NMP103_PbsWS/resources/roadData/opendata', 60]],
+]);
+
+export default {
+  async fetch(request, env, ctx) {
+    const url = new URL(request.url);
+    const feed = feeds.get(url.pathname);
+    const headers = {'Access-Control-Allow-Origin':'*', 'X-Content-Type-Options':'nosniff'};
+    if (!feed || url.search || request.method !== 'GET') return new Response(null,{status:404,headers});
+    const cache = globalThis.caches?.default;
+    const hit = await cache?.match(url.href);
+    if (hit) return hit;
+    const [source, ttl] = feed;
+    try {
+      const upstream = await fetch(source,{redirect:'error',signal:AbortSignal.timeout(12000)});
+      if (!upstream.ok) throw Error();
+      const body = await upstream.text();
+      const events = url.pathname === '/events';
+      if (events ? !body.includes('"result"') : !body.includes('<SectionID>')) throw Error();
+      const result = new Response(body,{headers:{
+        ...headers,'Cache-Control':'public, max-age=' + ttl,
+        'Content-Type':events ? 'application/json; charset=utf-8' : 'application/xml; charset=utf-8',
+      }});
+      if (cache) ctx.waitUntil(cache.put(url.href,result.clone()));
+      return result;
+    } catch {
+      return new Response(null,{status:502,headers:{...headers,'Cache-Control':'no-store'}});
+    }
+  }
+};

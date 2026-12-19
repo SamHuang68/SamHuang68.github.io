@@ -20,6 +20,15 @@ const mime = new Map([
 
 const server = createServer(async (request, response) => {
   const pathname = decodeURIComponent(new URL(request.url, `http://${request.headers.host}`).pathname);
+  if (pathname.startsWith('/traffic/')) {
+    const { default: traffic } = await import('./路況服務.mjs');
+    const target = new URL('http://127.0.0.1/');
+    target.pathname = pathname.slice('/traffic'.length);
+    const result = await traffic.fetch(new Request(target, { method: request.method }));
+    response.writeHead(result.status, Object.fromEntries(result.headers));
+    response.end(Buffer.from(await result.arrayBuffer()));
+    return;
+  }
   const relative = pathname.endsWith('/') ? `${pathname.slice(1)}index.html` : pathname.replace(/^\/+/, '');
   const resolved = path.resolve(root, relative);
   if (!resolved.startsWith(root)) {

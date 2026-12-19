@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>台灣 3D 地景</title>
   <meta name="description" content="在 3D 地球上飛覽台灣：即時串流衛星影像與實測地形，80 處導覽點、附近探索、自訂行程、行車估時與即時路況、14 條主題路線、日照與海平面模擬、地形剖面、半世紀地震目錄與隱沒帶震源剖面，以及自行車環島、健行步道與百岳旅遊專項。">
-  <meta name="app-version" content="2.15.0">
+  <meta name="app-version" content="2.16.0">
   <meta name="theme-color" content="#0b0d10">
   <meta property="og:type" content="website">
   <meta property="og:title" content="台灣 3D 地景">
@@ -18,7 +18,7 @@
   <link rel="preconnect" href="https://tiles.openfreemap.org" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Serif+TC:wght@600;700&display=swap">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@6.14.0/dist/maplibre-gl.css">
-  <link rel="stylesheet" href="app.css?v=2.15.0">
+  <link rel="stylesheet" href="app.css?v=2.16.0">
 </head>
 <body>
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -457,6 +457,12 @@
         <button class="btn" id="driveSort">最佳排序</button>
       </div>
       <label id="driveLock"><input type="checkbox" id="lockEnd"> 固定終點（起點一律固定）</label>
+      <div id="trafficOption">
+        <label><input type="checkbox" id="trafficOn"> 即時重算 · 避開疑似封路</label>
+        <button class="btn" id="trafficRefresh" hidden>立即更新</button>
+      </div>
+      <p id="trafficHint"></p>
+      <p id="trafficState" role="status"></p>
       <p id="driveMessage" role="status"></p>
       <button class="btn" id="driveApply" hidden>套用建議順序</button>
       <div id="driveResult" hidden>
@@ -472,7 +478,12 @@
       </div>
       <div id="driveFrame" hidden></div>
       <p><a id="driveTraffic" target="_blank" rel="noopener noreferrer">Google 地圖路況 ↗</a> · <a href="https://www.pbs.gov.tw/pbs-road" target="_blank" rel="noopener noreferrer">警廣通報 ↗</a></p>
-      <p>查詢車程或排序時，景點座標會送至 <a href="https://routing.openstreetmap.de/about.html" target="_blank" rel="noopener">OSRM</a>。車程不含即時壅塞與停留時間。導航由 Google 地圖提供，請先確認實際入口與道路管制。</p>
+      <p>查詢車程或排序時，景點座標會送至 <a href="https://routing.openstreetmap.de/about.html" target="_blank" rel="noopener">OSRM</a>。一般估時不含即時路況，兩種模式都不含停留時間。導航由 Google 地圖提供，請先確認實際入口與道路管制。</p>
+      <details id="trafficHelp"><summary>即時估時怎麼算？</summary>
+        <p>依<a href="https://data.gov.tw/dataset/37658" target="_blank" rel="noopener">高公局國道車速</a>與<a href="https://data.gov.tw/dataset/15221" target="_blank" rel="noopener">警廣通報</a>比對行駛方向及道路位置。資料依政府資料開放授權條款第 1 版提供。</p>
+        <p>每段最多比較三條替代路線與原路線。國道採近十分鐘車速估算延誤。近 45 分鐘每筆事故暫估加 10 分、壅塞加 5 分，與該段低速延誤取較大值。疑似全線封閉通報最多採計 90 分鐘。</p>
+        <p>依目前路況估算全程，無法預測抵達時交通。通報可能不完整，沒有通報不代表可通行。請以現場管制為準。Google 地圖會自行選路，不同步本頁的替代道路。</p>
+      </details>
       <p>© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap 貢獻者</a> · <a href="https://www.openstreetmap.org/fixthemap" target="_blank" rel="noopener">回報圖資問題</a></p>
     </details>
     <ol id="tripStops" aria-label="行程站點"></ol>
@@ -489,6 +500,6 @@
   </dialog>
   <div id="driveCredit" hidden>OSRM · © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap 貢獻者</a> · <a href="https://www.openstreetmap.org/fixthemap" target="_blank" rel="noopener">回報圖資問題</a></div>
   <button class="btn" id="tripBack" hidden>返回行程</button>
-  <script type="module" src="app.js?v=2.15.0"></script>
+  <script type="module" src="app.js?v=2.16.0"></script>
 </body>
 </html>

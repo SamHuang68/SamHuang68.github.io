@@ -828,3 +828,9 @@ body:not(.panel-collapsed) .maplibregl-ctrl-bottom-right { left: calc(var(--inse
 #driveCredit { position:fixed; left:50%; transform:translateX(-50%); bottom:calc(var(--safe-b) + 38px); z-index:5; font-size:11px; white-space:nowrap; background:var(--glass-strong); padding:3px 6px; border-radius:6px }
 #driveCredit a { color:#90e2c0 }
 @media (max-width:760px) { #driveCredit { bottom:calc(var(--safe-b) + 85px) } }
+
+#trafficOption:not([hidden]) { display:flex; align-items:center; flex-wrap:wrap; gap:6px; padding:6px 0; border-top:1px solid var(--line) }
+#drive #trafficOption label { margin:0; min-height:36px; display:flex; align-items:center; gap:5px; color:#90e2c0; cursor:pointer }
+#drive #trafficRefresh { font-size:13px; padding:4px 7px }
+#trip #trafficState:not(:empty) { padding:8px; border-left:3px solid #90e2c0; color:var(--text); background:#7fd1ae0a }
+#trafficHelp summary { font-size:13px }
