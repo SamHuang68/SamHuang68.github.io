@@ -464,6 +464,15 @@ async function localSource(key) {
     return taoyuanFlow(text,sites);
   }
   if (key==='taipei') return taipeiFlow(await content('/taipei-speed'));
+  // 公路局允許跨來源讀取。直接取最新清單，無法讀取時再用原有轉送。
+  if (key==='controls') {
+    try {
+      const direct=await fetch('https://bobe168.tw/api/motcthb/opendata/getControlEvent',{
+        credentials:'omit',referrerPolicy:'no-referrer',cache:'no-store',signal:AbortSignal.timeout(6500)
+      });
+      if (direct.ok) return {fetched:Date.now(),...readControls(await direct.text())};
+    } catch { /* 轉由固定的 Worker 端點讀取 */ }
+  }
   const r=await feed({controls:'/controls',taichung:'/taichung-works',pingtung:'/pingtung-permits'}[key]);
   const fetched=Number(r.headers.get('X-Fetched-At'));
   if (!fresh(fetched,Date.now(),key==='controls'?10:30)) throw Error('地方清單逾時');

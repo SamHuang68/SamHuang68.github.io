@@ -3716,7 +3716,7 @@ function updateLiveMap() {
 }
 
 async function queryTraffic(ids,sort,force,token) {
-  const api=await import('./即時交通.js?v=2.19.0');
+  const api=await import('./即時交通.js?v=2.19.1');
   const live=await api.traffic(force,ids.map(id=>tripPoint(byId.get(id))));
   if (token!==requestId) return;
   const result=await api.compare(ids,ids.map(id=>tripPoint(byId.get(id))),live,sort,
