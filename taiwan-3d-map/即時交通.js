@@ -69,7 +69,7 @@ export function readEvents(rows,now=Date.now()) {
     if (/排除|解除|恢復通行|已開放|已撤|已清除|預計施工|將於|預告|演練/.test(text)) continue;
     const closed=/全線封閉|全線雙向封閉|全面封閉|全車道封閉|雙向封閉|道路封閉|禁止通行|道路中斷|雙向不通|封閉全線|封閉所有車道/.test(text)
       && !/單線雙向|開放通行|間歇|機動放行|匝道|入口封閉|出口封閉|時段|每日|夜間/.test(text);
-    const kind=closed?'封路':row.roadtype==='事故'?'事故':row.roadtype==='阻塞'?'壅塞':null;
+    const kind=closed?'封路':row.roadtype==='事故'?'事故':row.roadtype==='阻塞'?'壅塞':row.roadtype==='道路施工' && !/預計|預告|明日|每日|時段|完工|暫停施工/.test(text)?'施工':null;
     if (!kind || (!closed && !fresh(time,now,45))) continue;
     const [lon,lat]=[+row.x1,+row.y1];
     if (!(lon>118 && lon<123 && lat>21 && lat<27)) continue;
@@ -79,7 +79,7 @@ export function readEvents(rows,now=Date.now()) {
     seen.add(key);
     const [x,y]=xy([lon,lat]);
     const road=(row.areaNm||'').normalize('NFKC').match(/國道(\d+)號/);
-    events.push({x,y,kind,direction,ref:road?.[1],time});
+    events.push({x,y,kind,direction,ref:road?.[1],number:road?null:routeNumber(row.areaNm)||routeNumber(row.road),time});
   }
   if (!fresh(latest,now,30)) throw Error('警廣資料逾時');
   return {events,latest};
@@ -114,13 +114,226 @@ export function readFreeway(text,now=Date.now()) {
     const closed=(field(node,'Impact Severity')==='2' || ['1','3','7'].includes(regulation))
       && !/匝道|出入口|交流道入口|交流道出口|單線放行/.test(description);
     const type=field(node,'EventType');
-    const kind=closed?'封路':type==='1'?'事故':type==='3'?'壅塞':null;
+    const kind=closed?'封路':type==='1'?'事故':type==='3'?'壅塞':type==='2' && field(node,'Impact Severity')==='1'?'施工':null;
     if (!kind) continue;
     const [x,y]=xy([point[1],point[2]]);
     events.push({x,y,kind,direction,ref,time:start,freeway:true});
   }
   return {freewayTime:time,events};
 }
+
+// 地方來源保留各自的代碼與觀測時間，只有沿途實際匹配的路段才算涵蓋。
+const twTime=s=>Date.parse(String(s).trim().replaceAll('/','-').replace(' ','T')
+  .replace(/\.(\d{3})\d+/ ,'.$1').replace(/(\dT\d\d:\d\d:\d\d(?:\.\d+)?)$/,'$1+08:00'));
+const validPoint=(lon,lat)=>lon>118 && lon<123 && lat>21 && lat<27;
+const routeNumber=value=>String(value||'').normalize('NFKC').match(/(?:^|[台臺]|縣道|市道)(\d{1,3}(?:[甲乙丙丁戊己庚辛]|臨\d+)?)(?!\d)/)?.[1];
+const namesMatch=(a,b)=>a && b && (a===b || a.replace(/[一二三四五六七八九十\d]+段$/,'')===b.replace(/[一二三四五六七八九十\d]+段$/,''));
+function sourceTime(time,now=Date.now()) {
+  if (!fresh(time,now,10)) throw Error('無近期觀測');
+  return time;
+}
+
+// 公路局的路網版本可能先於車速檔更新。以同版線形與路名建立索引，
+// 僅採用唯一代碼、獨立實測資料及旅行時間與路長相符的路段。
+export function provincialGrid(shapeText,infoText) {
+  const info=xml(infoText),shape=xml(shapeText),numbers=new Map(),lengths=new Map(),grid=new Map();
+  const version=field(shape,'LinkVersion');
+  if (!version || version!==field(info,'LinkVersion') || field(shape,'AuthorityCode')!=='THB' || field(info,'AuthorityCode')!=='THB')
+    throw Error('省道路網版本不一致');
+  for (const node of info.querySelectorAll('Section')) {
+    const id=field(node,'SectionID');
+    numbers.set(id,numbers.has(id)?null:routeNumber(field(node,'RoadName')));
+  }
+  for (const node of shape.querySelectorAll('SectionShape')) {
+    const id=field(node,'SectionID'),number=numbers.get(id);
+    const line=field(node,'Geometry').match(/^LINESTRING\s*\((.+)\)$/);
+    if (!line || !number) continue;
+    if (lengths.has(id)) { lengths.set(id,0); continue; }
+    let length=0;
+    const points=line[1].split(',').map(p=>p.trim().split(/\s+/).map(Number));
+    if (!points.every(([x,y])=>validPoint(x,y))) continue;
+    segments(points,p=>{
+      if (p.len>5000) return;
+      length+=p.len;
+      insert(grid,{...p,id:'省'+id,number},30);
+    });
+    lengths.set(id,length);
+  }
+  if (!grid.size) throw Error('省道路網無效');
+  return {grid,lengths,version};
+}
+
+export function provincialFlow(text,roads,now=Date.now()) {
+  const doc=xml(text),speeds=new Map();
+  const time=sourceTime(twTime(field(doc,'UpdateTime')),now);
+  if (field(doc,'AuthorityCode')!=='THB') throw Error('省道來源不符');
+  const sameVersion=field(doc,'LinkVersion')===roads.version;
+  for (const node of doc.querySelectorAll('LiveTraffic')) {
+    const id=field(node,'SectionID'),len=roads.lengths.get(id);
+    const v=field(node,'TravelSpeed').trim(),seconds=Number(field(node,'TravelTime'));
+    if (!len || !v || !(+v>=0 && +v<=160) || !fresh(twTime(field(node,'DataCollectTime')),now,10)) continue;
+    if (!['HasVD','HasAVI','HasETAG','HasGVP','HasCVP'].some(k=>field(node,k)==='1')) continue;
+    if (!sameVersion && (!(seconds>0 && +v>0) || Math.abs(len-seconds*v/3.6)>Math.max(25,len*0.2))) continue;
+    speeds.set('省'+id,+v);
+  }
+  if (!speeds.size) throw Error('省道無相符車速');
+  return {time,speeds,grid:roads.grid};
+}
+
+export function taipeiFlow(text,now=Date.now()) {
+  const doc=xml(text),speeds=new Map(),grid=new Map();
+  const get=(node,key)=>node.getElementsByTagNameNS('*',key)[0]?.textContent.trim() || '';
+  const time=sourceTime(twTime(get(doc,'ExchangeTime')),now);
+  for (const row of doc.getElementsByTagNameNS('*','SectionData')) {
+    const id='北'+get(row,'SectionId'),name=get(row,'SectionName').split(/\s/)[0];
+    const speed=get(row,'AvgSpd');
+    const points=['Start','End'].map(end=>['X','Y'].map(axis=>+get(row,end+'Wgs'+axis)));
+    if (!name || !speed || !(+speed>=0 && +speed<=130 && +get(row,'TotalVol')>0) ||
+        !points.every(([x,y])=>validPoint(x,y))) continue;
+    segments(points,p=>{
+      if (p.len>2500) return;
+      insert(grid,{...p,id,name},25);
+      speeds.set(id,+speed);
+    });
+  }
+  if (!speeds.size) throw Error('臺北無近期車速');
+  return {time,grid,speeds};
+}
+
+function detectorSites(text) {
+  const sites=new Map();
+  for (const row of xml(text).querySelectorAll('VD')) {
+    const lon=+field(row,'PositionLon'),lat=+field(row,'PositionLat');
+    const type=field(row,'RoadClass'),name=field(row,'RoadName');
+    if (!validPoint(lon,lat) || !['4','6'].includes(type) || !name) continue;
+    sites.set(field(row,'VDID'),{lon,lat,type,name});
+  }
+  if (!sites.size) throw Error('桃園測站位置不足');
+  return sites;
+}
+
+export function taoyuanFlow(text,sites,now=Date.now()) {
+  const grid=new Map(),speeds=new Map(),groups=new Map();
+  let time=0,county=0;
+  for (const row of xml(text).querySelectorAll('VDLive')) {
+    const device=field(row,'VDID'),link=field(row,'LinkID'),site=sites.get(device);
+    if (!site || link.length!==14 || link[0]!==site.type || field(row,'Status')!=='0') continue;
+    const t=twTime(field(row,'DataCollectTime')),v=field(row,'LaneSpeed').trim(),volume=Number(field(row,'Volume'));
+    if (!fresh(t,now,10) || !v || !(+v>=0 && +v<=130 && volume>0)) continue;
+    // 第八碼為方向。市區道路使用八方位。公路順逆樁須核對路線，不能直接當北向。
+    const id='桃'+device+'-'+link;
+    let dir=Number(link[7]);
+    if (site.type==='4') {
+      if (site.name!=='105' || ![0,1].includes(dir)) continue;
+      dir=dir===0?4:0; // 105 線由八里往龜山，龜山測站逆樁往北。
+    }
+    if (!(dir>=0 && dir<=7)) continue;
+    const group=groups.get(id);
+    if (!group || group.t<t) groups.set(id,{t,site,dir,total:0,count:0});
+    const g=groups.get(id);
+    if (g.t!==t) continue;
+    g.total+=volume*v;
+    g.count+=volume;
+    time=Math.max(t,time);
+  }
+  for (const [id,{site,dir,total,count}] of groups) {
+    const [x,y]=xy([site.lon,site.lat]),angle=dir*Math.PI/4;
+    const dx=80*Math.sin(angle),dy=80*Math.cos(angle);
+    const road=site.type==='4'?{number:site.name}:{name:site.name};
+    if (site.type==='4') county++;
+    insert(grid,{id,...road,x:x-dx/2,y:y-dy/2,dx,dy,len:80},25);
+    speeds.set(id,Math.round(total/count*10)/10);
+  }
+  if (!speeds.size) throw Error('桃園無近期車速');
+  return {time,grid,speeds,county};
+}
+
+// 省道管制表包含長期、分時及例外通行。只在可辨識的封閉時段排除道路。
+function controlKind(text,now) {
+  const rule=text.normalize('NFKC').replace(/\s/g,'');
+  if (/已解除管制|已恢復正常通行|解除封閉管制/.test(rule)) return null;
+  const date=new Date(now+28800000),minutes=date.getUTCHours()*60+date.getUTCMinutes();
+  if (/每週二、(?:週)?三、(?:週)?四[^。]*不開放/.test(rule) && [2,3,4].includes(date.getUTCDay())) return '封路';
+  const period=rule.match(/(?:每日|夜間|下午)(\d{1,2})時(?:(\d{1,2})分)?至(?:隔日|翌日|次日)?(?:上午)?(\d{1,2})時(?:(\d{1,2})分)?[^。]{0,40}(?:封閉|封路)/);
+  if (period) {
+    const start=Number(period[1])*60+Number(period[2]||0),end=Number(period[3])*60+Number(period[4]||0);
+    if (start>1440 || end>1440 || start===end) return '分時管制';
+    return (start>end ? minutes>=start || minutes<end : minutes>=start && minutes<end) ? '封路':'分時管制';
+  }
+  if (/全線封閉|雙向阻斷|禁止通行|雙向封閉/.test(rule) && !/開放|放行|時段|時至|預計|如遇|每日|每週/.test(rule)) return '封路';
+  return '分時管制';
+}
+
+export function readControls(text,now=Date.now()) {
+  const doc=xml(text),grid=new Map();
+  if (!doc.querySelector('kml Document') || doc.querySelector('parsererror')) throw Error('管制清單無效');
+  let count=0;
+  for (const row of doc.querySelectorAll('Placemark')) {
+    const get=key=>field(row,'SimpleData[name="'+key+'"]');
+    const number=routeNumber(get('ROUTE')),start=twTime(get('CONTROL_TIME')),end=twTime(get('RELEASE_TIME'));
+    if (!number || !(start<=now && now<end)) continue;
+    const kind=controlKind(get('IMPLEMENT') || get('STATUS'),now);
+    if (!kind) continue;
+    const event={kind,number,source:'公路局'};
+    for (const line of row.querySelectorAll('LineString coordinates')) {
+      const points=[];
+      for (const value of line.textContent.trim().split(/\s+/)) {
+        const [x,y]=value.split(',').map(Number);
+        if (!validPoint(x,y)) continue;
+        const last=points.at(-1);
+        if (!last || Math.hypot((x-last[0])*101700,(y-last[1])*111200)>12) points.push([x,y]);
+      }
+      if (points.length>1) count++;
+      segments(points,p=>{if (p.len<1000) insert(grid,{...p,event},28);});
+    }
+  }
+  return {grid,count};
+}
+
+// 屏東施工許可使用 TWD97 二度分帶（中央經線 121 度）。僅做鄰近提示。
+function permitPosition(x,y) {
+  const a=6378137,e=0.0066943800229,k=0.9999;
+  const mu=y/k/(a*(1-e/4-3*e**2/64-5*e**3/256));
+  const n=(1-Math.sqrt(1-e))/(1+Math.sqrt(1-e));
+  const f=mu+(1.5*n-27*n**3/32)*Math.sin(2*mu)+21*n**2/16*Math.sin(4*mu)+151*n**3/96*Math.sin(6*mu);
+  const t=Math.tan(f)**2,c=e/(1-e)*Math.cos(f)**2,d=(x-250000)*Math.sqrt(1-e*Math.sin(f)**2)/(k*a);
+  const lon=(d-(1+2*t+c)*d**3/6)/Math.cos(f);
+  const lat=f-Math.tan(f)*(1+c)*(d**2/2-(5+3*t+10*c-4*c*c-9*e/(1-e))*d**4/24);
+  return [121+lon*180/Math.PI,lat*180/Math.PI];
+}
+
+export function readWorks(data,permit,now=Date.now()) {
+  const day=Number(new Date(now+28800000).toISOString().slice(0,10).replaceAll('-',''))-19110000;
+  const events=[];
+  for (const [start,end,x,y] of data.rows) {
+    if (!(Number(start)>0 && Number(start)<=day && day<=Number(end))) continue;
+    const [lon,lat]=permit?permitPosition(x,y):[x,y];
+    if (!validPoint(lon,lat)) continue;
+    const [east,north]=xy([lon,lat]);
+    events.push({x:east,y:north,kind:permit?'附近施工許可':'施工',source:permit?'屏東縣':'臺中市',work:true});
+  }
+  return {events,count:events.length};
+}
+
+function localSample(local,number,name,p,x,y) {
+  let nearest=25,id,restriction;
+  const key=cell(x,y);
+  for (const flow of local.flows) {
+    for (const q of flow.grid.get(key)||[]) {
+      if (!flow.speeds.has(q.id) || (q.number ? q.number!==number : !namesMatch(q.name,name))) continue;
+      if (p.dx*q.dx+p.dy*q.dy<0.8*p.len*q.len) continue;
+      const distance=gap(q,x,y);
+      if (distance<nearest) { nearest=distance; id=q.id; }
+    }
+  }
+  if (number) for (const q of local.controls?.get(key)||[]) {
+    if (q.event.number!==number || Math.abs(p.dx*q.dx+p.dy*q.dy)<0.72*p.len*q.len || gap(q,x,y)>28) continue;
+    restriction=q.event;
+    if (restriction.kind==='封路') break;
+  }
+  return {id,restriction};
+}
+
 
 function aligns(dir,dx,dy) {
   if (/雙向|雙線|雙邊/.test(dir)) return true;
@@ -132,17 +345,19 @@ function aligns(dir,dx,dy) {
 }
 
 // 路線幾何只比對一次。更新車速時重用分段長度與基準秒數。
-export function prepare(route,grid) {
+export function prepare(route,grid,local) {
+  const restrictions=new Set();
   const sections=new Map(),parts=[],bands=[],names=new Map();
   for (const step of route.legs[0].steps) {
     const highway=/高速公路|國道|五股楊梅高架|汐止五股高架/.test(step.name);
     const ref=highway ? step.ref?.match(/\d+/)?.[0] : null;
+    const number=highway?null:routeNumber(step.ref)||routeNumber(step.name);
     const name=step.name || step.ref || '未命名路段';
     if (step.name || step.ref) names.set(name,(names.get(name)||0)+step.distance);
     segments(step.geometry.coordinates,p=>{
-      parts.push({...p,ref,highway});
+      parts.push({...p,ref,highway,number});
       const at=t=>[(p.x+p.dx*t)/101700,(p.y+p.dy*t)/111200];
-      if (!highway || !step.distance) {
+      if ((!highway && !local) || !step.distance) {
         bands.push({name,len:p.len,a:at(0),b:at(1)});
         return;
       }
@@ -150,7 +365,11 @@ export function prepare(route,grid) {
       for (let j=0;j<count;j++) {
         const x=p.x+p.dx*(j+0.5)/count,y=p.y+p.dy*(j+0.5)/count;
         let nearest=40,id;
-        for (const q of grid.get(cell(x,y)) || []) {
+        if (!highway) {
+          const sample=localSample(local,number,name,p,x,y);
+          if (sample.restriction) restrictions.add(sample.restriction);
+          id=sample.id;
+        } else for (const q of grid.get(cell(x,y)) || []) {
           if (p.dx*q.dx+p.dy*q.dy<0.80*p.len*q.len) continue;
           const d=gap(q,x,y);
           if (d<nearest) { nearest=d; id=q.id; }
@@ -166,7 +385,7 @@ export function prepare(route,grid) {
     });
   }
   const name=[...names].sort((a,b)=>b[1]-a[1])[0]?.[0] || '未命名路段';
-  return {sections,parts,bands,name,base:route.duration,distance:route.distance,geometry:route.geometry};
+  return {sections,parts,bands,name,restrictions,base:route.duration,distance:route.distance,geometry:route.geometry};
 }
 
 export function score(route,speeds,events) {
@@ -180,14 +399,17 @@ export function score(route,speeds,events) {
   const matches=events.filter(e=>route.parts.some(p=>{
     if (Math.abs(e.x-p.x)>p.len+50 || Math.abs(e.y-p.y)>p.len+50) return false;
     if (e.ref ? e.ref!==p.ref : p.highway) return false;
-    return aligns(e.direction,p.dx,p.dy) && gap(p,e.x,e.y)<(e.ref?48:25);
+    if (e.number && p.number && e.number!==p.number) return false;
+    return aligns(e.direction,p.dx,p.dy) && gap(p,e.x,e.y)<(e.ref?48:e.work?16:25);
   }));
-  // 先對應行車方向與路線，再合併警廣及高公局相近的同類通報。
-  const hits=matches.filter((e,i)=>!e.freeway || !matches.some((other,j)=>
-    j<i && !other.freeway && e.kind===other.kind && e.ref===other.ref &&
-    Math.hypot(e.x-other.x,e.y-other.y)<150));
+  const hits=[...route.restrictions||[]];
+  for (const e of matches) {
+    if (hits.some(other=>other.kind===e.kind && other.ref===e.ref &&
+      Math.hypot(e.x-other.x,e.y-other.y)<(e.ref?150:e.work||other.work?90:25))) continue;
+    hits.push(e);
+  }
   const blocked=hits.some(e=>e.kind==='封路');
-  const risk=hits.reduce((s,e)=>s+(e.kind==='事故'?600:e.kind==='壅塞'?300:0),0);
+  const risk=hits.reduce((s,e)=>s+(e.kind==='事故'?600:e.kind==='壅塞'?300:e.kind==='施工'?180:0),0);
   // 同一車流可能同時有低速及通報，採較大的延誤值避免直接重複相加。
   return {duration:blocked?Infinity:route.base+Math.max(delay,risk),covered,hits,blocked,
     delay:Math.max(delay,risk),distance:route.distance,geometry:route.geometry};
@@ -200,20 +422,65 @@ let geometry, snapshot;
 const pairs = new Map();
 
 async function feed(path) {
-  const r=await fetch(feedBase+path,{signal:AbortSignal.timeout(16000)});
+  const r=await fetch(feedBase+path,{signal:AbortSignal.timeout(path==='/pingtung-permits'?31000:16000)});
   if (!r.ok) throw Error('交通來源未回應');
   return r;
 }
 
-export async function traffic(force) {
-  if (!force && snapshot && fresh(snapshot.loaded,Date.now(),2) &&
+// 依行程範圍選用地方資料。僅向固定資料端點要求整份公開檔，不送出行程座標。
+function areas(points) {
+  const xs=points.map(p=>p[0]),ys=points.map(p=>p[1]);
+  const near=(w,s,e,n)=>Math.min(...xs)<=e && Math.max(...xs)>=w && Math.min(...ys)<=n && Math.max(...ys)>=s;
+  return [
+    ['省道車速','province',true],['省道管制','controls',true],
+    ['臺北車速','taipei',near(121.25,24.75,121.85,25.35)],
+    ['桃園市區及縣市道測站','taoyuan',near(120.9,24.55,121.65,25.25)],
+    ['臺中開工','taichung',near(120.3,23.85,121.55,24.65)],
+    ['屏東許可','pingtung',near(120.15,21.75,121.05,23.05)]
+  ].filter(a=>a[2]);
+}
+
+const networks=new Map();
+function network(key,load) {
+  const last=networks.get(key);
+  if (last && Date.now()-last.at<43200000) return last.value;
+  const value=load().catch(e=>{networks.delete(key);throw e;});
+  networks.set(key,{at:Date.now(),value});
+  return value;
+}
+const content=path=>feed(path).then(r=>r.text());
+async function localSource(key) {
+  if (key==='province') {
+    const [roads,text]=await Promise.all([
+      network(key,()=>Promise.all([content('/provincial-sections'),content('/provincial-roads')]).then(a=>provincialGrid(...a))),
+      content('/provincial-speed')
+    ]);
+    return provincialFlow(text,roads);
+  }
+  if (key==='taoyuan') {
+    const [sites,text]=await Promise.all([
+      network(key,()=>content('/taoyuan-sites').then(detectorSites)),content('/taoyuan-speed')
+    ]);
+    return taoyuanFlow(text,sites);
+  }
+  if (key==='taipei') return taipeiFlow(await content('/taipei-speed'));
+  const r=await feed({controls:'/controls',taichung:'/taichung-works',pingtung:'/pingtung-permits'}[key]);
+  const fetched=Number(r.headers.get('X-Fetched-At'));
+  if (!fresh(fetched,Date.now(),key==='controls'?10:30)) throw Error('地方清單逾時');
+  return {fetched,...(key==='controls'?readControls(await r.text()):readWorks(await r.json(),key==='pingtung'))};
+}
+
+export async function traffic(force,points=[]) {
+  const requested=areas(points),scope=requested.map(a=>a[1]).join(',');
+  if (!force && snapshot && snapshot.scope===scope && fresh(snapshot.loaded,Date.now(),2) &&
       (!snapshot.latest || fresh(snapshot.latest,Date.now(),30)) &&
       (!snapshot.freewayTime || fresh(snapshot.freewayTime,Date.now(),10)) &&
+      snapshot.local.flows.every(f=>fresh(f.time,Date.now(),10)) &&
       (!snapshot.time || fresh(snapshot.time,Date.now(),10))) return snapshot;
-  if (!geometry) geometry=feed('/sections').then(r=>r.text()).then(roadGrid).catch(e=>{geometry=null;throw e;});
-  const [roads,speed,events,backup]=await Promise.allSettled([
-    geometry, feed('/speed').then(r=>r.text()), feed('/events').then(r=>r.json()).then(data=>readEvents(data.result)),
-    feed('/freeway-events').then(r=>r.text()).then(text=>readFreeway(text))
+  if (!geometry) geometry=content('/sections').then(roadGrid).catch(e=>{geometry=null;throw e;});
+  const [roads,speed,events,backup,...extra]=await Promise.allSettled([
+    geometry,content('/speed'),feed('/events').then(r=>r.json()).then(data=>readEvents(data.result)),
+    content('/freeway-events').then(text=>readFreeway(text)),...requested.map(a=>localSource(a[1]))
   ]);
   let flow;
   if (roads.value && speed.value) {
@@ -221,10 +488,22 @@ export async function traffic(force) {
     catch { geometry=null; }
   }
   snapshot=null;
-  if (!flow && !events.value && !backup.value) throw Error('即時來源失效或逾時，已停止估算。請重試或關閉即時重算。');
-  snapshot={loaded:Date.now(),roads:roads.value,speeds:new Map(),...flow,
-    latest:events.value?.latest,freewayTime:backup.value?.freewayTime,
-    events:[...events.value?.events||[],...backup.value?.events||[]]};
+  const local={epoch:Symbol(),flows:[],reports:[]},speeds=flow?.speeds || new Map();
+  const allEvents=[...events.value?.events||[],...backup.value?.events||[]];
+  for (const [i,result] of extra.entries()) {
+    const [label,key]=requested[i],data=result.value;
+    local.reports.push({label,key,time:data?.time,fetched:data?.fetched,count:data?.speeds?.size??data?.count,county:data?.county});
+    if (!data) continue;
+    if (data.speeds) {
+      local.flows.push(data);
+      for (const [id,v] of data.speeds) speeds.set(id,v);
+    } else if (data.grid) local.controls=data.grid;
+    else allEvents.push(...data.events);
+  }
+  if (!flow && !events.value && !backup.value && !local.flows.length && !local.controls && !allEvents.some(e=>e.kind==='施工'))
+    throw Error('即時來源失效或逾時，已停止估算。請重試或關閉即時重算。');
+  snapshot={loaded:Date.now(),scope,local,roads:roads.value,speeds,time:flow?.time,
+    latest:events.value?.latest,freewayTime:backup.value?.freewayTime,events:allEvents};
   return snapshot;
 }
 
@@ -240,7 +519,7 @@ export async function compare(ids,points,live,sort,getRoutes,active,progress) {
     if (!active()) return;
     const key=ids[i]+'>'+ids[j];
     let pair=pairs.get(key);
-    if (!pair || pair.grid!==live.roads || Date.now()-pair.created>1800000) {
+    if (!pair || Date.now()-pair.created>1800000) {
       progress(k+1,wanted.length);
       const data=await getRoutes([points[i],points[j]]);
       if (!active()) return;
@@ -250,10 +529,14 @@ export async function compare(ids,points,live,sort,getRoutes,active,progress) {
       data.waypoints.forEach((w,index)=>{
         if (!Number.isFinite(w.distance) || w.distance>1000) throw Error('有景點離道路超過一公里，請另選入口。');
       });
-      pair={grid:live.roads,created:Date.now(),snaps:data.waypoints,
-        routes:data.routes.map(route=>prepare(route,live.roads?.grid || new Map()))};
+      pair={created:Date.now(),snaps:data.waypoints,raw:data.routes};
       if (pairs.size>=24) pairs.delete(pairs.keys().next().value);
       pairs.set(key,pair);
+    }
+    if (!pair.routes || pair.grid!==live.roads || pair.epoch!==live.local?.epoch) {
+      pair.routes=pair.raw.map(route=>prepare(route,live.roads?.grid || new Map(),live.local));
+      pair.grid=live.roads;
+      pair.epoch=live.local?.epoch;
     }
     pair.snaps.forEach((p,index)=>{if (p.distance>=100) warnings.add(index?j:i);});
     const candidates=pair.routes.map(route=>score(route,live.speeds,live.events));
@@ -274,9 +557,23 @@ export async function compare(ids,points,live,sort,getRoutes,active,progress) {
   if (live.time && !fresh(live.time,Date.now(),10)) throw Error('路況已過期，請重新查詢。');
   const clock=time=>new Date(time).toLocaleTimeString('zh-TW',{hour12:false,timeZone:'Asia/Taipei'});
   const messages=[live.time?'國道車速 '+clock(live.time):'國道車速缺漏'];
+  const reports=live.local?.reports||[];
+  const available=reports.filter(r=>r.time || r.fetched);
+  const sources=reports.map(r=>{
+    if (!r.time && !r.fetched) return r.label+' · 暫不可用';
+    const count=r.time?r.count+' 筆車速':r.count+(r.key==='controls'?' 段管制':' 筆');
+    return r.label+' · '+(r.time?'觀測 ':'讀取 ')+clock(r.time||r.fetched)+' · '+count+
+      (r.county!=null?'（縣市道 '+r.county+' 筆）':'');
+  });
   if (live.latest) messages.push('警廣更新 '+clock(live.latest));
-  if (live.freewayTime) messages.push((live.latest?'高公局事件 ':'警廣未更新或無回應，僅國道事件備援 ')+clock(live.freewayTime));
-  else messages.push(live.latest?'高公局事件暫不可用':'事件來源均無法使用，僅依車速與路網估時');
+  if (live.freewayTime) messages.push('高公局事件 '+clock(live.freewayTime));
+  else messages.push('高公局事件暫不可用');
+  if (!live.latest) {
+    if (available.length) messages.push('警廣未更新或無回應，採可用備援，一般道路事件可能缺漏');
+    else if (live.freewayTime) messages.push('警廣未更新或無回應，僅國道事件備援');
+    else messages.push('事件來源均無法使用，僅依車速與路網估時');
+  }
+  if (reports.length) messages.push('地方來源 '+available.length+'/'+reports.length);
   if (excluded) messages.push('疑似封路，排除 '+excluded+' 條候選');
   if (changed) messages.push(changed+' 段改採替代道路');
   if (warnings.size) messages.push('第 '+[...warnings].map(i=>i+1).join('、')+' 站離道路超過百公尺');
@@ -286,7 +583,15 @@ export async function compare(ids,points,live,sort,getRoutes,active,progress) {
     messages.push('車速涵蓋約 '+(total('covered')/1000).toFixed(1)+' 公里');
     messages.push('估計延誤 '+Math.ceil(total('delay')/60)+' 分');
   }
-  return {costs,blocked,messages:messages.join(' · '),route:blocked?null:{
+  if (!blocked) {
+    const used=new Set();
+    for (const leg of legs) for (const b of leg.bands) if (b.speed!=null) {
+      const source=({'省':'省道','北':'臺北','桃':'桃園'})[b.id[0]];
+      if (source) used.add(source);
+    }
+    if (used.size) messages.push('沿途採用 '+[...used].join('、')+'車速');
+  }
+  return {costs,blocked,sources,messages:messages.join(' · '),route:blocked?null:{
     duration:total('duration'),distance:total('distance'),legs,
     geometry:{coordinates:legs.flatMap(l=>l.geometry.coordinates)}
   }};

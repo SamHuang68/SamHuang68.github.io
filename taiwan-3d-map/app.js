@@ -3629,7 +3629,7 @@ function renderDriveRoute(ids,route) {
     const info = document.createElement('small');
     info.textContent = driveLength(leg.distance) + ' · ' + driveTime(leg.duration);
     if (leg.hits) {
-      const kinds=leg.hits.map(e=>e.kind).join('、');
+      const kinds=[...new Set(leg.hits.map(e=>e.kind))].join('、');
       info.textContent+=' · '+(kinds?kinds+'，':'')+'延誤約 '+Math.ceil(leg.delay/60)+' 分';
     }
     text.append(info);
@@ -3660,6 +3660,7 @@ function invalidateDrive() {
   drivePath=proposal=null;
   $('driveResult').hidden=$('driveApply').hidden=true;
   $('trafficState').textContent='';
+  $('localSources').hidden=true;
 }
 function scheduleTraffic() {
   clearTimeout(autoTimer);
@@ -3715,8 +3716,8 @@ function updateLiveMap() {
 }
 
 async function queryTraffic(ids,sort,force,token) {
-  const api=await import('./即時交通.js?v=2.18.0');
-  const live=await api.traffic(force);
+  const api=await import('./即時交通.js?v=2.19.0');
+  const live=await api.traffic(force,ids.map(id=>tripPoint(byId.get(id))));
   if (token!==requestId) return;
   const result=await api.compare(ids,ids.map(id=>tripPoint(byId.get(id))),live,sort,
     points=>fetchPair(points,token),()=>token===requestId,
@@ -3724,6 +3725,8 @@ async function queryTraffic(ids,sort,force,token) {
   if (!result || token!==requestId) return;
   const status=$('driveMessage');
   $('trafficState').textContent=result.messages;
+  $('localList').textContent=result.sources.join('\n');
+  $('localSources').hidden=!result.sources.length;
   drivePath=null;
   $('driveResult').hidden=true;
   if (result.route) {
@@ -3750,7 +3753,8 @@ async function queryDrive(sort,force=false) {
     clearTimeout(autoTimer);
     liveSort=sort;
     $('trafficRefresh').disabled=true;
-    $('trafficState').textContent='正在更新國道車速、警廣及高公局事件…';
+    $('localSources').hidden=true;
+    $('trafficState').textContent='正在更新車速、事故、施工與道路管制…';
   }
   const ids = driveIds();
   const token = ++requestId;
