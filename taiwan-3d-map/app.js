@@ -5,7 +5,7 @@
 // 地震目錄（USGS ComCat 快照＋即時補抓）與 PB2002 板塊邊界放在 quakes.json，開啟圖層時才載入。
 // 旅遊專項（自行車環島、步道、百岳、GPX、飛覽）的程式在 travel.js，資料在三份 JSON，都在第一次用到時才載入。
 import * as maplibregl from 'https://cdn.jsdelivr.net/npm/maplibre-gl@6.14.0/dist/maplibre-gl.mjs';
-import { SPOTS, TOURS } from './data.js?v=2.23.0';
+import { SPOTS, TOURS } from './data.js?v=2.24.0';
 
 // ---------------------------------------------------------------- 常數
 const TERRARIUM = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png';
@@ -3551,7 +3551,10 @@ function buildSpeedLine(route) {
       feature.geometry.coordinates.push(band.b);
     }
   }
-  return distance ? {distance,samples,slow,stops,data:{type:'FeatureCollection',features}} : null;
+  const cameras={type:'FeatureCollection',features:[...new Set(route.legs.flatMap(l=>l.cameras||[]))].map(c=>({
+    type:'Feature',properties:{limit:String(c.limit)},geometry:{type:'Point',coordinates:[c.lon,c.lat]}
+  }))};
+  return distance ? {distance,samples,slow,stops,cameras,data:{type:'FeatureCollection',features}} : null;
 }
 
 function locateSpeed(move=false,zoom=false) {
@@ -3579,6 +3582,15 @@ function showSpeedLine() {
     map.addLayer({id:'trip-speeds',type:'line',source:'trip-speeds',
       paint:{'line-width':5,'line-color':['get','color']}});
   }
+  if (map.getSource('trip-limits')) map.getSource('trip-limits').setData(speedLine.cameras);
+  else {
+    map.addSource('trip-limits',{type:'geojson',data:speedLine.cameras});
+    map.addLayer({id:'trip-limits',type:'circle',source:'trip-limits',minzoom:11,
+      paint:{'circle-radius':12,'circle-color':'#fff','circle-stroke-width':2,'circle-stroke-color':'#ce303a'}});
+    map.addLayer({id:'trip-limit-text',type:'symbol',source:'trip-limits',minzoom:11,
+      layout:{'text-field':['get','limit'],'text-font':['Noto Sans Bold'],'text-size':11,'text-allow-overlap':true},
+      paint:{'text-color':'#16202c'}});
+  }
   const old = strip.hidden ? null : +speedSlider.value;
   strip.hidden=false;
   speedSlider.max=Math.ceil(distance);
@@ -3594,6 +3606,8 @@ function showSpeedLine() {
 function clearSpeedLine() {
   $('speedStrip').hidden=true;
   roadMarker.remove();
+  for (const id of ['trip-limit-text','trip-limits']) if (map.getLayer(id)) map.removeLayer(id);
+  if (map.getSource('trip-limits')) map.removeSource('trip-limits');
   if (map.getLayer('trip-speeds')) map.removeLayer('trip-speeds');
   if (map.getSource('trip-speeds')) map.removeSource('trip-speeds');
 }
@@ -3680,7 +3694,7 @@ $('deviceStart').onclick=async()=>{
       if (!first || point.time-first.time>20000) {first=point;return;}
       if (point.time-first.time<4000) return;
       try {
-        const api=await import('./即時交通.js?v=2.23.0');
+        const api=await import('./即時交通.js?v=2.24.0');
         if (run!==deviceRun) return;
         const base={local:{reports:[]},speeds:new Map()};
         const measured=api.withDeviceSpeed(base,first,point);
@@ -3763,7 +3777,7 @@ function updateLiveMap() {
 }
 
 async function queryTraffic(ids,sort,force,token) {
-  const api=await import('./即時交通.js?v=2.23.0');
+  const api=await import('./即時交通.js?v=2.24.0');
   let live=await api.traffic(force,ids.map(id=>tripPoint(byId.get(id))));
   if (token!==requestId) return;
   if (samplePair) {

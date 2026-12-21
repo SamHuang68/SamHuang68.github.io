@@ -11,6 +11,7 @@ const feeds = new Map([
   ['/nfb-sites', [freeway+'VD.xml',43200,'<VDList']],
   ['/nfb-flow', [freeway+'VDLive.xml',60,'<VDLiveList']],
   ['/sections', [freeway + 'SectionShape.xml', 43200, '<SectionID>']],
+  ['/events-1968', ['https://1968.freeway.gov.tw/getIncidentData',60,'']],
   ['/freeway-events', [freeway + 'LiveEvents.xml', 60, '<LiveEventList']],
   ['/incident-page', ['https://www.pbs.gov.tw/pbs-road', 60, 'data-row-name']],
   ['/events', ['https://rtr.pbs.gov.tw/NMP103_PbsWS/resources/roadData/opendata', 60, '"result"']],
@@ -186,8 +187,8 @@ function incidents(path,text) {
     }
   }
   if (!latest) throw Error('案件清單格式改變');
-  // 宜蘭分別列出火災及緊急救護，不能拿新火警當成車禍清單更新。
-  if (path==='/fire-yilan') {
+  // 基隆與宜蘭分別列出火災及緊急救護，不能拿新火警當成車禍清單更新。
+  if (path==='/fire-yilan' || path==='/fire-keelung') {
     if (!medical || Date.now()-medical>3600000) return {latest:medical,rows:[],stale:true,medicalStale:true};
     latest=medical;
   }
@@ -286,11 +287,44 @@ async function keelungBulletins(signal) {
   return [...notices.values()];
 }
 
+// 僅重試查詢，空陣列代表查詢成功。保留整批的逾時上限。
+async function queryWorks(url,params,signal) {
+  const first=new AbortController();
+  const stop=()=>first.abort();
+  signal.addEventListener('abort',stop,{once:true});
+  const timer=setTimeout(stop,8000);
+  try { return await postList(url,params,first.signal); }
+  catch (error) {
+    if (signal.aborted) throw error;
+    return postList(url,params,signal);
+  } finally {
+    signal.removeEventListener('abort',stop);
+    clearTimeout(timer);
+  }
+}
+
+// 高公局 1968 與國道事件檔同源，分項讀取以保留仍能更新的類別。
+async function incidentLists(source,signal) {
+  const fields='incidentid event_step effectiveTime lastupdateTime endTime expireTime freewayid web_list location_type entry_exit section_name event_type inc_type_name inc_name blocked_lanes severity regulation block_way longitude latitude'.split(' ');
+  const results=await Promise.allSettled(['inc','jam','construction'].map(async action=>{
+    const r=await fetch(source+'?action='+action+'&area=A',{signal,redirect:'manual',cache:'no-store'});
+    if (!r.ok || (r.headers.has('date') && !(Math.abs(Date.now()-Date.parse(r.headers.get('date')))<600000)))
+      throw Error('國道事件未更新');
+    const data=await r.json();
+    if (!data.status || data.action!==action || data.area!=='A' || !Array.isArray(data.response))
+      throw Error('國道事件格式錯誤');
+    return data.response.map(item=>Object.fromEntries(fields.map(k=>[k,String(item[k]??'').slice(0,120)])));
+  }));
+  const good=results.filter(r=>r.status==='fulfilled');
+  if (!good.length) throw Error('國道事件失聯');
+  return {rows:good.flatMap(r=>r.value),partial:good.length!==results.length};
+}
+
 async function publicWorks(path,source,signal) {
   const today=twDay();
   if (path==='/keelung-works') {
     const [bulletins,...parts]=await Promise.allSettled([keelungBulletins(signal),
-      ...['road','main','hole'].map(CMode=>postList(source,{Mode:'swork',CMode},signal))]);
+      ...['road','main','hole'].map(CMode=>queryWorks(source,{Mode:'swork',CMode},signal))]);
     const groups=parts.filter(r=>r.status==='fulfilled');
     if (!groups.length && !bulletins.value?.length) {
       const day=rocDay(today);
@@ -312,7 +346,7 @@ async function publicWorks(path,source,signal) {
   stamp.setUTCDate(0);
   stamp.setUTCDate(Math.min(day,stamp.getUTCDate()));
   const args={LBName:'',SDate:stamp.toISOString().slice(0,10).replaceAll('-','/'),EDate:today.replaceAll('-','/'),Road:'',TimeWork:'|',Status:'1'};
-  const data=await postList(source,{type:'query',args:JSON.stringify(args)},signal);
+  const data=await queryWorks(source,{type:'query',args:JSON.stringify(args)},signal);
   const rows=[];
   for (const item of data) {
     const start=labelDate(String(item.AllowStart)),end=labelDate(String(item.AllowStop));
@@ -368,7 +402,7 @@ async function kinmenNotices(text,signal) {
 async function load(path,feed) {
   const [source,ttl,marker]=feed;
   const controller=new AbortController();
-  const timer=setTimeout(()=>controller.abort(),path==='/pingtung-permits'?28000:path==='/keelung-works'?19000:path==='/fire-keelung'?5000:12000);
+  const timer=setTimeout(()=>controller.abort(),path==='/pingtung-permits'?28000:['/keelung-works','/yilan-works'].includes(path)?19000:path==='/fire-keelung'?5000:12000);
   try {
     if (path==='/ntpc-works') {
       const data=await ntpc(source,controller.signal);
@@ -376,6 +410,10 @@ async function load(path,feed) {
     }
     if (path==='/keelung-works' || path==='/yilan-works') {
       const data=await publicWorks(path,source,controller.signal);
+      return {body:JSON.stringify(data),type:'application/json',ttl,at:Date.now()};
+    }
+    if (path==='/events-1968') {
+      const data=await incidentLists(source,controller.signal);
       return {body:JSON.stringify(data),type:'application/json',ttl,at:Date.now()};
     }
     const upstream=await fetch(source,{redirect:'manual',signal:controller.signal,...(path==='/taipei-speed'||path==='/city-flow'||path==='/nfb-flow'||fireAreas.has(path)?{cache:'no-store'}:{})});
@@ -428,6 +466,11 @@ export default {
         if (!pending.has(path)) pending.set(path,load(path,feed).finally(()=>pending.delete(path)));
         data=await pending.get(path);
         if (!cache) memory.set(path,data);
+      }
+      // 公告尚在但即時工區全數失聯時，不以空清單覆寫同日仍有效的工區。
+      if (path==='/keelung-works' && hit && sameDay && age+20000<600000 && !JSON.parse(data.body).worksAvailable) {
+        const old=await hit.clone().json();
+        if (old.worksAvailable) return prior(true);
       }
       const result=new Response(data.body,{headers:{
         ...headers,'Cache-Control':'public, max-age='+Math.max(0,data.ttl-Math.ceil((Date.now()-data.at)/1000)),

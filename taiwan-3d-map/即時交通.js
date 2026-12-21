@@ -100,7 +100,7 @@ export function readFreeway(text,now=Date.now()) {
     if (id && !(reports.get(id)?.step>=step)) reports.set(id,{node,step});
   }
   const events=[];
-  for (const {node} of reports.values()) {
+  for (const [eventId,{node,step}] of reports) {
     const start=Date.parse(field(node,'EffectiveTime'));
     const end=field(node,'EndTime') || field(node,'ExpireTime');
     if (!(start<=now) || (end && !(Date.parse(end)>now))) continue;
@@ -114,13 +114,14 @@ export function readFreeway(text,now=Date.now()) {
     const both=['3','7'].includes(regulation) || field(node,'Impact BlockWay')==='2';
     const direction=both?'雙向':field(node,'FreeExpressHighway Direction');
     if (!/北|南|東|西|雙向/.test(direction)) continue;
+    const ramp=field(node,'Ramp EntryExit') || (field(node,'LocationType')==='2' || /匝道|交流道入口|交流道出口/.test(description)?'匝道':'');
     const closed=(field(node,'Impact Severity')==='2' || ['1','3','7'].includes(regulation))
-      && !/匝道|出入口|交流道入口|交流道出口|單線放行/.test(description);
+      && !/單線放行/.test(description) && (ramp || !/出入口/.test(description));
     const type=field(node,'EventType');
     const kind=closed?'封路':type==='1'?'事故':type==='3'?'壅塞':type==='2' && field(node,'Impact Severity')==='1'?'施工':null;
     if (!kind) continue;
     const [x,y]=xy([point[1],point[2]]);
-    events.push({x,y,kind,direction,ref,time:start,freeway:true,source:kind==='事故'?'高公局通報點':null});
+    events.push({x,y,kind,direction,ref,time:start,freeway:true,eventId,step,ramp,source:kind==='事故'?'高公局通報點':null});
   }
   return {freewayTime:time,events};
 }
@@ -131,6 +132,43 @@ const twTime=s=>Date.parse(String(s).trim().replaceAll('/','-').replace(' ','T')
 const validPoint=(lon,lat)=>lon>118 && lon<123 && lat>21 && lat<27;
 const routeNumber=value=>String(value||'').normalize('NFKC').match(/(?:^|[台臺]|縣道|市道)(\d{1,3}(?:[甲乙丙丁戊己庚辛]|臨\d+)?)(?!\d)/)?.[1];
 const namesMatch=(a,b)=>a && b && (a===b || a.replace(/[一二三四五六七八九十\d]+段$/,'')===b.replace(/[一二三四五六七八九十\d]+段$/,''));
+export function read1968(data,now=Date.now()) {
+  const events=[],ramps=new Set();
+  for (const row of data.rows) {
+    const eventId=row.incidentid,step=Number(row.event_step),time=twTime(row.effectiveTime);
+    const ref=row.freewayid,lon=+row.longitude,lat=+row.latitude;
+    if (!eventId || !(step>=0) || !(time<=now) || !validPoint(lon,lat) || !/^\d{1,2}$/.test(ref)) continue;
+    const end=row.endTime || row.expireTime;
+    if (end && !(twTime(end)>now)) continue;
+    const note=[row.inc_name,row.event_type,row.inc_type_name,row.blocked_lanes].join(' ');
+    if (/解除|已排除|預告|演練|恢復通行|開放路肩|已開放/.test(note)) continue;
+    const ramp=/匝道/.test(row.location_type)?row.entry_exit||'匝道':'';
+    if (!ramp && row.location_type!=='道路主線') continue;
+    const direction=['3','7'].includes(row.regulation)||row.block_way==='2'?'雙向':row.web_list?.match(/[東西南北]向|雙向/)?.[0];
+    if (!direction) continue;
+    const closed=(row.severity==='2'||['1','3','7'].includes(row.regulation)) && !/單線放行/.test(note);
+    const kind=closed?'封路':/事故|追撞|翻覆|車禍/.test(note)?'事故':/壅塞|回堵|塞車/.test(note)?'壅塞':
+      /施工/.test(note) && row.severity==='1'?'施工':null;
+    if (!kind) continue;
+    const [x,y]=xy([lon,lat]);
+    events.push({x,y,kind,direction,ref,time,freeway:true,eventId,step,ramp,source:'高速公路1968'});
+    if (ramp && closed) ramps.add(row.web_list+' '+(row.section_name||'').split(' - ')[0]+ramp+'封閉');
+  }
+  const unique=mergeFreeway(events);
+  return {events:unique,count:unique.length,partial:data.partial,
+    info:['與高公局事件檔按編號合併，匝道管制不排除主線',...ramps].join('、')};
+}
+
+export function mergeFreeway(events) {
+  const found=new Map();
+  for (const e of events) {
+    const old=found.get(e.eventId);
+    if (!old || e.step>old.step || (e.step===old.step && e.ramp && !old.ramp))
+      found.set(e.eventId,e);
+  }
+  return [...found.values()];
+}
+
 function sourceTime(time,now=Date.now()) {
   if (!fresh(time,now,10)) throw Error('無近期觀測');
   return time;
@@ -436,7 +474,7 @@ export function dispatchEvents(data,towns,now=Date.now(),source='') {
   return {events,count:events.length};
 }
 
-const boundaries=()=>import('./全臺鄉鎮界.js?v=2.23.0').then(m=>m.default);
+const boundaries=()=>import('./全臺鄉鎮界.js?v=2.24.0').then(m=>m.default);
 const clean=value=>String(value||'').normalize('NFKC').replace(/\s/g,'').replaceAll('台','臺').replace(/[－–—]/g,'-');
 const roadCode=value=>clean(value).replace(/^(?:縣道|鄉道|區道|市道)/,'').replace(/(?:縣道|市道|線)$/,'');
 function streetMatch(road,name) {
@@ -487,7 +525,7 @@ export function taipeiWorks(data,now=Date.now(),ntpc=false) {
   return {events,count:events.length};
 }
 
-const cityRoads=()=>import('./市區路網.js?v=2.23.0');
+const cityRoads=()=>import('./市區路網.js?v=2.24.0');
 export function cityFlow(rows,streets,now=Date.now()) {
   const speeds=new Map(),grid=new Map();
   let time=0;
@@ -592,6 +630,7 @@ export function prepare(route,grid,local) {
   const restrictions=new Set();
   const sections=new Map(),parts=[],bands=[],names=new Map();
   for (const step of route.legs[0].steps) {
+    const ramp=({'on ramp':'入口','off ramp':'出口'})[step.maneuver?.type] || (/匝道/.test(step.name)?'匝道':'');
     const highway=/高速公路|國道|五股楊梅高架|汐止五股高架/.test(step.name);
     const ref=highway ? step.ref?.match(/\d+/)?.[0] : null;
     const number=highway?null:routeNumber(step.ref)||routeNumber(step.name);
@@ -599,7 +638,7 @@ export function prepare(route,grid,local) {
     if (step.name || step.ref) names.set(name,(names.get(name)||0)+step.distance);
     const code=clean(step.ref).split(';').map(roadCode).join(';');
     segments(step.geometry.coordinates,p=>{
-      parts.push({...p,ref,highway,number,name,code});
+      parts.push({...p,ref,highway,number,name,code,ramp});
       const at=t=>[(p.x+p.dx*t)/101700,(p.y+p.dy*t)/111200];
       if ((!highway && !local) || !step.distance) {
         bands.push({name,len:p.len,a:at(0),b:at(1)});
@@ -652,6 +691,8 @@ export function score(route,speeds,events) {
     delay+=Math.max(0,3.6*s.length/Math.max(1,speed)-s.seconds);
   }
   const matches=events.filter(e=>route.parts.some(p=>{
+    if (e.ramp && (!p.ramp || e.ramp!=='匝道' && e.ramp!==p.ramp)) return false;
+    if (e.freeway && !e.ramp && p.ramp) return false;
     if (e.town) return sameRoad(e,p);
     if (e.located && !e.junction.some(street=>streetMatch(street,p.name))) return false;
     if (e.strict && (e.number!==p.number || /^(?:彰|投|縣道|鄉道|市道)/.test(p.code))) return false;
@@ -688,7 +729,7 @@ let geometry, snapshot;
 const pairs = new Map();
 
 async function feed(path) {
-  const r=await fetch(feedBase+path,{signal:AbortSignal.timeout(path==='/pingtung-permits'?31000:path==='/keelung-works'?22000:16000)});
+  const r=await fetch(feedBase+path,{signal:AbortSignal.timeout(path==='/pingtung-permits'?31000:['/keelung-works','/yilan-works'].includes(path)?22000:16000)});
   if (!r.ok) throw Error('交通來源未回應');
   return r;
 }
@@ -699,7 +740,7 @@ function areas(points) {
   const near=(w,s,e,n)=>Math.min(...xs)<=e && Math.max(...xs)>=w && Math.min(...ys)<=n && Math.max(...ys)>=s;
   return [
     ['省道車速','province',true],['省道管制','controls',true],
-    ['公路局即時通報','news',true],
+    ['公路局即時通報','news',true],['高速公路1968','events-1968',near(120,21.8,122.1,25.4)],
     ['彰化消防車禍','changhua',near(120.18,23.7,120.75,24.28)],
     ['南投消防車禍','nantou',near(120.58,23.35,121.39,24.3)],
     ['臺北施工時段','taipeiWorks',near(121.4,24.9,121.7,25.25)],
@@ -759,6 +800,11 @@ function detectorCoverage(locations,towns) {
 }
 
 async function localSource(key) {
+  if (key==='events-1968') {
+    const r=await feed('/events-1968'),fetched=Number(r.headers.get('X-Fetched-At'));
+    if (!fresh(fetched,Date.now(),5)) throw Error('國道事件清單逾時');
+    return {fetched,...read1968(await r.json())};
+  }
   if (key==='city-flow') {
     const [{streets},r]=await Promise.all([cityRoads(),feed('/city-flow')]);
     return cityFlow(await r.json(),streets);
@@ -795,7 +841,7 @@ async function localSource(key) {
   if (key==='fire-kaohsiung') {
     // 高雄允許跨來源讀取。與轉送端共用同一解析器，不儲存完整清單。
     try {
-      const {kaohsiungCases}=await import('../scripts/路況服務.mjs?v=2.23.0');
+      const {kaohsiungCases}=await import('../scripts/路況服務.mjs?v=2.24.0');
       const data=await kaohsiungCases();
       return {fetched:Date.now(),direct:true,...dispatchEvents(data,data.rows.length?await boundaries():{})};
     } catch { /* 由原有消防清單轉送端點接手 */ }
@@ -825,7 +871,7 @@ async function localSource(key) {
   }
   if (key==='taipei') {
     try {
-      const {taipeiObservation}=await import('../scripts/路況服務.mjs?v=2.23.0');
+      const {taipeiObservation}=await import('../scripts/路況服務.mjs?v=2.24.0');
       return {...taipeiFlow(await taipeiObservation()),direct:true};
     } catch { return taipeiFlow(await content('/taipei-speed')); }
   }
@@ -881,7 +927,8 @@ export async function traffic(force,points=[]) {
     local.reports.push({key:'nfb-flow',label:'國道主線測站備援',time:motorway?.time,count:motorway?.speeds.size});
   }
   if (events.value?.pageTime) local.reports.push({key:'incident-page',label:'警廣網頁事故備援',fetched:events.value.pageTime,count:events.value.count,info:'同一來源，限可辨識道路的未解除事故'});
-  const allEvents=[...events.value?.events||[],...backup.value?.events||[]];
+  const freeway=mergeFreeway([...(backup.value?.events||[]),...(extra[requested.findIndex(a=>a[1]==='events-1968')]?.value?.events||[])]);
+  const allEvents=[...events.value?.events||[],...freeway];
   // 有明確行政區的地方通報，避免錯置座標跨區封路。圖資暫缺時沿用既有位置比對。
   if (allEvents.some(e=>e.district)) {
     const towns=await boundaries().catch(()=>({}));
@@ -895,7 +942,20 @@ export async function traffic(force,points=[]) {
       local.flows.push(data);
       for (const [id,v] of data.speeds) speeds.set(id,v);
     } else if (data.grid) local.controls=data.grid;
-    else allEvents.push(...data.events);
+    else if (key!=='events-1968') allEvents.push(...data.events);
+  }
+  // 依實際通報座標核對消防缺口，不能用全國筆數代表當地涵蓋率。
+  const gaps=local.reports.filter(r=>r.key.startsWith('fire-') && !r.fetched);
+  if (gaps.length && (backup.value || local.reports.some(r=>['news','events-1968'].includes(r.key) && r.fetched))) {
+    const towns=await boundaries().catch(()=>null);
+    if (towns) {
+      const points=allEvents.filter(e=>e.freeway || e.source==='公路局通報').map(e=>({...e,dx:0,dy:0}));
+      detectorCoverage(points,towns);
+      for (const gap of gaps) {
+        const nearby=points.filter(p=>siteCounty.get(p)?.slice(0,2)===gap.label.slice(0,2));
+        gap.regional=nearby.length?['事故','封路','壅塞','施工'].map(k=>k+' '+nearby.filter(e=>e.kind===k).length).join('、'):'未取得當地通報點，仍可能有事件';
+      }
+    }
   }
   if (allEvents.some(e=>e.junction)) {
     const map=await cityRoads().catch(()=>null);
@@ -923,6 +983,38 @@ export function withDeviceSpeed(live,a,b,now=Date.now()) {
   speeds.set(device.id,speed);
   const reports=[...live.local.reports,{label:'本機短程測速',key:'device',time:b.time,count:1,info:speed+' 公里／時，僅比對同向附近道路'}];
   return {...live,speeds,local:{...live.local,epoch:Symbol(),device,reports}};
+}
+
+// 固定執法設備只提醒，不是車速觀測。限制在選定道路近旁，排除逆向及不同國道。
+let cameras;
+async function cameraGrid() {
+  if (cameras) return cameras;
+  const {default:rows}=await import('./固定測速.js?v=2.24.0');
+  cameras=new Map();
+  for (const [area,address,lon,lat,direction,limit] of rows) {
+    const [x,y]=xy([lon,lat]);
+    const road=area.match(/^國道([一二三四五六七八九十]|\d+)/);
+    const ref=road?String(+road[1] || '〇一二三四五六七八九十'.indexOf(road[1])):null;
+    const heading=/雙向/.test(direction)?null:direction.match(/([東西南北]{1,2})向?$/)?.[1];
+    insert(cameras,{x,y,dx:0,dy:0,ref,heading,area,address,lon,lat,direction,limit},26);
+  }
+  return cameras;
+}
+
+export async function nearbyCameras(parts) {
+  const grid=await cameraGrid(),found=new Set();
+  for (const p of parts) {
+    const count=Math.ceil(p.len/100);
+    for (let i=0;i<count;i++) {
+      const u=(i+0.5)/count;
+      for (const c of grid.get(cell(p.x+p.dx*u,p.y+p.dy*u))||[]) {
+        if (found.has(c) || !!c.ref!==p.highway || c.ref && c.ref!==p.ref || gap(p,c.x,c.y)>25) continue;
+        if (c.heading && ![...c.heading].every(dir=>aligns(dir,p.dx,p.dy))) continue;
+        found.add(c);
+      }
+    }
+  }
+  return [...found];
 }
 
 export async function compare(ids,points,live,sort,getRoutes,active,progress) {
@@ -970,7 +1062,8 @@ export async function compare(ids,points,live,sort,getRoutes,active,progress) {
         covered:item.covered,delay:item.delay,blocked:item.blocked,events:[...new Set(item.hits.map(e=>e.kind))].join('、')
       }));
       const bands=chosen.bands.map(b=>({...b,speed:live.speeds.get(b.id)}));
-      legs.push({...best,bands,choices});
+      const cameras=best.blocked?[]:await nearbyCameras(chosen.parts).catch(()=>null);
+      legs.push({...best,bands,choices,cameras});
     }
   }
   if (live.time && !fresh(live.time,Date.now(),10)) throw Error('路況已過期，請重新查詢。');
@@ -992,7 +1085,8 @@ export async function compare(ids,points,live,sort,getRoutes,active,progress) {
   // 消防只有同路資訊時，已核對的官方事故座標優先。來源失聯不等同當地沒有事故。
   const missing=reports.filter(r=>r.key?.startsWith('fire-') && !r.fetched);
   if (missing.length) sources.push('消防缺口 · '+missing.map(r=>r.label.slice(0,2)).join('、')+
-    '，'+(live.latest||live.freewayTime||available.some(r=>r.key==='news'||r.key==='incident-page')?'另比對可用的警廣、高公局或公路局通報點，地方道路仍可能缺漏':'目前沒有可核對的事故備援'));
+    '，'+(live.latest||live.freewayTime||available.some(r=>r.key==='news'||r.key==='events-1968'||r.key==='incident-page')?'另比對可用的警廣、高公局或公路局通報點，地方道路仍可能缺漏':'目前沒有可核對的事故備援'));
+  for (const r of missing) if (r.regional) sources.push(r.label.slice(0,2)+' · 高公局與公路局可用通報點（含匝道） · '+r.regional);
   const coverage=reports.find(r=>r.key==='detectors')?.coverage;
   if (coverage?.length) sources.push('公路局有效測速方向分布（'+coverage.length+' 縣市）\n'+
     coverage.map(([name,n])=>name+' '+n).join('、'));
@@ -1018,6 +1112,15 @@ export async function compare(ids,points,live,sort,getRoutes,active,progress) {
       if (lowest.length) sources.push(county+'測站 · 觀測 '+clock(detectors.time)+' · 各方向最低測值（公里／時） '+lowest.map(([name,speed])=>name+' '+speed).join('、'));
     }
   }
+  if (legs.some(l=>l.cameras===null)) sources.push('固定測速清單暫不可用');
+  else if (legs.length && !legs.some(l=>l.blocked)) {
+    const nearby=[...new Set(legs.flatMap(l=>l.cameras))];
+    sources.push('沿途附近固定測速 · '+nearby.length+' 筆（警政署、金門縣政府 2026/12/21）\n'+
+      '道路預覽放大可看點位。僅供提醒，非即時車速，請依現場標誌。'+
+      nearby.map(c=>'\n'+c.limit+' 公里／時 · '+c.address+' '+c.direction).join(''));
+    if (points.some(([x,y])=>x>=119.8 && x<=120.6 && y>=25.9 && y<=26.5))
+      sources.push('連江 · 南竿中隴、福澳郵局前、北竿坂里遊客中心前、塘岐中山路入村前為公告測試地點，尚未核實座標與啟用狀態。');
+  }
   const locations=new Set(legs.flatMap(leg=>leg.hits).filter(e=>e.kind==='事故' && e.source && !e.town)
     .map(e=>e.source+' '+(e.y/111200).toFixed(5)+'、'+(e.x/101700).toFixed(5)));
   if (locations.size) sources.push('所選道路事故通報座標（緯度、經度） · '+[...locations].join('／'));
@@ -1025,6 +1128,7 @@ export async function compare(ids,points,live,sort,getRoutes,active,progress) {
   if (usedEvents.size) sources.push('候選道路比對到 '+[...usedEvents].join('、'));
   if (live.latest) messages.push('警廣更新 '+clock(live.latest));
   if (live.freewayTime) messages.push('高公局事件 '+clock(live.freewayTime));
+  else if (available.some(r=>r.key==='events-1968')) messages.push('國道事件檔失聯，採高速公路1968備援');
   else messages.push('高公局事件暫不可用');
   if (!live.latest) {
     if (available.some(r=>r.key==='incident-page')) messages.push('警廣介面失聯，採可用備援及警廣網頁，同路事故資訊有限');
