@@ -474,7 +474,7 @@ export function dispatchEvents(data,towns,now=Date.now(),source='') {
   return {events,count:events.length};
 }
 
-const boundaries=()=>import('./全臺鄉鎮界.js?v=2.24.0').then(m=>m.default);
+const boundaries=()=>import('./全臺鄉鎮界.js?v=2.24.1').then(m=>m.default);
 const clean=value=>String(value||'').normalize('NFKC').replace(/\s/g,'').replaceAll('台','臺').replace(/[－–—]/g,'-');
 const roadCode=value=>clean(value).replace(/^(?:縣道|鄉道|區道|市道)/,'').replace(/(?:縣道|市道|線)$/,'');
 function streetMatch(road,name) {
@@ -525,7 +525,7 @@ export function taipeiWorks(data,now=Date.now(),ntpc=false) {
   return {events,count:events.length};
 }
 
-const cityRoads=()=>import('./市區路網.js?v=2.24.0');
+const cityRoads=()=>import('./市區路網.js?v=2.24.1');
 export function cityFlow(rows,streets,now=Date.now()) {
   const speeds=new Map(),grid=new Map();
   let time=0;
@@ -799,6 +799,39 @@ function detectorCoverage(locations,towns) {
   return [...counts].sort((a,b)=>b[1]-a[1]);
 }
 
+// 邊緣節點不同或更新失敗時，分頁只保留同日十分鐘內的原始工區清單。
+// 每次使用都重新判斷公告時段，不延長清單時效。
+const recentWorks=new Map();
+export async function workList(key) {
+  const regional=['keelung-works','yilan-works'].includes(key);
+  const valid=at=>fresh(at,Date.now(),regional?10:25) &&
+    Math.floor((at+28800000)/86400000)===Math.floor((Date.now()+28800000)/86400000);
+  const old=recentWorks.get(key);
+  const prior=()=>old && valid(old.fetched)?{fetched:old.fetched,data:{...old.data,cached:true}}:null;
+  const start=Date.now();
+  try {
+    const r=await feed('/'+key).catch(error=>{
+      if (!regional || prior()) throw error;
+      // 首次開啟沒有可沿用的清單，僅在原本 22 秒的預算內另查一次。
+      const left=22000-(Date.now()-start);
+      if (left<1200) throw error;
+      return fetch(feedBase+'/'+key,{cache:'no-store',signal:AbortSignal.timeout(Math.min(left,5000))});
+    });
+    if (!r.ok) throw Error('地方施工查詢失敗');
+    const fetched=Number(r.headers.get('X-Fetched-At')),data=await r.json();
+    if (!valid(fetched) || !Array.isArray(data.rows)) throw Error('地方施工清單已過期或格式錯誤');
+    if (regional) {
+      if (data.worksAvailable===false || data.archived) return prior()||{fetched,data};
+      recentWorks.set(key,{fetched,data});
+    }
+    return {fetched,data};
+  } catch (error) {
+    const cached=prior();
+    if (cached) return cached;
+    throw error;
+  }
+}
+
 async function localSource(key) {
   if (key==='events-1968') {
     const r=await feed('/events-1968'),fetched=Number(r.headers.get('X-Fetched-At'));
@@ -810,12 +843,7 @@ async function localSource(key) {
     return cityFlow(await r.json(),streets);
   }
   if (['keelung-works','yilan-works','kinmen-notices','matsu-works'].includes(key)) {
-    const [towns,r]=await Promise.all([boundaries(),feed('/'+key)]);
-    const fetched=Number(r.headers.get('X-Fetched-At')),now=Date.now();
-    if (!fresh(fetched,now,key==='keelung-works'||key==='yilan-works'?10:25) ||
-        Math.floor((fetched+28800000)/86400000)!==Math.floor((now+28800000)/86400000))
-      throw Error('地方施工清單已過期');
-    const data=await r.json();
+    const [towns,{fetched,data}]=await Promise.all([boundaries(),workList(key)]);
     return {fetched:data.archived?null:fetched,cached:data.cached,archived:data.archived,...regionalWorks(key,data,towns)};
   }
   if (key==='detectors') {
@@ -841,7 +869,7 @@ async function localSource(key) {
   if (key==='fire-kaohsiung') {
     // 高雄允許跨來源讀取。與轉送端共用同一解析器，不儲存完整清單。
     try {
-      const {kaohsiungCases}=await import('../scripts/路況服務.mjs?v=2.24.0');
+      const {kaohsiungCases}=await import('../scripts/路況服務.mjs?v=2.24.1');
       const data=await kaohsiungCases();
       return {fetched:Date.now(),direct:true,...dispatchEvents(data,data.rows.length?await boundaries():{})};
     } catch { /* 由原有消防清單轉送端點接手 */ }
@@ -871,7 +899,7 @@ async function localSource(key) {
   }
   if (key==='taipei') {
     try {
-      const {taipeiObservation}=await import('../scripts/路況服務.mjs?v=2.24.0');
+      const {taipeiObservation}=await import('../scripts/路況服務.mjs?v=2.24.1');
       return {...taipeiFlow(await taipeiObservation()),direct:true};
     } catch { return taipeiFlow(await content('/taipei-speed')); }
   }
@@ -989,7 +1017,7 @@ export function withDeviceSpeed(live,a,b,now=Date.now()) {
 let cameras;
 async function cameraGrid() {
   if (cameras) return cameras;
-  const {default:rows}=await import('./固定測速.js?v=2.24.0');
+  const {default:rows}=await import('./固定測速.js?v=2.24.1');
   cameras=new Map();
   for (const [area,address,lon,lat,direction,limit] of rows) {
     const [x,y]=xy([lon,lat]);
