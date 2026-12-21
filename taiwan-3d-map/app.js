@@ -5,7 +5,7 @@
 // 地震目錄（USGS ComCat 快照＋即時補抓）與 PB2002 板塊邊界放在 quakes.json，開啟圖層時才載入。
 // 旅遊專項（自行車環島、步道、百岳、GPX、飛覽）的程式在 travel.js，資料在三份 JSON，都在第一次用到時才載入。
 import * as maplibregl from 'https://cdn.jsdelivr.net/npm/maplibre-gl@6.14.0/dist/maplibre-gl.mjs';
-import { SPOTS, TOURS } from './data.js?v=2.22.2';
+import { SPOTS, TOURS } from './data.js?v=2.23.0';
 
 // ---------------------------------------------------------------- 常數
 const TERRARIUM = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png';
@@ -3478,7 +3478,7 @@ function resetDrive() {
   $('trafficRefresh').disabled=false;
   $('trafficOption').hidden=ids.length<2 || ids.length>5;
   if ($('trafficOption').hidden) $('trafficOn').checked=false;
-  $('trafficRefresh').hidden=!$('trafficOn').checked;
+  $('devicePanel').hidden=$('trafficRefresh').hidden=!$('trafficOn').checked;
   $('trafficHint').textContent=ids.length>5?'即時比對限 2 至 5 站，較長行程仍可使用一般路網排序。':'即時重算開啟後，行程或道路預覽可見時每兩分鐘更新。';
   drivePath = proposal = null;
   $('drive').hidden = !ids.length;
@@ -3652,7 +3652,54 @@ function renderDriveRoute(ids,route) {
 }
 
 let autoTimer, liveSort=false, lastLive=0;
+let deviceWatch=null,deviceTimer,deviceRun=0,samplePair=null;
+function stopDevice(message='') {
+  deviceRun++;
+  if (deviceWatch!==null) navigator.geolocation.clearWatch(deviceWatch);
+  clearTimeout(deviceTimer);
+  deviceWatch=null;
+  samplePair=null;
+  $('deviceState').textContent=message;
+  $('deviceStart').textContent='開始取樣';
+}
+$('deviceStart').onclick=async()=>{
+  if (deviceWatch!==null) return stopDevice('已停止取樣。');
+  if (!navigator.geolocation) return stopDevice('這個裝置不支援定位。');
+  if ($('driveRoute').disabled) return stopDevice('請等目前路況查詢完成再取樣。');
+  const run=++deviceRun;
+  let first;
+  $('deviceStart').textContent='停止取樣';
+  $('deviceState').textContent='等候兩個可靠定位點…';
+  deviceTimer=setTimeout(()=>stopDevice('取樣不足，沿用現有路況估時。'),20000);
+  try {
+    deviceWatch=navigator.geolocation.watchPosition(async position=>{
+      if (run!==deviceRun) return;
+      const {latitude:lat,longitude:lon,accuracy,speed}=position.coords;
+      if (!(accuracy>0 && accuracy<=12)) return;
+      const point={lon,lat,accuracy,speed,time:position.timestamp};
+      if (!first || point.time-first.time>20000) {first=point;return;}
+      if (point.time-first.time<4000) return;
+      try {
+        const api=await import('./即時交通.js?v=2.23.0');
+        if (run!==deviceRun) return;
+        const base={local:{reports:[]},speeds:new Map()};
+        const measured=api.withDeviceSpeed(base,first,point);
+        if (measured===base) {first=point;return;}
+        const value=measured.speeds.get('機定位');
+        stopDevice('本次測得 '+value+' 公里／時。是否符合選路請查看下方路況。');
+        samplePair=[first,point];
+        queryDrive(liveSort,false);
+      } catch {if (run===deviceRun) stopDevice('無法計算本次測速。');}
+    },()=>{if (run===deviceRun) stopDevice('未取得位置，沿用現有路況估時。');},
+    {enableHighAccuracy:true,maximumAge:0,timeout:20000});
+  } catch {stopDevice('定位暫不可用。');}
+};
+$('devicePanel').addEventListener('toggle',()=>{if (!$('devicePanel').open) stopDevice();});
+tripDialog.addEventListener('close',()=>stopDevice());
+$('drive').addEventListener('toggle',()=>{if (!$('drive').open) stopDevice();});
+document.addEventListener('visibilitychange',()=>{if (document.hidden) stopDevice();});
 function invalidateDrive() {
+  stopDevice();
   clearTimeout(autoTimer);
   requestId++;
   liveSort=false;
@@ -3682,7 +3729,7 @@ $('drive').addEventListener('toggle',resumeTraffic);
 $('trafficOn').onchange=()=>{
   invalidateDrive();
   lastLive=0;
-  $('trafficRefresh').hidden=!$('trafficOn').checked;
+  $('devicePanel').hidden=$('trafficRefresh').hidden=!$('trafficOn').checked;
   $('trafficRefresh').disabled=false;
   $('driveRoute').disabled=driveIds().length<2;
   $('driveSort').disabled=driveIds().length<3;
@@ -3716,9 +3763,13 @@ function updateLiveMap() {
 }
 
 async function queryTraffic(ids,sort,force,token) {
-  const api=await import('./即時交通.js?v=2.22.2');
-  const live=await api.traffic(force,ids.map(id=>tripPoint(byId.get(id))));
+  const api=await import('./即時交通.js?v=2.23.0');
+  let live=await api.traffic(force,ids.map(id=>tripPoint(byId.get(id))));
   if (token!==requestId) return;
+  if (samplePair) {
+    live=api.withDeviceSpeed(live,...samplePair);
+    samplePair=null;
+  } else if (deviceWatch===null) $('deviceState').textContent='';
   const result=await api.compare(ids,ids.map(id=>tripPoint(byId.get(id))),live,sort,
     points=>fetchPair(points,token),()=>token===requestId,
     (i,n)=>$('driveMessage').textContent='比對候選道路 '+i+' / '+n+'…');

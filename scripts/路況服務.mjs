@@ -8,8 +8,11 @@ const fireAreas=new Map([
 ]);
 const feeds = new Map([
   ['/speed', [freeway + 'LiveTraffic.xml', 55, '<SectionID>']],
+  ['/nfb-sites', [freeway+'VD.xml',43200,'<VDList']],
+  ['/nfb-flow', [freeway+'VDLive.xml',60,'<VDLiveList']],
   ['/sections', [freeway + 'SectionShape.xml', 43200, '<SectionID>']],
   ['/freeway-events', [freeway + 'LiveEvents.xml', 60, '<LiveEventList']],
+  ['/incident-page', ['https://www.pbs.gov.tw/pbs-road', 60, 'data-row-name']],
   ['/events', ['https://rtr.pbs.gov.tw/NMP103_PbsWS/resources/roadData/opendata', 60, '"result"']],
   ['/provincial-sections', [provincial + 'sectionshapeinfo/SectionShapeList.xml', 43200, '<SectionShapeList']],
   ['/provincial-roads', [provincial + 'sectioninfo/SectionList.xml', 43200, '<SectionList']],
@@ -45,12 +48,14 @@ const feeds = new Map([
 // 新北 CSV 的工區座標含逗點，逐欄解碼引號及跳脫字元。僅輸出當日已報到的道路與時段。
 function newTaipeiWorks(text) {
   const rows=[],today=new Date(Date.now()+28800000).toISOString().slice(0,10).replaceAll('-','')-19110000;
-  const [header,...lines]=text.replace(/^\uFEFF/,'').trimEnd().split(/\r?\n/);
+  const records=Array.isArray(text)?text:null;
+  const [header,...lines]=(records?'':text).replace(/^\uFEFF/,'').trimEnd().split(/\r?\n/);
   const parse=line=>Array.from((','+line).matchAll(/,(?:"((?:[^"]|"")*)"|([^,]*))/g),m=>m[1]?.replaceAll('""','"')??m[2]);
-  const keys=parse(header);
-  if (!keys.includes('twd97x') || !keys.includes('workperiod')) throw Error('新北欄位變更');
-  for (const line of lines) {
-    const values=parse(line);
+  if (records && !records.length) return rows;
+  const keys=records?Object.keys(records[0]):parse(header);
+  if (!['twd97x','twd97y','workperiod','checkindatetime_yyymmddhhmmroc','road'].every(k=>keys.includes(k))) throw Error('新北欄位變更');
+  for (const line of records||lines) {
+    const values=records?keys.map(k=>String(line[k]??'')):parse(line);
     if (keys.length!==values.length) continue;
     const get=k=>values[keys.indexOf(k)];
     const stamp=get('checkindatetime_yyymmddhhmmroc');
@@ -70,6 +75,34 @@ function newTaipeiWorks(text) {
   return rows;
 }
 
+// 同一個市府資料集。檔案端點偶爾回傳 HTTP 200 的拒絕頁，分頁端點則可能有合法空清單。
+async function ntpc(source,signal) {
+  const page=async index=>{
+    const r=await fetch(source.replace('/csv/file','/json?page='+index+'&size=100'),{signal,redirect:'manual',cache:'no-store'});
+    if (!r.ok) throw Error('新北施工分頁無回應');
+    const items=await r.json();
+    if (!Array.isArray(items)) throw Error('新北清單格式不符');
+    return items;
+  };
+  try {
+    const items=await page(0);
+    let partial=false;
+    while (items.length && items.length%100===0) {
+      if (items.length>=1000) {partial=true;break;}
+      try {
+        const more=await page(items.length/100);
+        if (!more.length) break;
+        items.push(...more);
+      } catch {partial=true;break;}
+    }
+    return {rows:newTaipeiWorks(items),channel:'市府分頁',partial};
+  } catch {
+    const r=await fetch(source,{signal,redirect:'manual'});
+    if (!r.ok) throw Error('新北施工清單失聯');
+    return {rows:newTaipeiWorks(await r.text()),channel:'市府檔案'};
+  }
+}
+
 // 地方施工原檔含聯絡人與電話。僅傳回日期及座標，不快取原始名冊。
 function works(path, text) {
   if (path==='/penghu-works') {
@@ -85,7 +118,6 @@ function works(path, text) {
     if (items.length && !rows.length) throw Error('澎湖座標無效');
     return rows;
   }
-  if (path==='/ntpc-works') return newTaipeiWorks(text);
   if (path==='/taipei-works') {
     const rows=[];
     for (const {properties:p} of JSON.parse(text).features) {
@@ -128,7 +160,7 @@ function incidents(path,text) {
     .replace(/&nbsp;|\s/g,' ').normalize('NFKC').replace(/ +/g,' ').replaceAll('台','臺');
   const times=[...plain.matchAll(/\b(20\d\d|1\d\d)[/-](\d\d)[/-](\d\d) (\d\d:\d\d(?::\d\d)?)/g)];
   const rows=[];
-  let latest=0;
+  let latest=0,medical=0;
   for (const [i,m] of times.entries()) {
     const year=+m[1]+(m[1].length===3?1911:0);
     const at=Date.parse(year+'-'+m[2]+'-'+m[3]+'T'+m[4]+'+08:00');
@@ -136,6 +168,7 @@ function incidents(path,text) {
     const row=plain.slice(m.index+m[0].length,times[i+1]?.index).trim();
     if (!/^(?:案類 |緊急救護|火災|災害搶救|其他|非災害救助)/.test(row)) continue;
     latest=Math.max(latest,at);
+    if (/^(?:案類 )?緊急救護/.test(row)) medical=Math.max(medical,at);
     if (Date.now()-at>=1800000 || /返隊|已返|結案|任務完成|已到院|到達醫院|離院|取消/.test(row.slice(0,160))) continue;
     const match=row.match(/^(?:案類 )?緊急救護(?:-| (?:案別 )?)車禍 (?:發生地點 )?(\S{2,60}) .{0,120}?(?:已出勤|已派遣|到達現場|已到達|已出動|送往醫院|送醫中|處理中)(?: |$)/);
     if (!match) continue;
@@ -153,8 +186,36 @@ function incidents(path,text) {
     }
   }
   if (!latest) throw Error('案件清單格式改變');
+  // 宜蘭分別列出火災及緊急救護，不能拿新火警當成車禍清單更新。
+  if (path==='/fire-yilan') {
+    if (!medical || Date.now()-medical>3600000) return {latest:medical,rows:[],stale:true,medicalStale:true};
+    latest=medical;
+  }
   if (Date.now()-latest>3600000) return {latest,rows:[],stale:true};
   return {latest,rows};
+}
+
+// 同一個官方警廣來源的網頁備援。只回傳未解除事故的鄉鎮、路名與事發分鐘。
+function roadBulletins(html) {
+  const stamp=html.match(/更新時間[：:]\s*(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d)/);
+  const latest=stamp?Date.parse(stamp[1]+'T'+stamp[2]+'+08:00'):NaN;
+  if (!Number.isFinite(latest) || Date.now()-latest>600000 || latest>Date.now()+60000)
+    throw Error('警廣網頁逾時');
+  const rows=[];
+  for (const [tr] of html.matchAll(/<tr data-row-name=[^>]*>[\s\S]*?<\/tr>/g)) {
+    if (!tr.includes('>事故</td>') || tr.includes('status-canceled')) continue;
+    const cells=Array.from(tr.matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g),m=>cleanPage(m[1]).replaceAll('台','臺'));
+    const area=cells[2]?.match(/\[([\u4e00-\u9fff]{2}[縣市])\(([\u4e00-\u9fff]{1,4}[鄉鎮市區])\)\]/);
+    const date=cells[4]?.match(/^(\d{3})-(\d\d)-(\d\d)$/);
+    if (!area || !date || !/^\d\d:\d\d$/.test(cells[5]) || /解除|排除|恢復通行|演練|已開放|不影響交通|匝道|高速公路|國道/.test(cells[3])) continue;
+    const at=Date.parse((1911+Number(date[1]))+'-'+date[2]+'-'+date[3]+'T'+cells[5]+':00+08:00');
+    if (!(at<=Date.now() && Date.now()-at<1800000)) continue;
+    const line=cells[3].replace(area[1],'').replace(area[2],'');
+    const road=line.match(/^([\u4e00-\u9fff]{1,7}?(?:大道|路|街)(?:[一二三四五六七八九十\d]+段)?)(?:(?:與|和|及|交|\/)([\u4e00-\u9fff]{1,7}?(?:大道|路|街)(?:[一二三四五六七八九十\d]+段)?))?(?=口|路口|[,.。:、\d]|$)/);
+    if (!road || /巷|弄|往|在|靠近|方向/.test(road[0])) continue;
+    rows.push([at,area[1]+area[2],road[1],...(road[2]?[road[2]]:[])]);
+  }
+  return {rows,latest};
 }
 
 async function decodeTaipei(response) {
@@ -307,13 +368,17 @@ async function kinmenNotices(text,signal) {
 async function load(path,feed) {
   const [source,ttl,marker]=feed;
   const controller=new AbortController();
-  const timer=setTimeout(()=>controller.abort(),path==='/pingtung-permits'?28000:12000);
+  const timer=setTimeout(()=>controller.abort(),path==='/pingtung-permits'?28000:path==='/keelung-works'?19000:path==='/fire-keelung'?5000:12000);
   try {
+    if (path==='/ntpc-works') {
+      const data=await ntpc(source,controller.signal);
+      return {body:JSON.stringify(data),type:'application/json',ttl:Math.min(ttl,180),at:Date.now()};
+    }
     if (path==='/keelung-works' || path==='/yilan-works') {
       const data=await publicWorks(path,source,controller.signal);
       return {body:JSON.stringify(data),type:'application/json',ttl,at:Date.now()};
     }
-    const upstream=await fetch(source,{redirect:'manual',signal:controller.signal,...(path==='/taipei-speed'||path==='/city-flow'?{cache:'no-store'}:{})});
+    const upstream=await fetch(source,{redirect:'manual',signal:controller.signal,...(path==='/taipei-speed'||path==='/city-flow'||path==='/nfb-flow'||fireAreas.has(path)?{cache:'no-store'}:{})});
     if (!upstream.ok) throw Error('上游無回應');
     let body=path==='/taipei-speed'?await decodeTaipei(upstream):await upstream.text();
     if (!body.includes(marker)) throw Error('資料格式不符');
@@ -321,9 +386,10 @@ async function load(path,feed) {
       const data=path==='/matsu-works'?matsuWorks(body):await kinmenNotices(body,controller.signal);
       return {body:JSON.stringify(data),type:'application/json',ttl,at:Date.now()};
     }
+    if (path==='/incident-page') return {body:JSON.stringify(roadBulletins(body)),type:'application/json',ttl,at:Date.now()};
     const dispatch=fireAreas.has(path);
     if (dispatch) body=JSON.stringify(incidents(path,body));
-    const local=path==='/penghu-works' || path==='/ntpc-works' || path==='/taipei-works' || path==='/taichung-works' || path==='/pingtung-permits';
+    const local=path==='/penghu-works' || path==='/taipei-works' || path==='/taichung-works' || path==='/pingtung-permits';
     if (local) body=JSON.stringify({rows:works(path,body)});
     const type=path==='/city-flow' || dispatch || local || path==='/events'?'application/json':'application/xml';
     return {body,type,ttl,at:Date.now()};
@@ -341,7 +407,21 @@ export default {
     if (!feed || url.search || request.method!=='GET') return new Response(null,{status:404,headers});
     const cache=globalThis.caches?.default;
     const hit=await cache?.match(url.href);
-    if (hit) return hit;
+    const regional=['/yilan-works','/keelung-works','/ntpc-works'].includes(path);
+    // 邊緣保留時間略長於一般更新週期。重新查詢失敗才沿用同日、仍在原有時效內的資料。
+    const age=hit?Date.now()-Number(hit.headers.get('X-Fetched-At')):Infinity;
+    const sameDay=age>=0 && age<(path==='/ntpc-works'?300000:600000) &&
+      Math.floor((Date.now()+28800000)/86400000)===Math.floor((Date.now()-age+28800000)/86400000);
+    if (hit && !regional) return hit;
+    const prior=async failed=>{
+      const data=await hit.json();
+      if (failed) data.cached=true;
+      const headers=new Headers(hit.headers);
+      headers.set('Cache-Control','no-store');
+      headers.delete('Content-Length');
+      return new Response(JSON.stringify(data),{headers});
+    };
+    if (hit && sameDay && age<(path==='/ntpc-works'?180000:300000)) return prior(false);
     try {
       let data=memory.get(path);
       if (!data || Date.now()-data.at>=data.ttl*1000) {
@@ -354,9 +434,14 @@ export default {
         'Content-Type':data.type+'; charset=utf-8',
         'X-Fetched-At':String(data.at),'Access-Control-Expose-Headers':'X-Fetched-At',
       }});
-      if (cache) ctx.waitUntil(cache.put(url.href,result.clone()));
+      if (cache) {
+        const copy=result.clone();
+        if (regional) copy.headers.set('Cache-Control','public, max-age='+(path==='/ntpc-works'?300:600));
+        ctx.waitUntil(cache.put(url.href,copy));
+      }
       return result;
     } catch {
+      if (regional && hit && sameDay && age+20000<(path==='/ntpc-works'?300000:600000)) return prior(true);
       return new Response('路況來源暫不可用',{status:502,headers:{...headers,'Cache-Control':'no-store'}});
     }
   }
