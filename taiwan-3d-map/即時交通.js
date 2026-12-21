@@ -431,7 +431,7 @@ export function dispatchEvents(data,towns,now=Date.now()) {
   return {events,count:events.length};
 }
 
-const boundaries=()=>import('./全臺鄉鎮界.js?v=2.21.0').then(m=>m.default);
+const boundaries=()=>import('./全臺鄉鎮界.js?v=2.21.1').then(m=>m.default);
 const clean=value=>String(value||'').normalize('NFKC').replace(/\s/g,'').replaceAll('台','臺').replace(/[－–—]/g,'-');
 const roadCode=value=>clean(value).replace(/^(?:縣道|鄉道|區道|市道)/,'').replace(/(?:縣道|市道|線)$/,'');
 function streetMatch(road,name) {
@@ -664,6 +664,14 @@ async function localSource(key) {
     }
     return {fetched,events,count:events.length};
   }
+  if (key==='fire-kaohsiung') {
+    // 高雄允許跨來源讀取。與轉送端共用同一解析器，不儲存完整清單。
+    try {
+      const {kaohsiungCases}=await import('../scripts/路況服務.mjs?v=2.21.1');
+      const data=await kaohsiungCases();
+      return {fetched:Date.now(),direct:true,...dispatchEvents(data,data.rows.length?await boundaries():{})};
+    } catch { /* 由原有消防清單轉送端點接手 */ }
+  }
   if (key==='changhua' || key==='nantou' || key.startsWith('fire-') || key==='ntpc-works' || key==='taipeiWorks') {
     const r=await feed(key==='taipeiWorks'?'/taipei-works':'/'+key);
     const fetched=Number(r.headers.get('X-Fetched-At')),data=await r.json();
@@ -730,7 +738,7 @@ export async function traffic(force,points=[]) {
   }
   for (const [i,result] of extra.entries()) {
     const [label,key]=requested[i],data=result.value;
-    local.reports.push({label,key,coverage:data?.coverage,stale:data?.stale,time:data?.time,fetched:data?.fetched,count:data?.speeds?.size??data?.count,county:data?.county,kinds:key==='news'?[...new Set(data?.events.map(e=>e.kind))]:[]});
+    local.reports.push({label,key,direct:data?.direct,coverage:data?.coverage,stale:data?.stale,time:data?.time,fetched:data?.fetched,count:data?.speeds?.size??data?.count,county:data?.county,kinds:key==='news'?[...new Set(data?.events.map(e=>e.kind))]:[]});
     if (!data) continue;
     if (data.speeds) {
       local.flows.push(data);
@@ -802,7 +810,7 @@ export async function compare(ids,points,live,sort,getRoutes,active,progress) {
     if (r.stale) return r.label+' · 清單逾時，未採用';
     if (!r.time && !r.fetched) return r.label+' · 暫不可用';
     const count=r.time?r.count+' 筆車速':r.count+(r.key==='controls'?' 段管制':' 筆');
-    return r.label+' · '+(r.time?'觀測 ':'讀取 ')+clock(r.time||r.fetched)+' · '+count+
+    return r.label+' · '+(r.time?'觀測 ':r.direct?'直讀 ':'讀取 ')+clock(r.time||r.fetched)+' · '+count+
       (r.kinds?.length?'（'+r.kinds.join('、')+'）':'')+
       (r.county!=null?'（縣市道 '+r.county+' 筆）':'');
   });

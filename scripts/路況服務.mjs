@@ -106,6 +106,17 @@ function works(path, text) {
 }
 
 // 消防局公開案件只取仍在處理的車禍。白名單限鄉鎮、道路名稱與分鐘，不轉送原文或門牌。
+export async function kaohsiungCases() {
+  const path='/fire-kaohsiung';
+  const direct=await fetch(feeds.get(path)[0],{
+    credentials:'omit',referrerPolicy:'no-referrer',cache:'no-store',signal:AbortSignal.timeout(5500)
+  });
+  if (!direct.ok) throw Error('高雄消防直讀失敗');
+  const data=incidents(path,await direct.text());
+  if (data.stale) throw Error('高雄消防資料過期');
+  return data;
+}
+
 function incidents(path,text) {
   const county=fireAreas.get(path);
   const plain=text.replace(/<!--[\s\S]*?-->|<script\b[^>]*>[\s\S]*?<\/script>|<[^>]*>/gi,' ')
