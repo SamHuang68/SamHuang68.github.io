@@ -187,6 +187,9 @@ async function postList(url,params,signal) {
   return rows;
 }
 // 占用部分車道的每日管制，與正在施作的工程點分開回報。
+// 基隆市政府交通處 3130-284066，2026-12-21 核對，限公告日期內失聯時提示。
+// https://www.klcg.gov.tw/tw/tourism/3130-284066.html
+const publishedSchedule={archived:'2026-12-21',notices:[['八德路','麥金路-涵洞',1151130,1151230,22,6]]};
 async function keelungBulletins(signal) {
   const base='https://www.klcg.gov.tw/tw/';
   const page=async path=>{
@@ -228,7 +231,13 @@ async function publicWorks(path,source,signal) {
     const [bulletins,...parts]=await Promise.allSettled([keelungBulletins(signal),
       ...['road','main','hole'].map(CMode=>postList(source,{Mode:'swork',CMode},signal))]);
     const groups=parts.filter(r=>r.status==='fulfilled');
-    if (!groups.length && !bulletins.value?.length) throw Error('基隆施工資料無回應');
+    if (!groups.length && !bulletins.value?.length) {
+      const day=rocDay(today);
+      const notices=publishedSchedule.notices.filter(([, ,from,to])=>from<=day && day<=to);
+      if (!bulletins.value && notices.length)
+        return {rows:[],partial:true,worksAvailable:false,archived:publishedSchedule.archived,notices};
+      throw Error('基隆施工資料無回應');
+    }
     const rows=[];
     for (const group of groups) for (const row of group.value) {
       const p=String(row.Centroid).match(/^POINT\s*\(([\d.]+)\s+([\d.]+)\)$/);

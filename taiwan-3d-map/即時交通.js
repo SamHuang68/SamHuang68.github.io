@@ -217,7 +217,7 @@ export function thbSites(text) {
       const id=field(row,'VDID')+'/'+field(link,'LinkID');
       if (bearing<0 || id.startsWith('/') || id.endsWith('/')) continue;
       const dx=80*Math.sin(bearing*Math.PI/4),dy=80*Math.cos(bearing*Math.PI/4);
-      sites.set(id,sites.has(id)?null:{number,x:x-dx/2,y:y-dy/2,dx,dy,len:80,id:'測'+id});
+      sites.set(id,sites.has(id)?null:{number,bearing,x:x-dx/2,y:y-dy/2,dx,dy,len:80,id:'測'+id});
     }
   }
   if (!sites.size) throw Error('公路局測站無位置');
@@ -433,7 +433,7 @@ export function dispatchEvents(data,towns,now=Date.now()) {
   return {events,count:events.length};
 }
 
-const boundaries=()=>import('./全臺鄉鎮界.js?v=2.22.1').then(m=>m.default);
+const boundaries=()=>import('./全臺鄉鎮界.js?v=2.22.2').then(m=>m.default);
 const clean=value=>String(value||'').normalize('NFKC').replace(/\s/g,'').replaceAll('台','臺').replace(/[－–—]/g,'-');
 const roadCode=value=>clean(value).replace(/^(?:縣道|鄉道|區道|市道)/,'').replace(/(?:縣道|市道|線)$/,'');
 function streetMatch(road,name) {
@@ -483,7 +483,7 @@ export function taipeiWorks(data,now=Date.now(),ntpc=false) {
   return {events,count:events.length};
 }
 
-const cityRoads=()=>import('./市區路網.js?v=2.22.1');
+const cityRoads=()=>import('./市區路網.js?v=2.22.2');
 export function cityFlow(rows,streets,now=Date.now()) {
   const speeds=new Map(),grid=new Map();
   let time=0;
@@ -533,7 +533,8 @@ export function regionalWorks(key,data,towns,now=Date.now()) {
   let count=data.rows.length;
   if (key==='keelung-works') {
     count=events.length;
-    if (data.worksAvailable===false) details.add('施作清單失聯，僅有公告');
+    if (data.archived) details.add('即時查詢失聯，請確認現場管制');
+    else if (data.worksAvailable===false) details.add('施作清單失聯，僅有公告');
     const date=new Date(now+28800000),hour=date.getUTCHours();
     const day=+date.toISOString().slice(0,10).replaceAll('-','')-19110000;
     for (const [road,part,first,last,start,end] of data.notices||[]) {
@@ -541,7 +542,7 @@ export function regionalWorks(key,data,towns,now=Date.now()) {
       const active=start<end?hour>=start && hour<end:hour>=start && day<last || hour<end && day>first;
       count++;
       details.add(road+(part?'（'+part+'）':'')+' 每日'+start+'時至'+(start>end?'翌日':'')+end+'時'+(active?' 占用車道':' 時段外'));
-      if (!active) continue;
+      if (!active || data.archived) continue;
       for (const [town,rings] of Object.entries(towns)) if (town.startsWith('基隆市')) {
         events.push({source:'基隆市府',town,rings,road,regional:true,kind:'部分車道管制',
           notice:'基隆市'+road,risk:120});
@@ -753,7 +754,8 @@ async function localSource(key) {
     if (!fresh(fetched,now,key==='keelung-works'||key==='yilan-works'?10:25) ||
         Math.floor((fetched+28800000)/86400000)!==Math.floor((now+28800000)/86400000))
       throw Error('地方施工清單已過期');
-    return {fetched,...regionalWorks(key,await r.json(),towns)};
+    const data=await r.json();
+    return {fetched:data.archived?null:fetched,archived:data.archived,...regionalWorks(key,data,towns)};
   }
   if (key==='detectors') {
     const [sites,text]=await Promise.all([network(key,()=>content('/thb-sites').then(thbSites)),content('/thb-speed')]);
@@ -778,7 +780,7 @@ async function localSource(key) {
   if (key==='fire-kaohsiung') {
     // 高雄允許跨來源讀取。與轉送端共用同一解析器，不儲存完整清單。
     try {
-      const {kaohsiungCases}=await import('../scripts/路況服務.mjs?v=2.22.1');
+      const {kaohsiungCases}=await import('../scripts/路況服務.mjs?v=2.22.2');
       const data=await kaohsiungCases();
       return {fetched:Date.now(),direct:true,...dispatchEvents(data,data.rows.length?await boundaries():{})};
     } catch { /* 由原有消防清單轉送端點接手 */ }
@@ -808,7 +810,7 @@ async function localSource(key) {
   }
   if (key==='taipei') {
     try {
-      const {taipeiObservation}=await import('../scripts/路況服務.mjs?v=2.22.1');
+      const {taipeiObservation}=await import('../scripts/路況服務.mjs?v=2.22.2');
       return {...taipeiFlow(await taipeiObservation()),direct:true};
     } catch { return taipeiFlow(await content('/taipei-speed')); }
   }
@@ -854,7 +856,7 @@ export async function traffic(force,points=[]) {
   }
   for (const [i,result] of extra.entries()) {
     const [label,key]=requested[i],data=result.value;
-    local.reports.push({label,key,info:data?.info,partial:data?.partial,direct:data?.direct,coverage:data?.coverage,stale:data?.stale,time:data?.time,fetched:data?.fetched,count:data?.speeds?.size??data?.count,county:data?.county,kinds:key==='news'?[...new Set(data?.events.map(e=>e.kind))]:[]});
+    local.reports.push({label,key,archived:data?.archived,info:data?.info,partial:data?.partial,direct:data?.direct,coverage:data?.coverage,stale:data?.stale,time:data?.time,fetched:data?.fetched,count:data?.speeds?.size??data?.count,county:data?.county,kinds:key==='news'?[...new Set(data?.events.map(e=>e.kind))]:[]});
     if (!data) continue;
     if (data.speeds) {
       local.flows.push(data);
@@ -927,6 +929,7 @@ export async function compare(ids,points,live,sort,getRoutes,active,progress) {
   const reports=live.local?.reports||[];
   const available=reports.filter(r=>r.time || r.fetched);
   const sources=reports.map(r=>{
+    if (r.archived) return r.label+' · 公告存檔 '+r.archived+'（僅供參考，未加時） · '+r.info;
     if (r.stale) return r.label+' · 清單逾時，未採用';
     if (!r.time && !r.fetched) return r.label+' · 暫不可用';
     const count=r.time?r.count+' 筆車速':r.count+(r.key==='controls'?' 段管制':' 筆');
@@ -942,6 +945,23 @@ export async function compare(ids,points,live,sort,getRoutes,active,progress) {
     if (points.some(([x,y])=>x>=west && x<=east && y>=south && y<=north))
       sources.push(county+' · '+(available.some(r=>r.key===(county==='金門'?'kinmen-notices':'matsu-works'))?
         '僅有施工或管制公告，事故及車速仍可能缺漏':'缺少可核對的地方即時資料，請確認當地道路公告'));
+  }
+  // 顯示所在縣市的低速測點，以道路和方向分組。只有貼合候選道路的測點才參與估時。
+  const detectors=live.local?.flows.find(flow=>flow.locations);
+  if (detectors && boxes) {
+    const counties=new Set(points.map(([x,y])=>boxes.find(b=>x>=b.w && x<=b.e && y>=b.s && y<=b.n && inTown(b.rings,x,y))?.county));
+    for (const county of counties) {
+      if (!county) continue;
+      const samples=new Map();
+      for (const site of detectors.locations) {
+        if (siteCounty.get(site)!==county) continue;
+        const name='台'+site.number+'線往'+['北','東北','東','東南','南','西南','西','西北'][site.bearing];
+        const speed=detectors.speeds.get(site.id);
+        if (Number.isFinite(speed) && speed<(samples.get(name)??Infinity)) samples.set(name,speed);
+      }
+      const lowest=[...samples].sort((a,b)=>a[1]-b[1]).slice(0,3);
+      if (lowest.length) sources.push(county+'測站 · 觀測 '+clock(detectors.time)+' · 各方向最低測值（公里／時） '+lowest.map(([name,speed])=>name+' '+speed).join('、'));
+    }
   }
   const usedEvents=new Set(legs.flatMap(leg=>leg.choices.flatMap(choice=>choice.reports)));
   if (usedEvents.size) sources.push('候選道路比對到 '+[...usedEvents].join('、'));
