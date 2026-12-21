@@ -4,12 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>台灣 3D 地景</title>
-  <meta name="description" content="在 3D 地球上飛覽台灣：即時串流衛星影像與實測地形，80 處導覽點、附近探索、自訂行程、行車估時與即時路況、14 條主題路線、日照與海平面模擬、地形剖面、半世紀地震目錄與隱沒帶震源剖面，以及自行車環島、健行步道與百岳旅遊專項。">
-  <meta name="app-version" content="2.21.2">
+  <meta name="description" content="在 3D 地球上飛覽台灣：即時串流衛星影像與實測地形，88 處導覽點、附近探索、自訂行程、行車估時與即時路況、14 條主題路線、日照與海平面模擬、地形剖面、半世紀地震目錄與隱沒帶震源剖面，以及自行車環島、健行步道與百岳旅遊專項。">
+  <meta name="app-version" content="2.22.0">
   <meta name="theme-color" content="#0b0d10">
   <meta property="og:type" content="website">
   <meta property="og:title" content="台灣 3D 地景">
-  <meta property="og:description" content="即時衛星影像與實測地形，80 處導覽點、附近探索、自訂行程、行車估時與即時路況、14 條主題路線、日照與海平面模擬。">
+  <meta property="og:description" content="即時衛星影像與實測地形，88 處導覽點、附近探索、自訂行程、行車估時與即時路況、14 條主題路線、日照與海平面模擬。">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230b0d10'/%3E%3Cpath d='M4 24 12 11l4 6 4-9 8 16z' fill='%23e9b44c'/%3E%3C/svg%3E">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -18,7 +18,7 @@
   <link rel="preconnect" href="https://tiles.openfreemap.org" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Serif+TC:wght@600;700&display=swap">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@6.14.0/dist/maplibre-gl.css">
-  <link rel="stylesheet" href="app.css?v=2.21.2">
+  <link rel="stylesheet" href="app.css?v=2.22.0">
 </head>
 <body>
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -68,7 +68,7 @@
     </button>
     <div class="brand-text">
       <h1>台灣 3D 地景</h1>
-      <p>衛星影像 · 實測地形 · 80 處導覽</p>
+      <p>衛星影像 · 實測地形 · 88 處導覽</p>
     </div>
   </header>
 
@@ -467,7 +467,7 @@
         <summary>地方路況來源與時間</summary>
         <p id="localList" style="white-space:pre-line"></p>
         <p>筆數為來源總量，實際採用範圍請看車速涵蓋里程。地方資訊僅涵蓋部分路段。零筆表示未取得符合條件的通報。</p>
-        <p>消防車禍依鄉鎮市區與路名或編號比對，同路事故暫估多 2 分鐘。雙北符合時段的施工與澎湖今日施工點暫估多 3 分鐘。實際管制請依現場指示。</p>
+        <p>消防車禍依鄉鎮市區與路名或編號比對，同路事故暫估多 2 分鐘。雙北符合時段的施工與澎湖今日施工點暫估多 3 分鐘。基隆施工點暫估 3 分鐘，宜蘭同路施工暫估 2 分鐘。金門局部封閉公告同路暫估 3 分鐘。連江僅有許可時只提示。路口推定位置來自號誌資料，實際管制請依現場指示。</p>
       </details>
       <p id="driveMessage" role="status"></p>
       <button class="btn" id="driveApply" hidden>套用建議順序</button>
@@ -521,6 +521,6 @@
     </div>
   </section>
   <button class="btn" id="tripBack" hidden>返回行程</button>
-  <script type="module" src="app.js?v=2.21.2"></script>
+  <script type="module" src="app.js?v=2.22.0"></script>
 </body>
 </html>

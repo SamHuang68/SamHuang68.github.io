@@ -19,6 +19,11 @@ const feeds = new Map([
   ['/thb-sites', ['https://thbapp.thb.gov.tw/opendata/vd/info/VDList.xml', 43200, '<VDList']],
   ['/thb-speed', ['https://thbapp.thb.gov.tw/opendata/vd/one/VDLiveList.xml', 90, '<VDLiveList']],
   ['/penghu-works', ['https://pipegis.penghu.gov.tw/PHPub/Home/Get_AppNoXY?type=3', 300, '[']],
+  ['/keelung-works', ['https://kct.klcg.gov.tw/klroad/Models/MapPublic.ashx', 300, '']],
+  ['/yilan-works', ['https://mntengmgt.e-land.gov.tw/YilandSvc/Default.aspx', 300, '']],
+  ['/matsu-works', ['https://pub.matsu.gov.tw/MatsuPipe/Map/CaseLIst', 900, '施工位置']],
+  ['/kinmen-notices', ['https://www.kinmen.gov.tw/News.aspx?PageSize=100&n=1BC6B0D9638A6EE2&page=1&sms=A2C62D68901B977C', 900, 'News_Content.aspx']],
+  ['/city-flow', ['https://newdatacenter.taichung.gov.tw/api/v1/no-auth/resource.download?rid=501b4858-8078-4508-9a50-368789a1a2a7', 90, 'datacollecttime']],
   ['/ntpc-works', ['https://data.ntpc.gov.tw/api/datasets/e4014a7a-e41b-4430-859e-092a97608327/csv/file', 300, 'checkindatetime_yyymmddhhmmroc']],
   ['/fire-taoyuan', ['https://www.tyfd.gov.tw/cht/index.php?act=caselist', 120, '發生時間']],
   ['/fire-taichung', ['https://www.fire.taichung.gov.tw/caselist/index.asp?Parser=99,8,226', 120, '受理時間']],
@@ -140,7 +145,12 @@ function incidents(path,text) {
     if (!place) continue;
     const road=place[2].replace(/^(\d{3})(縣道|市道)/,'$2$1').replace(/^(?:鄉道|區道)/,'')
       .match(/^(?:(?:縣道|市道)\d{3}[甲乙丙]?|[北桃竹苗中彰投雲嘉南高屏宜花東澎金連]\d{1,3}(?:-\d+)?|[\u4e00-\u9fff]{1,7}?(?:大道|路|街)(?:[一二三四五六七八九十\d]+段)?)(?=$|口|線|與|和|及|交|、|[0-9])/);
-    if (road && !/巷|弄/.test(place[2])) rows.push([Math.floor(at/60000)*60000,county+place[1],road[0]]);
+    if (road && !/巷|弄/.test(place[2])) {
+      const cross=place[2].slice(road[0].length).match(/^(?:與|和|及|交)([\u4e00-\u9fff]{1,7}?(?:大道|路|街)(?:[一二三四五六七八九十\d]+段)?)(?:路口|口|$)/);
+      const fields=[Math.floor(at/60000)*60000,county+place[1],road[0]];
+      if (cross) fields.push(cross[1]);
+      rows.push(fields);
+    }
   }
   if (!latest) throw Error('案件清單格式改變');
   if (Date.now()-latest>3600000) return {latest,rows:[],stale:true};
@@ -163,20 +173,113 @@ export async function taipeiObservation() {
   return decodeTaipei(response);
 }
 
+// 僅送出縣市公開查詢頁面上的日期和案件類別，不帶使用者位置。
+const twDay=()=>new Date(Date.now()+28800000).toISOString().slice(0,10);
+const rocDay=s=>Number(s.replaceAll('-',''))-19110000;
+const cleanPage=text=>text.replace(/<script\b[^>]*>[\s\S]*?<\/script>|<[^>]*>/gi,' ')
+  .normalize('NFKC').replace(/&nbsp;|\s/g,'');
+const labelDate=s=>+s.replace('日','').replace(/[年月]/g,'/').split('/').map(v=>v.padStart(2,'0')).join('');
+async function postList(url,params,signal) {
+  const response=await fetch(url,{method:'POST',body:new URLSearchParams(params),redirect:'manual',signal});
+  if (!response.ok) throw Error('施工清單無回應');
+  const json=await response.json(),rows=typeof json==='string'?JSON.parse(json):json;
+  if (!Array.isArray(rows)) throw Error('施工清單格式錯誤');
+  return rows;
+}
+async function publicWorks(path,source,signal) {
+  const today=twDay();
+  if (path==='/keelung-works') {
+    const parts=await Promise.allSettled(['road','main','hole'].map(CMode=>postList(source,{Mode:'swork',CMode},signal)));
+    const groups=parts.filter(r=>r.status==='fulfilled');
+    if (!groups.length) throw Error('基隆施工資料無回應');
+    const rows=[];
+    for (const group of groups) for (const row of group.value) {
+      const p=String(row.Centroid).match(/^POINT\s*\(([\d.]+)\s+([\d.]+)\)$/);
+      if (row.CaseListType==='swork' && p && /^[\u4e00-\u9fff]{2,3}區$/.test(row.DistrictName))
+        rows.push([+p[1],+p[2],'基隆市'+row.DistrictName]);
+    }
+    return {rows,partial:groups.length!==parts.length};
+  }
+  const stamp=new Date(today+'T00:00:00Z');
+  const day=stamp.getUTCDate();
+  stamp.setUTCDate(0);
+  stamp.setUTCDate(Math.min(day,stamp.getUTCDate()));
+  const args={LBName:'',SDate:stamp.toISOString().slice(0,10).replaceAll('-','/'),EDate:today.replaceAll('-','/'),Road:'',TimeWork:'|',Status:'1'};
+  const data=await postList(source,{type:'query',args:JSON.stringify(args)},signal);
+  const rows=[];
+  for (const item of data) {
+    const start=labelDate(String(item.AllowStart)),end=labelDate(String(item.AllowStop));
+    if (!(start>0 && start<=rocDay(today) && rocDay(today)<=end) || !/^[\u4e00-\u9fff]{2,4}[鄉鎮市]$/.test(item.Town)) continue;
+    const roads=Array.from(String(item.Road).normalize('NFKC').matchAll(/(?:起|訖)([\u4e00-\u9fff]{1,7}?(?:大道|路|街)(?:[一二三四五六七八九十\d]+段)?)(?=路|訖|$)/g),m=>m[1]);
+    if (roads.length) rows.push(['宜蘭縣'+item.Town,...new Set(roads)]);
+  }
+  return {rows};
+}
+
+function matsuWorks(text) {
+  const day=rocDay(twDay()),rows=[];
+  for (const caseText of cleanPage(text).split('案件編號:').slice(1)) {
+    const m=caseText.match(/核准施工時間:自(\d{3}年\d\d?月\d\d?日)至(\d{3}年\d\d?月\d\d?日)施工位置:(.{1,280}?)通報狀態:(.{0,18})/);
+    if (!m || !(labelDate(m[1])<=day && day<=labelDate(m[2])) || /完工|結案|停工|取消/.test(m[4])) continue;
+    const town=m[3].match(/(南竿|北竿|莒光|東引)鄉/)?.[0] || (/^(介壽|復興|仁愛|津沙|清水|馬祖|珠螺|四維|福沃)村/.test(m[3])?'南竿鄉':'');
+    if (!town) continue;
+    const road=m[3].match(/(?:村|鄉|\()((?:(?!村|鄉)[\u4e00-\u9fff]){1,6}?(?:大道|路|街))(?=口|至|\)|$|[\u4e00-\u9fff]{0,8}路口)/)?.[1];
+    rows.push(['連江縣'+town,road||'',/施工中|施作中|開工通報/.test(m[4])]);
+  }
+  return {rows};
+}
+
+async function kinmenNotices(text,signal) {
+  const ids=new Set(),today=rocDay(twDay());
+  for (const m of text.matchAll(/href="News_Content\.aspx\?n=1BC6B0D9638A6EE2&(?:amp;)?sms=A2C62D68901B977C&(?:amp;)?s=([A-F0-9]{16})"\s+title="([^"]+)"/ig)) {
+    const title=m[2],end=title.match(/至(\d{3}年\d\d?月\d\d?日)止/);
+    if (/道路封閉|道路施工|工程公車改道|公車.{0,10}(?:改道行駛|行駛路線調整)/.test(title) &&
+        (!end || labelDate(end[1])>=today)) ids.add(m[1]);
+    if (ids.size===4) break;
+  }
+  const pages=await Promise.allSettled([...ids].map(async id=>{
+    const r=await fetch('https://www.kinmen.gov.tw/News_Content.aspx?n=1BC6B0D9638A6EE2&sms=A2C62D68901B977C&s='+id,{signal,redirect:'manual'});
+    if (!r.ok) throw Error('公告無回應');
+    return cleanPage(await r.text());
+  }));
+  const rows=[],seen=new Set();
+  const valid=pages.filter(r=>r.status==='fulfilled');
+  if (pages.length && !valid.length) throw Error('公告無回應');
+  for (const {value:page} of valid) {
+    const site=page.match(/(金湖鎮|金城鎮|金沙鎮|金寧鄉|烈嶼鄉|烏坵鄉)([\u4e00-\u9fff]{1,7}?(?:路|街|大道))(?=道路|\()/);
+    const period=page.match(/(?:道路施工封閉日期:|封閉時間:|自)(\d{3}年\d\d?月\d\d?日)起?至(\d{3}年\d\d?月\d\d?日)止/);
+    if (!site || !period || !/道路封閉|道路施工封閉|封閉道路/.test(page) || /已恢復通行|解除封閉|工程已完成/.test(page)) continue;
+    const end=labelDate(period[2]);
+    if (!(labelDate(period[1])<=today && today<=end) || seen.has(site[0])) continue;
+    const part=page.match(/\(([\u4e00-\u9fff]{2,10}路口至[\u4e00-\u9fff]{2,10}路口)\)/);
+    seen.add(site[0]);
+    rows.push(['金門縣'+site[1],site[2],end,part?.[1]||'']);
+  }
+  return {rows,partial:valid.length<pages.length};
+}
+
 async function load(path,feed) {
   const [source,ttl,marker]=feed;
   const controller=new AbortController();
   const timer=setTimeout(()=>controller.abort(),path==='/pingtung-permits'?28000:12000);
   try {
-    const upstream=await fetch(source,{redirect:'manual',signal:controller.signal,...(path==='/taipei-speed'?{cache:'no-store'}:{})});
+    if (path==='/keelung-works' || path==='/yilan-works') {
+      const data=await publicWorks(path,source,controller.signal);
+      return {body:JSON.stringify(data),type:'application/json',ttl,at:Date.now()};
+    }
+    const upstream=await fetch(source,{redirect:'manual',signal:controller.signal,...(path==='/taipei-speed'||path==='/city-flow'?{cache:'no-store'}:{})});
     if (!upstream.ok) throw Error('上游無回應');
     let body=path==='/taipei-speed'?await decodeTaipei(upstream):await upstream.text();
     if (!body.includes(marker)) throw Error('資料格式不符');
+    if (path==='/matsu-works' || path==='/kinmen-notices') {
+      const data=path==='/matsu-works'?matsuWorks(body):await kinmenNotices(body,controller.signal);
+      return {body:JSON.stringify(data),type:'application/json',ttl,at:Date.now()};
+    }
     const dispatch=fireAreas.has(path);
     if (dispatch) body=JSON.stringify(incidents(path,body));
     const local=path==='/penghu-works' || path==='/ntpc-works' || path==='/taipei-works' || path==='/taichung-works' || path==='/pingtung-permits';
     if (local) body=JSON.stringify({rows:works(path,body)});
-    const type=dispatch || local || path==='/events'?'application/json':'application/xml';
+    const type=path==='/city-flow' || dispatch || local || path==='/events'?'application/json':'application/xml';
     return {body,type,ttl,at:Date.now()};
   } finally {
     clearTimeout(timer);
