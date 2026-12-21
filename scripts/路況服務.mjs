@@ -10,6 +10,10 @@ const feeds = new Map([
   ['/provincial-roads', [provincial + 'sectioninfo/SectionList.xml', 43200, '<SectionList']],
   ['/provincial-speed', [provincial + 'livetrafficdata/LiveTrafficList.xml', 90, '<LiveTrafficList']],
   ['/controls', ['https://bobe168.tw/api/motcthb/opendata/getControlEvent', 120, '<kml']],
+  ['/road-news', ['https://thbapp.thb.gov.tw/opendata/new/info/VCMSList.xml', 90, '<VCMSList']],
+  ['/changhua', ['https://www.chfd.gov.tw/RealInfo/index.aspx?Parser=99', 120, '執行狀況']],
+  ['/nantou', ['https://www.ntfd.gov.tw/index.php?act=caselist', 120, '執行狀況']],
+  ['/taipei-works', ['https://tpnco.blob.core.windows.net/blobfs/Todaywork.json', 600, 'IsBlock']],
   ['/taipei-speed', ['https://tcgbusfs.blob.core.windows.net/blobtisv/GetVD.xml.gz', 65, '<vd:ExchangeData']],
   ['/taoyuan-sites', ['https://opendata.tycg.gov.tw/api/dataset/eee1cc30-aa46-4420-b099-5cd51fc0f1a4/resource/4cdc358d-dd7b-4087-83c5-46e4f3323036/download', 43200, '<VDList']],
   ['/taoyuan-speed', ['https://opendata.tycg.gov.tw/api/dataset/6449c1a9-f99b-4c66-8498-062e159641d6/resource/c7ea1c3a-05ab-4ddd-b601-07d74f10f5b7/download', 90, '<VDLiveList']],
@@ -19,6 +23,18 @@ const feeds = new Map([
 
 // 地方施工原檔含聯絡人與電話。僅傳回日期及座標，不快取原始名冊。
 function works(path, text) {
+  if (path==='/taipei-works') {
+    const rows=[];
+    for (const {properties:p} of JSON.parse(text).features) {
+      if (p.IsBlock!=='是' || /人行道|測試/.test(p.Addr)) continue;
+      const name=p.Addr?.match(/^(?:[\u4e00-\u9fff]{2,3}區)?([\u4e00-\u9fff]{1,7}?(?:大道|路|街))/)?.[1];
+      const time=p.Co_Ti?.normalize('NFKC').match(/^自?(\d{1,2})時?(\d\d)分?(?:至|-)(\d{1,2})時?(\d\d)分?(?:;|$|\()/);
+      if (!time || !name) continue;
+      rows.push([p.Cb_Da.replaceAll('/',''),p.Ce_Da.replaceAll('/',''),+p.X,+p.Y,name,
+        +time[1]*60+Number(time[2]),+time[3]*60+Number(time[4])]);
+    }
+    return rows;
+  }
   if (path==='/taichung-works') {
     return JSON.parse(text).filter(row=>row.是否開工==='是')
       .map(row=>[row.核准起日期,row.核准迄日期,+row.經度,+row.緯度]);
@@ -29,6 +45,32 @@ function works(path, text) {
     rows.push([value('核准施工起始日期'),value('核准施工終止日期'),+value('X座標_TWD97'),+value('Y座標_TWD97')]);
   }
   return rows;
+}
+
+// 消防局公開案件只取仍在處理的車禍。白名單限鄉鎮、道路名稱與分鐘，不轉送原文或門牌。
+function incidents(path,text) {
+  const west=path==='/changhua',county=west?'彰化縣':'南投縣';
+  const plain=text.replace(/<[^>]*>/g,' ').replace(/\s+/g,' ').normalize('NFKC');
+  const times=[...plain.matchAll(/20\d\d[/-]\d\d[/-]\d\d \d\d:\d\d(?::\d\d)?/g)];
+  const rows=[];
+  let latest=0;
+  for (const [i,m] of times.entries()) {
+    const at=Date.parse(m[0].replaceAll('/','-').replace(' ','T')+'+08:00');
+    if (!Number.isFinite(at) || at>Date.now()+60000) continue;
+    const row=plain.slice(m.index+m[0].length,times[i+1]?.index).trim();
+    if (west?!row.startsWith('案類 '):!row.includes('分隊')) continue;
+    latest=Math.max(latest,at);
+    if (Date.now()-at>=1800000) continue;
+    const match=west ? row.match(/案別 車禍 發生地點 (\S+) 派遣分隊 .{1,100}?執行狀況 (?:已出勤|到達現場|已到達|送往醫院)(?: |$)/)
+      :row.match(/^緊急救護 車禍 (\S+) [^ ]{1,100} (?:已出動|已到達|到達現場|送往醫院)(?: |$)/);
+    if (!match) continue;
+    const place=match[1].replace(new RegExp('^'+county),'').match(/^([\u4e00-\u9fff]{2,3}?[市鄉鎮])(.+)$/);
+    if (!place) continue;
+    const road=place[2].match(/^(?:縣道\d{3}[甲乙丙]?|[彰投]\d{1,3}(?:-\d+)?|[\u4e00-\u9fff]{1,7}?(?:大道|路|街)(?:[一二三四五六七八九十\d]+段)?)(?=$|口|線|與|和|及|交|、|[0-9])/);
+    if (road) rows.push([Math.floor(at/60000)*60000,county+place[1],road[0]]);
+  }
+  if (!latest || Date.now()-latest>3600000) throw Error('案件清單過期或格式改變');
+  return {latest,rows};
 }
 
 async function load(path,feed) {
@@ -46,9 +88,11 @@ async function load(path,feed) {
         new TextDecoder().decode(bytes);
     } else body=await upstream.text();
     if (!body.includes(marker)) throw Error('資料格式不符');
-    const local=path==='/taichung-works' || path==='/pingtung-permits';
+    const dispatch=path==='/changhua' || path==='/nantou';
+    if (dispatch) body=JSON.stringify(incidents(path,body));
+    const local=path==='/taipei-works' || path==='/taichung-works' || path==='/pingtung-permits';
     if (local) body=JSON.stringify({rows:works(path,body)});
-    const type=local || path==='/events'?'application/json':'application/xml';
+    const type=dispatch || local || path==='/events'?'application/json':'application/xml';
     return {body,type,ttl,at:Date.now()};
   } finally {
     clearTimeout(timer);
