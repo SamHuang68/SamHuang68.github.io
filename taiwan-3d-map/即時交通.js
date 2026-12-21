@@ -431,7 +431,7 @@ export function dispatchEvents(data,towns,now=Date.now()) {
   return {events,count:events.length};
 }
 
-const boundaries=()=>import('./全臺鄉鎮界.js?v=2.21.1').then(m=>m.default);
+const boundaries=()=>import('./全臺鄉鎮界.js?v=2.21.2').then(m=>m.default);
 const clean=value=>String(value||'').normalize('NFKC').replace(/\s/g,'').replaceAll('台','臺').replace(/[－–—]/g,'-');
 const roadCode=value=>clean(value).replace(/^(?:縣道|鄉道|區道|市道)/,'').replace(/(?:縣道|市道|線)$/,'');
 function streetMatch(road,name) {
@@ -667,7 +667,7 @@ async function localSource(key) {
   if (key==='fire-kaohsiung') {
     // 高雄允許跨來源讀取。與轉送端共用同一解析器，不儲存完整清單。
     try {
-      const {kaohsiungCases}=await import('../scripts/路況服務.mjs?v=2.21.1');
+      const {kaohsiungCases}=await import('../scripts/路況服務.mjs?v=2.21.2');
       const data=await kaohsiungCases();
       return {fetched:Date.now(),direct:true,...dispatchEvents(data,data.rows.length?await boundaries():{})};
     } catch { /* 由原有消防清單轉送端點接手 */ }
@@ -695,7 +695,12 @@ async function localSource(key) {
     ]);
     return taoyuanFlow(text,sites);
   }
-  if (key==='taipei') return taipeiFlow(await content('/taipei-speed'));
+  if (key==='taipei') {
+    try {
+      const {taipeiObservation}=await import('../scripts/路況服務.mjs?v=2.21.2');
+      return {...taipeiFlow(await taipeiObservation()),direct:true};
+    } catch { return taipeiFlow(await content('/taipei-speed')); }
+  }
   // 公路局允許跨來源讀取。直接取最新清單，無法讀取時再用原有轉送。
   if (key==='controls') {
     try {

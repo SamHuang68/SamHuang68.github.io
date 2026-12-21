@@ -147,20 +147,30 @@ function incidents(path,text) {
   return {latest,rows};
 }
 
+async function decodeTaipei(response) {
+  const bytes=new Uint8Array(await response.arrayBuffer());
+  return bytes[0]===31 && bytes[1]===139 ?
+    new Response(new Response(bytes).body.pipeThrough(new DecompressionStream('gzip'))).text() :
+    new TextDecoder().decode(bytes);
+}
+
+// 使用市府允許跨來源的原始觀測，避免轉送快取時間與實際測速時間不一致。
+export async function taipeiObservation() {
+  const response=await fetch(feeds.get('/taipei-speed')[0],{
+    credentials:'omit',referrerPolicy:'no-referrer',cache:'no-store',signal:AbortSignal.timeout(5500)
+  });
+  if (!response.ok) throw Error('臺北車速直讀失敗');
+  return decodeTaipei(response);
+}
+
 async function load(path,feed) {
   const [source,ttl,marker]=feed;
   const controller=new AbortController();
   const timer=setTimeout(()=>controller.abort(),path==='/pingtung-permits'?28000:12000);
   try {
-    const upstream=await fetch(source,{redirect:'manual',signal:controller.signal});
+    const upstream=await fetch(source,{redirect:'manual',signal:controller.signal,...(path==='/taipei-speed'?{cache:'no-store'}:{})});
     if (!upstream.ok) throw Error('上游無回應');
-    let body;
-    if (path==='/taipei-speed') {
-      const bytes=new Uint8Array(await upstream.arrayBuffer());
-      body=bytes[0]===31 && bytes[1]===139 ?
-        await new Response(new Response(bytes).body.pipeThrough(new DecompressionStream('gzip'))).text() :
-        new TextDecoder().decode(bytes);
-    } else body=await upstream.text();
+    let body=path==='/taipei-speed'?await decodeTaipei(upstream):await upstream.text();
     if (!body.includes(marker)) throw Error('資料格式不符');
     const dispatch=fireAreas.has(path);
     if (dispatch) body=JSON.stringify(incidents(path,body));
