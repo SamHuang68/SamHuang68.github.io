@@ -186,19 +186,56 @@ async function postList(url,params,signal) {
   if (!Array.isArray(rows)) throw Error('施工清單格式錯誤');
   return rows;
 }
+// 占用部分車道的每日管制，與正在施作的工程點分開回報。
+async function keelungBulletins(signal) {
+  const base='https://www.klcg.gov.tw/tw/';
+  const page=async path=>{
+    const r=await fetch(base+path,{signal,redirect:'manual'});
+    if (!r.ok) throw Error('基隆市府公告無回應');
+    return r.text();
+  };
+  const [civil,transport]=await Promise.allSettled([
+    page('civil/2603.html').then(html=>{
+      if (!html.includes('基隆市政府民政處')) throw Error('公告格式異常');
+      return [...html.matchAll(/2603-\d+\.html" title="([^"]{1,350})"/g)].map(m=>m[1]);
+    }),
+    page('tourism/3130.html').then(html=>{
+      if (!html.includes('基隆市政府交通處')) throw Error('公告格式異常');
+      const links=[...html.matchAll(/(3130-\d+\.html)" title="([^"]{1,350})"/g)]
+        .filter(m=>/工程|交管|封閉|施工|交通管制/.test(m[2]));
+      return Promise.all(links.slice(0,3).map(m=>page('tourism/'+m[1]).then(cleanPage)));
+    })
+  ]);
+  const texts=[...civil.value||[],...transport.value||[]];
+  if (!texts.length) throw Error('無法核對基隆公告');
+  const notices=new Map(),today=rocDay(twDay());
+  for (const text of texts) {
+    const line=text.normalize('NFKC').replace(/\s|\(星期[一二三四五六日]\)/g,'');
+    if (/取消施工|暫停施工|提前完工|解除管制/.test(line)) continue;
+    const m=line.match(/(\d{3}年\d\d?月\d\d?日)至(\d{3}年\d\d?月\d\d?日)每日(\d\d?)時至(翌日)?(?:上午)?(\d\d?)時.{0,70}?占用([\u4e00-\u9fff]{1,6}?(?:路|街|大道)(?:[一二三四五六七八九十]+段)?)(?:\(([\u4e00-\u9fff-]{1,20})\))?/);
+    if (!m || +m[3]>23 || +m[5]>23 || (m[4]?+m[3]<=+m[5]:+m[3]>=+m[5])) continue;
+    const first=labelDate(m[1]),last=labelDate(m[2]);
+    if (today<first || today>last) continue;
+    const item=[m[6],m[7]||'',first,last,+m[3],+m[5]];
+    notices.set(item.join('/'),item);
+  }
+  return [...notices.values()];
+}
+
 async function publicWorks(path,source,signal) {
   const today=twDay();
   if (path==='/keelung-works') {
-    const parts=await Promise.allSettled(['road','main','hole'].map(CMode=>postList(source,{Mode:'swork',CMode},signal)));
+    const [bulletins,...parts]=await Promise.allSettled([keelungBulletins(signal),
+      ...['road','main','hole'].map(CMode=>postList(source,{Mode:'swork',CMode},signal))]);
     const groups=parts.filter(r=>r.status==='fulfilled');
-    if (!groups.length) throw Error('基隆施工資料無回應');
+    if (!groups.length && !bulletins.value?.length) throw Error('基隆施工資料無回應');
     const rows=[];
     for (const group of groups) for (const row of group.value) {
       const p=String(row.Centroid).match(/^POINT\s*\(([\d.]+)\s+([\d.]+)\)$/);
       if (row.CaseListType==='swork' && p && /^[\u4e00-\u9fff]{2,3}區$/.test(row.DistrictName))
         rows.push([+p[1],+p[2],'基隆市'+row.DistrictName]);
     }
-    return {rows,partial:groups.length!==parts.length};
+    return {rows,notices:bulletins.value,worksAvailable:groups.length>0,partial:groups.length!==parts.length || !bulletins.value};
   }
   const stamp=new Date(today+'T00:00:00Z');
   const day=stamp.getUTCDate();
