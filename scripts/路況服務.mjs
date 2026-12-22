@@ -48,6 +48,7 @@ const feeds = new Map([
   ['/weather', [weatherData+'Observation/O-A0001-001.json', 300, '']],
   ['/rain', [weatherData+'Observation/O-A0002-001.json', 300, '']],
   ['/mountains', [weatherData+'Forecast/F-B0053-031.json', 1800, '']],
+  ['/mountain-hours', [weatherData+'Forecast/F-B0053-035.json', 1800, '']],
 ]);
 // 鄉鎮預報每縣市兩檔，編號依署方順序：未來三天逐 3 小時（001、005…085）與一週逐 12 小時（003、007…087）
 for (let n=1;n<=85;n+=4) for (const [kind,k] of [['hours',n],['week',n+2]]) {
@@ -110,12 +111,13 @@ export async function currentWeather(signal) {
 }
 
 // 預報每點：[地名, 經度, 緯度, 時段]；時段為 [開始秒, 結束秒, 低溫, 高溫, 降雨機率, 天氣, 蒲福風級]。
-// 三種預報檔（登山逐日、鄉鎮逐 3 小時、鄉鎮逐 12 小時）共用。署方只給前三天的降雨機率，其後為「-」，保留 null。
+// 四種預報檔（登山逐日、登山逐 3 小時、鄉鎮逐 3 小時、鄉鎮逐 12 小時）共用。登山逐 3 小時原檔 12 MB，時間只解析一次以節省運算。署方只給前三天的降雨機率，其後為「-」，保留 null。
 export function forecastPoints(dataset) {
   return [].concat(dataset.Locations).flatMap(g=>g.Location).map(l=>{
     const by=Object.fromEntries(l.WeatherElement.map(e=>[e.ElementName.replace(/^\d+小時/,''),e.Time]));
-    const pick=(name,key,from,to)=>(by[name]||[]).filter(t=>{ const s=seconds(t.StartTime||t.DataTime); return s>=from && s<to; })
-      .map(t=>[].concat(t.ElementValue)[0][key]);
+    const parsed={};
+    const pick=(name,key,from,to)=>(parsed[name]||=(by[name]||[]).map(t=>[seconds(t.StartTime||t.DataTime),[].concat(t.ElementValue)[0]]))
+      .filter(([s])=>s>=from && s<to).map(([,v])=>v[key]);
     const slots=by['天氣現象'].map(t=>{
       const from=seconds(t.StartTime),to=seconds(t.EndTime);
       const temps=[...pick('溫度','Temperature',from,to),...pick('最低溫度','MinTemperature',from,to),...pick('最高溫度','MaxTemperature',from,to)].map(v=>reading(v,-30)).filter(v=>v!==null);

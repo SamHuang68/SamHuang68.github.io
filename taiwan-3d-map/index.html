@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>台灣 3D 地景</title>
   <meta name="description" content="在 3D 地球上飛覽台灣：即時串流衛星影像與實測地形，88 處導覽點、附近探索、自訂行程、行車估時與即時路況、14 條主題路線、日照與海平面模擬、地形剖面、半世紀地震目錄與隱沒帶震源剖面、中央氣象署即時氣溫雷達雨量與風，以及自行車環島、健行步道與百岳旅遊專項。">
-  <meta name="app-version" content="2.28.0">
+  <meta name="app-version" content="2.29.0">
   <meta name="theme-color" content="#0b0d10">
   <meta property="og:type" content="website">
   <meta property="og:title" content="台灣 3D 地景">
@@ -18,7 +18,7 @@
   <link rel="preconnect" href="https://tiles.openfreemap.org" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Serif+TC:wght@600;700&display=swap">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@6.14.0/dist/maplibre-gl.css">
-  <link rel="stylesheet" href="app.css?v=2.28.0">
+  <link rel="stylesheet" href="app.css?v=2.29.0">
 </head>
 <body>
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -365,6 +365,7 @@
     <p class="card-metric" id="cardMetric"></p>
     <p class="card-sun" id="cardSun" hidden></p>
     <p class="card-horizon" id="cardHorizon" hidden></p>
+    <p class="card-dawn" id="cardDawn" hidden></p>
     <p class="card-desc" id="cardDesc"></p>
     <div class="card-context" id="cardContext" hidden></div>
     <div class="card-actions">
@@ -461,6 +462,7 @@
       <li><b>安全提醒</b>：本頁資料僅供規劃參考。登山與長途騎乘前，請查詢官方公告、天候與入山入園規定。</li>
       <li><b>導覽點文字</b>：2026-11 依政府機關、營運單位與學術資料逐點查證修訂；少數細節僅有百科或新聞來源，查無來源的說法已刪除。</li>
       <li><b>360° 環景稜線與破稜日出</b>：利用 Terrarium DEM 圖磚於瀏覽器端進行 360° 射線投射（Ray-Casting），解算近／中／遠層真實山稜天際線、地球曲率與大氣折射，自動指認視線無遮蔽之可見百岳，並計算東方山稜遮擋後的實際破稜日出時間。</li>
+      <li><b>日出時段</b>：導覽點與百岳介紹卡寫下一次日出那三小時的署方預報，百岳用登山逐 3 小時預報，導覽點用所在鄉鎮逐 3 小時預報；讀不到時退回逐日預報並註明。導覽點另寫日出時刻，東側有山稜時加寫「隔著山稜約幾點見光」：從日出起每分鐘看一次太陽當時方位上的地形（90 m–70 km，近處約 35 m、遠處約 140 m 一格），太陽上緣高過稜線的第一分鐘就是見光。含地球曲率與大氣折射，不含樹木、建物與雲。座標是當地的代表點，峽谷與陡坡換個位置會差很多。</li>
       <li><b>雙點通視與落雨順流追蹤</b>：直線剖面自動解算 A↔B 視線通視性（Line-of-Sight）與最高遮擋山稜；落雨順流追蹤（快捷鍵 R）依 DEM 最陡梯度追蹤雨水從山坡匯入溪谷至出海口的 3D 水路與落差剖面。</li>
       <li><b>個人 GPX 匯入與高山雲海模擬</b>：支援拖曳或選取個人 GPX 軌跡檔貼合 3D 地形、坡度著色與沿線飛覽；高山雲海滑桿依逆溫層高程門檻模擬山谷雲海與百岳破雲景觀。</li>
       <li><b>山谷見光時窗與三節氣太陽軌跡</b>：耦合 360° DEM 實測天際線與 NOAA 太陽方程，解算山谷／峰頂東稜見光至西稜入影之實際直照時數，並於環景圖疊加夏至、春秋分、冬至全年太陽軌跡包絡線。</li>
@@ -580,6 +582,6 @@
     </div>
   </section>
   <button class="btn" id="tripBack" hidden>返回行程</button>
-  <script type="module" src="app.js?v=2.28.0"></script>
+  <script type="module" src="app.js?v=2.29.0"></script>
 </body>
 </html>

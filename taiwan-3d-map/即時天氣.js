@@ -54,12 +54,14 @@ const isForecast = (kind) => !['weather', 'rain'].includes(kind);
 
 async function read(kind) {
   let data;
+  const alone = kind === 'mountain-hours'; // 原檔 12 MB，不在瀏覽器直接讀，所以等久一點；仍讀不到就退回登山逐日預報
   try {
-    const r = await fetch(`${SERVICE}/${kind}`, { signal: AbortSignal.timeout(9000) });
+    const r = await fetch(`${SERVICE}/${kind}`, { signal: AbortSignal.timeout(alone ? 20000 : 9000) });
     if (!r.ok) throw Error('天氣服務沒有回應');
     data = await r.json();
-  } catch {
-    const m = await import('../scripts/路況服務.mjs?v=2.28.0');
+  } catch (err) {
+    if (alone) throw err;
+    const m = await import('../scripts/路況服務.mjs?v=2.29.0');
     const signal = AbortSignal.timeout(20000);
     data = await (isForecast(kind) ? m.forecast(`/${kind}`, signal) : m[kind === 'weather' ? 'currentWeather' : 'currentRain'](signal));
   }
@@ -464,12 +466,13 @@ async function forecastPoint({ lon, lat, elev, town, peak }) {
   if (peak || elev >= 1500 || (elev >= 400 && far > 15)) {
     const { rows, issued } = await load('mountains');
     const r = rows.reduce((a, x) => (away(x) < away(a) ? x : a)), d = away(r), high = peak || elev >= 1500;
-    if (high && d <= 3) return { issued, week: r[3], shift: 0, note: `署方登山預報點「${r[0]}」` };
-    if (far > 15 && d <= 8) { const v = await convert(r); return { issued, week: r[3], shift: v.shift, note: `署方登山預報點「${r[0]}」（距 ${d.toFixed(1)} km）${v.text}` }; }
+    const hours = { hoursId: 'mountain-hours', name: r[0] };
+    if (high && d <= 3) return { issued, week: r[3], ...hours, shift: 0, note: `署方登山預報點「${r[0]}」` };
+    if (far > 15 && d <= 8) { const v = await convert(r); return { issued, week: r[3], ...hours, shift: v.shift, note: `署方登山預報點「${r[0]}」（距 ${d.toFixed(1)} km）${v.text}` }; }
   }
   if (far > 40) return null;
   const v = elev >= 400 ? await convert(here) : { shift: 0, text: '' };
-  // 三天逐 3 小時檔只有行程用得到，需要時才讀
+  // 三天逐 3 小時檔只有行程與日出時段用得到，需要時才讀
   return { issued: week.issued, week: here[3], hoursId: `hours-${id(1)}`, name, shift: v.shift, note: `${town}的鄉鎮預報${v.text}` };
 }
 
@@ -561,9 +564,28 @@ function daysClick(box) {
 async function forecastAt(point, sec) {
   const hit = (list) => list.find((s) => s[FROM] <= sec && s[TO] > sec);
   let s = null;
-  if (point.hoursId) s = hit((await load(point.hoursId)).rows.find((x) => x[0] === point.name)?.[3] || []);
+  // 登山逐 3 小時檔讀不到時退回逐日預報；鄉鎮檔讀不到就照實回報，讓行程顯示重試鈕
+  const lost = (err) => { if (point.hoursId !== 'mountain-hours') throw err; return null; };
+  if (point.hoursId) s = hit((await load(point.hoursId).catch(lost))?.rows.find((x) => x[0] === point.name)?.[3] || []);
   s ||= hit(point.week);
-  return s ? { lo: shifted(s[LOW], point.shift), hi: shifted(s[HIGH], point.shift), pop: s[POP], text: s[TEXT], bf: s[BF], hours: (s[TO] - s[FROM]) / 3600 } : null;
+  return s ? { lo: shifted(s[LOW], point.shift), hi: shifted(s[HIGH], point.shift), pop: s[POP], text: s[TEXT], bf: s[BF], from: s[FROM], hours: (s[TO] - s[FROM]) / 3600 } : null;
+}
+
+// ---------------------------------------------------------------- 日出時段
+// 下一次日出那個時段的預報。百岳卡片已有日出時刻與破稜時間，只寫天氣；導覽點另寫日出時刻，東側有山稜時加寫見到太陽的時刻（同百岳的破稜算法）。
+// 寫日期不寫「明天」，卡片開著過了午夜也不會錯
+export async function cardDawn(lon, lat, elev, place = {}) {
+  const h = Math.max(0, elev), sea = C.nextSunrise(lat, lon, h);
+  const lost = (err) => { console.warn('[weather]', err); }; // 讀不到為 undefined，附近沒有預報點為 null
+  const [lit, point] = await Promise.all([place.peak ? null : C.dawnLight(lat, lon, h).catch(lost), forecastPoint({ lon, lat, elev: h, ...place }).catch(lost)]);
+  const minute = (d) => Math.round(d / 60000) * 60, sec = minute(sea.date), late = lit?.delayMin ?? 0, { date, week } = dayName(dayOf(sec));
+  const ridge = !lit || (lit.date && late < 3) ? '' : lit.date ? `，隔著山稜約 <b>${hm(minute(lit.date))}</b> 見光` : '，山稜擋住，上午照不到太陽';
+  const when = place.peak ? `${date} ${week}日出時段` : `${date} ${week}日出 <b>${hm(sec)}</b>（${C.compassWord(sea.azimuth)}）${ridge}`;
+  // 山稜後一小時內見到太陽的，預報取見到太陽的時刻；更晚或見不到的取日出時刻
+  const f = point && await forecastAt(point, sec + (late <= 60 ? late * 60 : 0)).catch(lost);
+  if (!f) return f === undefined ? `${when}<small>清晨預報暫時讀不到</small>` : place.peak ? null : when;
+  const slot = f.hours > 12 ? '全日預報' : f.hours > 3 ? '半日預報' : `${hm(f.from).slice(0, 2)}–${hm(f.from + f.hours * 3600).slice(0, 2)} 時預報`;
+  return `${when}<span>${skyIcon(f.text)}${C.esc(f.text)} <b>${range(f.lo, f.hi)}</b> · 降雨 ${rainText(f.pop)}${f.bf === null ? '' : ` · 風 ${f.bf} 級`}<small>${slot}</small></span>`;
 }
 
 // ---------------------------------------------------------------- 行程沿途天氣
