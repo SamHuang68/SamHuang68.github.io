@@ -48,6 +48,7 @@ body.panel-collapsed { --inset-l: var(--gap); }
 /* 桌面：介紹卡開著時，右側可用區再扣掉卡片，搜尋框、播放器、剖面與提示都在剩下的區域置中 */
 @media (min-width: 761px) {
   body.card-open { --inset-r: calc(var(--gap) + var(--tools-w) + 12px + var(--card-w) + 12px); }
+  body:not(.card-open):has(.wx-pick.side:not([hidden])) { --inset-r: calc(var(--gap) + var(--tools-w) + 12px + 268px + 12px); }
 }
 button, input { font: inherit; color: inherit; }
 button { cursor: pointer; }
@@ -358,6 +359,7 @@ body.panel-collapsed .panel-toggle { left: var(--gap); }
 }
 .wx-head { display: flex; gap: 4px; align-items: center; }
 .wx-head .segmented { flex: 1; }
+.wx-head .segmented button { padding-inline: 2px; white-space: nowrap; }
 .wx-head .icon-btn { flex: none; }
 .wx p { margin: 5px 6px 0; font-size: 12.5px; line-height: 1.55; color: var(--text-dim); font-variant-numeric: tabular-nums; text-wrap: pretty; }
 .wx #wxText { display: flex; flex-wrap: wrap; gap: 0 14px; }
@@ -369,6 +371,29 @@ body.panel-collapsed .panel-toggle { left: var(--gap); }
 #wxDays button { min-height: 50px; padding: 5px 0 4px; color: var(--text); align-content: center; }
 #wxDays i { width: 62%; height: 4px; border-radius: 2px; background: linear-gradient(90deg, #ffd166 calc(var(--v) * 100%), rgba(126, 200, 255, .32) 0); }
 #wxDays small { font-size: 11px; color: var(--text-dim); }
+/* 日出圖的地點名單 */
+.wx-pick { margin: 6px 6px 0; border-top: 1px solid var(--line); font-size: 12.5px; }
+.wx-pick summary { display: flex; align-items: center; min-height: 32px; cursor: pointer; color: var(--text-dim); list-style: none; }
+.wx-pick summary::-webkit-details-marker { display: none; }
+.wx-pick summary::after { content: "▸"; margin-left: 5px; transition: transform .2s; }
+.wx-pick[open] summary::after { transform: rotate(90deg); }
+#wxPickList { max-height: min(190px, 26vh); overflow: auto; scrollbar-width: thin; }
+#wxPickList div { display: grid; grid-template-columns: 34px 1fr; padding: 2px 0; }
+#wxPickList div > b { padding-top: 6px; font-weight: 600; color: var(--text-dim); }
+#wxPickList div > span { display: flex; flex-wrap: wrap; gap: 0 2px; }
+#wxPickList button { display: inline-flex; align-items: center; gap: 4px; min-height: 30px; padding: 0 7px; border: 0; border-radius: 7px; background: none; color: var(--text); font-size: 12.5px; }
+#wxPickList button:hover { background: rgba(255, 255, 255, .08); }
+#wxPickList i { font-style: normal; color: #ffd88a; font-variant-numeric: tabular-nums; }
+#wxPickList .wx-ic { width: 15px; height: 15px; }
+/* 寬螢幕放在右側、介紹卡的位置；開著介紹卡時讓給卡片 */
+.wx-pick.side { position: fixed; z-index: 9; top: var(--gap); right: calc(var(--gap) + var(--tools-w) + 12px); width: 268px; margin: 0; padding: 5px 12px 9px;
+  border: 1px solid var(--line-strong); border-radius: 16px; background: var(--glass-strong); backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur); box-shadow: var(--shadow); }
+.wx-pick[hidden], body.card-open .wx-pick.side { display: none; }
+.wx-pick.side #wxPickList { max-height: calc(100vh - var(--gap) * 2 - 48px); }
+.wx-pick.side #wxPickList div { grid-template-columns: 1fr; padding: 6px 0 4px; border-top: 1px solid var(--line); }
+.wx-pick.side #wxPickList div > b { padding: 0; }
+.wx-pick.side #wxPickList button { width: 100%; padding: 0 4px; }
+.wx-pick.side #wxPickList i { margin-left: auto; }
 .wx-bar[hidden] { display: none; }
 .maplibregl-popup .wk { padding: 0; margin: 6px 0; }
 .wx-bar { margin: 8px 6px 0; padding-right: 84px; position: relative; }
@@ -421,6 +446,8 @@ body:has(#tWeather[aria-pressed="true"]) #cardNowMap { display: none; }
 .card-week small { display: block; padding: 6px 10px 9px; font-size: 11.5px; line-height: 1.55; color: var(--text-dim); }
 .wk { list-style: none; margin: 0; padding: 0 10px; }
 .wk li { display: grid; grid-template-columns: 32px 36px 20px 1fr auto 66px; gap: 6px; align-items: center; padding: 5px 0; border-top: 1px solid var(--line); }
+.wk.mornings li { grid-template-columns: 32px 36px 20px 1fr auto 76px; }
+.wk.mornings li > span:last-child { white-space: nowrap; }
 .wk i { font-style: normal; color: var(--text-dim); }
 .wk li > span:last-child { text-align: right; color: var(--text-dim); }
 .wx-ic { width: 18px; height: 18px; flex: none; color: #cfd8df; }
@@ -823,14 +850,14 @@ body:not(.panel-collapsed) .maplibregl-ctrl-bottom-right { left: calc(var(--inse
   body.card-open:not(.profile-open) .maplibregl-ctrl-bottom-left, body.card-open:not(.profile-open) .maplibregl-ctrl-bottom-right { opacity: 0; pointer-events: none; }
   .toast { top: 64px; left: 50%; }
   .wx { top: 66px; left: 12px; right: 60px; width: auto; transform: none; padding: 5px 6px 8px; }
-  .wx .segmented button { padding: 7px 2px; }
+  .wx-head .segmented button { padding: 7px 2px; }
   .wx p { font-size: 12px; line-height: 1.5; }
   body:has(#tripBack:not([hidden])) .wx { top: 114px; }
   body:has(#player:not([hidden])) .wx { top: 128px; }
   body.sheet-open .wx { display: none; }
   /* 卡片開著時只留切換列，讓出地標；當地天氣看卡片，關掉卡片說明就回來 */
   body.card-open:not(.profile-open) .wx { padding-bottom: 5px; }
-  body.card-open:not(.profile-open) .wx .wx-bar, body.card-open:not(.profile-open) .wx .day-row, body.card-open:not(.profile-open) .wx #wxText, body.card-open:not(.profile-open) .wx p { display: none; }
+  body.card-open:not(.profile-open) .wx .wx-bar, body.card-open:not(.profile-open) .wx .day-row, body.card-open:not(.profile-open) .wx #wxText, body.card-open:not(.profile-open) .wx .wx-pick, body.card-open:not(.profile-open) .wx p { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {

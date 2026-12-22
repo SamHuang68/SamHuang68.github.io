@@ -1,4 +1,4 @@
-// 2.25.0：此刻天氣（氣溫、雷達、雨量、風圖層與介紹卡現況）；2.26.0：一週預報與行程沿途天氣；2.27.0：預報圖、開場與手機抽屜；2.28.0：氣溫場；2.29.0：日出時段。氣象資料全部用固定樣本，不依賴當天天氣與網路
+// 2.25.0：此刻天氣（氣溫、雷達、雨量、風圖層與介紹卡現況）；2.26.0：一週預報與行程沿途天氣；2.27.0：預報圖、開場與手機抽屜；2.28.0：氣溫場；2.29.0：日出時段；2.30.0：日出圖。氣象資料全部用固定樣本，不依賴當天天氣與網路
 // 由 scripts/qa-taiwan-3d.mjs 執行；BASE 為子站網址，OUT 為截圖目錄，ok(name, pass, detail) 記錄結果
 import { countyWarnings, forecastPoints, stationRain, stationWeather } from '../路況服務.mjs';
 
@@ -118,7 +118,7 @@ export default async function run(browser, opts) {
   ({ base: BASE, out: OUT, ok } = opts);
   // 各段用獨立的瀏覽器環境，分兩條線同時跑（全部同時開，軟體繪圖會互搶到逾時）。一段中斷不影響其他段
   const lanes = [Promise.resolve(), Promise.resolve()];
-  const part = (name, fn) => { const k = ['1–5', '15–16', '17–18'].includes(name) ? 0 : 1; lanes[k] = lanes[k].then(fn).catch((e) => ok(`${name} 執行中斷`, false, String(e.message || e).split('\n')[0])); };
+  const part = (name, fn) => { const k = ['1–5', '15–16', '17–18', '20'].includes(name) ? 0 : 1; lanes[k] = lanes[k].then(fn).catch((e) => ok(`${name} 執行中斷`, false, String(e.message || e).split('\n')[0])); };
 
   // 1–5. 分享連結開啟氣溫圖層與百岳卡片，再切換各模式
   part('1–5', async () => {
@@ -341,7 +341,7 @@ export default async function run(browser, opts) {
     })).jsonValue();
     await page.mouse.click(at[0], at[1]);
     const w = await week(page);
-    ok('16 點導覽點圖示：開介紹卡並展開一週預報', await page.evaluate(() => document.getElementById('cardTitle').textContent.includes('日月潭') && document.getElementById('cardWeek').open) && w.days.length === 7, w.sum);
+    ok('16 點導覽點圖示：開介紹卡並展開一週預報', await page.evaluate(() => document.getElementById('cardTitle').textContent.includes('日月潭') && document.getElementById('cardWeek').open) && [7, 8].includes(w.days.length), `${w.sum}｜${w.days.length} 列`); // 署方一週檔晚上六點後從當晚起算，跨八個日期
     await page.click('#cardClose');
     await page.evaluate(() => document.querySelector('#wxSeg [data-wx=temp]').click());
     await settled(page);
@@ -371,11 +371,79 @@ export default async function run(browser, opts) {
     await waitFor(page, () => !window.__tw3d.map.isMoving());
     const s2 = await st();
     ok('18 從把手往下滑：抽屜收起，地圖回到原位', !s2.open && s2.top === s0.top && Math.abs(s2.y - s0.y) < 4, JSON.stringify(s2));
+    await page.waitForTimeout(700); // 快速滑動後立刻點，Chromium 會當成停住慣性、不送出 click
     await page.tap('#sheetHandle');
     await still();
     ok('18 點把手仍可開合', (await st()).open);
     ok('17–18 無 JS 錯誤', errors.length === 0, errors.slice(0, 3).join(' | '));
     await ctx.close();
+  });
+
+  // 19. 日出圖：樣本有預報的只有三個縣市與兩個登山預報點，其餘略過並註明
+  part('19', async () => {
+    const { ctx, page, errors } = await open(browser, '#cam=121.1,23.9,8.6,0,30&wx=dawn');
+    await waitFor(page, () => document.querySelectorAll('#wxDays button').length >= 3);
+    const pick = () => page.evaluate(() => ({ on: [...document.querySelectorAll('#wxDays button')].findIndex((b) => b.getAttribute('aria-pressed') === 'true'), n: document.querySelectorAll('#wxDays button').length, text: document.getElementById('wxText').innerText.replace(/\s+/g, ' '),
+      shown: !!document.getElementById('wxPick').offsetHeight, side: document.getElementById('wxPick').classList.contains('side'), list: Object.fromEntries([...document.querySelectorAll('#wxPickList button')].map((b) => [b.dataset.spot, b.querySelector('i').textContent])), seg: document.querySelector('#wxSeg [aria-checked=true]').dataset.wx }));
+    const a = await pick();
+    ok('19 日出圖：預設最近一個早晨，說明列有日出時刻、處數與讀不到的縣市', a.seg === 'dawn' && a.on === 0 && a.n >= 3 && a.n <= 5 && /週. 日出 0\d:\d\d–0\d:\d\d/.test(a.text) && /導覽點 \d+ 處、山頂 [12] 處/.test(a.text) && /臺北市.*暫時讀不到/.test(a.text), JSON.stringify([a.on, a.n, a.text]));
+    // 名單的時刻與判定要和介紹卡同一套算法；太魯閣有雨，不列入
+    const want = await page.evaluate(async () => {
+      const T = window.__tw3d, hm = (d) => new Intl.DateTimeFormat('zh-TW', { timeZone: 'Asia/Taipei', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(Math.round(d / 60000) * 60000), out = {};
+      for (const id of ['yushan', 'sunmoonlake', 'alishan_clouds']) { const s = T.SPOTS.find((x) => x.id === id), l = await T.dawnLight(s.lat, s.lon, s.elev, new Date(), 60); out[id] = l.date ? hm(l.delayMin < 3 ? l.sea.date : l.date) : undefined; }
+      return out;
+    });
+    const near = (x, y) => x === y || (x && y && Math.abs(x.slice(0, 2) * 60 + +x.slice(3) - y.slice(0, 2) * 60 - y.slice(3)) <= 1);
+    ok('19 名單：放晴又見得到太陽的才列，時刻與介紹卡同一套算法', a.shown && a.side && !!want.yushan && Object.keys(want).every((k) => near(a.list[k], want[k])) && !a.list.taroko_gorge, JSON.stringify([a.list, want]));
+    await waitFor(page, () => window.__tw3d.map.getLayer('wx-days') && window.__tw3d.map.queryRenderedFeatures({ layers: ['wx-days'] }).length > 2);
+    const marks = await page.evaluate(() => Object.fromEntries((window.__tw3d.map.getSource('wx')._data?.geojson ?? window.__tw3d.map.getSource('wx').serialize().data).features.map((f) => [f.properties.l.split('\n')[0], f.properties])));
+    ok('19 地圖：適合的標金色，下雨或被擋住的照畫但變淡', marks['玉山主峰']?.hue && /^玉山主峰\n0\d:\d\d (日出|見光)$/.test(marks['玉山主峰'].l) && marks['太魯閣峽谷']?.dim === 1 && marks['太魯閣峽谷'].kind === 'storm' && marks['雪山東峰']?.hue, JSON.stringify([marks['玉山主峰'], marks['太魯閣峽谷']]));
+    await page.click('#wxDays button:nth-child(2)');
+    const b = await pick();
+    const date = (t) => t.match(/^\d+\/\d+/)?.[0];
+    await page.click('#wxPickList button[data-spot=yushan]');
+    const c = await dawn(page);
+    ok('19 選第二天再點名單：開介紹卡，寫的是選的那天；名單讓給卡片，焦點跟過去', b.on === 1 && date(b.text) !== date(a.text) && date(c) === date(b.text) && await page.evaluate(() => !document.getElementById('card').hidden && !document.getElementById('wxPick').offsetHeight && document.activeElement.id === 'cardClose'), JSON.stringify([b.text, c]));
+    await page.click('#wxDays button:nth-child(3)');
+    const third = date((await pick()).text);
+    await waitFor(page, (d) => document.getElementById('cardDawn').innerText.startsWith(d), third);
+    ok('19 卡片開著時換一天：卡片的日出時段跟著換', third !== date(b.text), third);
+    await page.click('#cardClose');
+    ok('19 關掉卡片：名單回來', (await pick()).shown);
+    if (OUT) await page.screenshot({ path: `${OUT}/weather-dawn.png` });
+    await page.evaluate(() => document.querySelector('#wxSeg [data-wx=days]').click());
+    await waitFor(page, () => document.querySelectorAll('#wxDays button').length === 7);
+    ok('19 換到預報：名單收起，圖示不再變淡', await page.evaluate(() => !document.getElementById('wxPick').offsetHeight && !(window.__tw3d.map.getSource('wx')._data?.geojson ?? window.__tw3d.map.getSource('wx').serialize().data).features.some((f) => f.properties.dim || f.properties.hue)));
+    ok('19 無 JS 錯誤', errors.length === 0, errors.slice(0, 3).join(' | '));
+    await ctx.close();
+  });
+
+  // 20. 稜線檔：每個導覽點與百岳都要有，座標或海拔改了要重烘；檔案讀不到時退回即時地形。另在手機寬度看名單
+  part('20', async () => {
+    const { ctx, page, errors } = await open(browser, '#cam=121.1,23.9,7,0,30&wx=dawn', { mobile: true });
+    const bad = await page.evaluate(async () => {
+      const get = async (f) => (await fetch(f)).json(), { points } = await get('./dawn.json'), { peaks } = await get('./peaks.json'), T = window.__tw3d;
+      return [...T.SPOTS.map((s) => [s.short, s.lon, s.lat, Math.max(0, s.elev)]), ...peaks.map((p) => [p.name, p.lon, p.lat, p.h])].filter(([, lon, lat, h]) => { const r = points[`${lon.toFixed(4)},${lat.toFixed(4)}`]; return !r || r.length !== 72 || Math.abs(r[0] - h) > 0.51; }).map((x) => x[0]);
+    });
+    ok('20 稜線檔涵蓋每個導覽點與百岳，海拔一致（不符時執行 tools/bake-dawn.mjs）', bad.length === 0, bad.join('、'));
+    const far = await page.evaluate(async () => { const T = window.__tw3d, s = T.SPOTS.find((x) => x.id === 'changhua_wind'); return (await T.dawnLight(s.lat, s.lon, 0, new Date('2026-12-22T17:00:00Z'))).delayMin; });
+    ok('20 彰化外海的日出算進 100 公里外的中央山脈', far >= 7 && far <= 11, String(far));
+    await waitFor(page, () => document.querySelectorAll('#wxPickList button').length);
+    const m = await page.evaluate(() => { const e = document.getElementById('wxPick'); return { inside: !!e.closest('#wx'), open: e.open, over: document.documentElement.scrollWidth - innerWidth, seg: document.getElementById('wxSeg').scrollWidth - document.getElementById('wxSeg').clientWidth }; });
+    ok('20 手機：名單在說明列裡、先收著，不撐寬畫面', m.inside && !m.open && m.over <= 0 && m.seg <= 0, JSON.stringify(m));
+    await page.tap('#wxPick summary');
+    await page.tap('#wxPickList button[data-spot=yushan]');
+    await dawn(page);
+    ok('20 手機點名單：開介紹卡，名單收起', await page.evaluate(() => document.getElementById('cardTitle').textContent.includes('玉山') && !document.getElementById('wxPick').offsetHeight));
+    ok('20 無 JS 錯誤', errors.length === 0, errors.slice(0, 3).join(' | '));
+    await ctx.close();
+    const alt = await browser.newContext(), p = await alt.newPage();
+    await p.route('**/dawn.json*', (r) => r.fulfill({ status: 404, body: '' }));
+    await p.goto(`${BASE}#cam=121,23.7,7,0,0`, { waitUntil: 'load' });
+    await waitFor(p, () => window.__tw3d?.dawnLight);
+    const live = await p.evaluate(async () => { const T = window.__tw3d, s = T.SPOTS.find((x) => x.id === 'sunmoonlake'); return (await T.dawnLight(s.lat, s.lon, s.elev, new Date('2026-12-22T17:00:00Z'), 90)).delayMin; });
+    ok('20 稜線檔讀不到：改用即時地形，日月潭見光時刻相差不到 3 分鐘', Math.abs(live - 59) < 3, String(live));
+    await alt.close();
   });
   await Promise.all(lanes);
 }

@@ -1,6 +1,6 @@
 # 台灣 3D 地景：資料烘製工具
 
-子站延遲載入的四份資料都由這裡的腳本產生：
+子站延遲載入的五份資料都由這裡的腳本產生：
 
 | 檔案 | 內容 | 來源與授權 |
 | --- | --- | --- |
@@ -8,6 +8,7 @@
 | `cycling.json` | 環島 1 號線每 100 m 取樣、高程、補給點 | OpenStreetMap 關係 5752808 與 Overpass（ODbL 1.0）；Terrarium 高程 |
 | `trails.json` | 林業保育署 117 條自然步道與軌跡 | data.moa.gov.tw 步道基本資料、data.gov.tw「自然步道軌跡圖」KMZ（政府資料開放授權條款第 1 版） |
 | `peaks.json` | 百岳名單、測高、座標 | 中文維基百科「台灣百岳」（CC BY-SA 4.0）、Wikidata（CC0）、OSM（ODbL） |
+| `dawn.json` | 導覽點、百岳與署方登山預報點東側 260 km 內的稜線仰角，換算「幾點見光」用 | Terrarium 高程（AWS Terrain Tiles）；登山預報點座標取自中央氣象署開放資料 |
 
 ## 重建步驟
 
@@ -19,7 +20,10 @@ node taiwan-3d-map/tools/bake-quakes.mjs --out=.cache/out
 node taiwan-3d-map/tools/prepare-travel.mjs
 node taiwan-3d-map/tools/elevate.mjs
 node taiwan-3d-map/tools/bake-travel.mjs --out=.cache/out
+node taiwan-3d-map/tools/bake-dawn.mjs --out=.cache/out
 ```
+
+- `bake-dawn.mjs` 不需要前面幾步的快取，約 40 秒。導覽點座標或海拔、百岳名單有變動時要重跑；`weather` 測試組會檢查是否對得上。
 
 - `fetch.mjs` 可只更新部分來源，例如 `node taiwan-3d-map/tools/fetch.mjs quakes`。每個來源的擷取日期與版本（OSM 關係版本、維基 revid）記在快取的 `meta.json`，烘製時寫進輸出檔的 `retrieved` 欄位。
 - 快取預設在 `.cache/taiwan-3d-map/`（不納入版本控制），可用 `--cache=<目錄>` 改位置。
