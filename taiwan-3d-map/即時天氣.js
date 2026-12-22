@@ -1,0 +1,316 @@
+// 此刻天氣：雷達回波、測站氣溫、雨量與風貼在 3D 地形上，介紹卡顯示最近測站的現況。
+// app.js 第一次用到時才以 import() 載入。資料是中央氣象署開放資料（AWS 公開資料集 cwaopendata，免金鑰、允許跨來源讀取）。
+// 兩份測站檔合計約 2 MB，先取交通服務瘦身後的 /weather、/rain（各約 27 KB）；服務失聯時在瀏覽器用同一個函式直接讀署方檔案。
+const CWA = 'https://cwaopendata.s3.ap-northeast-1.amazonaws.com/';
+const SERVICE = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname) ? '/traffic' : 'https://taiwan-3d-traffic.samhuang68.workers.dev';
+const REFRESH = 300000; // 署方雷達與雨量每 10 分鐘更新，每 5 分鐘查一次
+const MAX_AGE = 3 * 3600; // 觀測超過 3 小時的測站不顯示
+const RAD = Math.PI / 180;
+
+let C, map, $;
+const S = { mode: null, token: 0, timer: 0, radar: null, points: [], popup: null };
+
+// 色階：[值, 顏色]。雷達色標由署方圖檔與同時刻的數值網格（O-A0059-001）逐格比對得出
+const RADAR_RAMP = [[0, '#00ffff'], [7, '#007fff'], [14, '#0000ff'], [15, '#00ff00'], [25, '#009600'], [30, '#ffff00'], [35, '#ffc800'], [40, '#ff7800'], [45, '#ff0000'], [55, '#b40000'], [60, '#ff00ff'], [65, '#9600ff']];
+const TEMP_RAMP = [[-6, '#8f7bff'], [0, '#6fb4ff'], [8, '#58d6d6'], [15, '#8ee57f'], [21, '#f4e06a'], [27, '#ffab4a'], [33, '#ff6242'], [38, '#ff3a6e']];
+const WIND_RAMP = [[0, '#a9bccb'], [3.4, '#7fe0c0'], [8, '#ffe06a'], [10.8, '#ffab4a'], [17.2, '#ff5a42'], [28, '#d24bff']];
+// 雨量分級用署方的 24 小時門檻：大雨 80、豪雨 200、大豪雨 350、超大豪雨 500 毫米
+const RAIN_RAMP = [[0.5, '#a9ecff'], [10, '#5cb6ff'], [40, '#5be08a'], [80, '#ffe04f'], [200, '#ff8a3d'], [350, '#ff4a4a'], [500, '#d24bff']];
+
+const mix = (a, b, t) => `#${[1, 3, 5].map((i) => Math.round(parseInt(a.slice(i, i + 2), 16) * (1 - t) + parseInt(b.slice(i, i + 2), 16) * t).toString(16).padStart(2, '0')).join('')}`;
+function rampColor(ramp, v) {
+  if (v <= ramp[0][0]) return ramp[0][1];
+  for (let i = 1; i < ramp.length; i++) {
+    if (v <= ramp[i][0]) return mix(ramp[i - 1][1], ramp[i][1], (v - ramp[i - 1][0]) / (ramp[i][0] - ramp[i - 1][0]));
+  }
+  return ramp.at(-1)[1];
+}
+
+const num = (v, d = 1) => v.toFixed(d).replace('-', '−');
+const clock = new Intl.DateTimeFormat('zh-TW', { timeZone: 'Asia/Taipei', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+const hm = (sec) => clock.format(sec * 1000);
+// 蒲福風級的下限（公尺／秒）
+const BEAUFORT = [0.3, 1.6, 3.4, 5.5, 8, 10.8, 13.9, 17.2, 20.8, 24.5, 28.5, 32.7];
+const beaufort = (v) => BEAUFORT.filter((x) => v >= x).length;
+const windText = (dir, ws) => (ws < 0.3 ? '靜風' : `${dir === null ? '風' : `${C.compassWord(dir)}風`} ${num(ws)} m/s（${beaufort(ws)} 級）`);
+
+export function init(api) {
+  C = api;
+  ({ map, $ } = api);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && S.mode) refresh(); });
+}
+
+// ---------------------------------------------------------------- 讀取
+// 測站列見 scripts/路況服務.mjs 的 stationWeather、stationRain
+const NAME = 0, LON = 1, LAT = 2, ALT = 3, PLACE = 4, AT = 5;
+const T = 6, RH = 7, DIR = 8, WS = 9, GUST = 10, SKY = 11, DAY = 12, HI = 13, LO = 14;
+const TODAY = 6, M10 = 7, H1 = 8, H3 = 9, H24 = 10;
+const store = {};
+
+async function read(kind) {
+  let data;
+  try {
+    const r = await fetch(`${SERVICE}/${kind}`, { signal: AbortSignal.timeout(9000) });
+    if (!r.ok) throw Error('天氣服務沒有回應');
+    data = await r.json();
+  } catch {
+    const m = await import('../scripts/路況服務.mjs?v=2.25.0');
+    data = await m[kind === 'weather' ? 'currentWeather' : 'currentRain'](AbortSignal.timeout(20000));
+  }
+  const now = Date.now() / 1000;
+  data.rows = data.rows.filter((r) => now - r[AT] < MAX_AGE && r[AT] - now < 900);
+  if (!data.rows.length) throw Error('沒有三小時內的觀測');
+  return data;
+}
+
+// 5 分鐘內共用同一份。更新失敗時沿用仍在時限內的上一份，並標示
+function load(kind) {
+  const c = store[kind] ||= {};
+  if (c.data && Date.now() - c.tried < REFRESH - 5000) return Promise.resolve(c.data);
+  return c.pending ||= read(kind).then((d) => { c.data = d; c.failed = false; return d; }, (err) => {
+    const now = Date.now() / 1000;
+    const rows = c.data?.rows.filter((r) => now - r[AT] < MAX_AGE);
+    if (!rows?.length) { c.data = null; throw err; }
+    c.failed = true;
+    return (c.data = { ...c.data, rows });
+  }).finally(() => { c.tried = Date.now(); c.pending = null; });
+}
+
+// 署方雷達圖是等經緯度投影（115–126.5°E、17.75–29.25°N）；MapLibre 的影像圖源在四角之間依麥卡托內插，
+// 直接貼上中段會南北偏移，所以逐列重取樣成麥卡托
+async function loadRadar() {
+  const signal = AbortSignal.timeout(20000);
+  const get = async (f) => { const r = await fetch(CWA + f, { signal, cache: 'no-cache' }); if (!r.ok) throw Error('雷達圖沒有回應'); return r; };
+  const d = (await (await get('Observation/O-A0058-005.json')).json()).cwaopendata.dataset;
+  const at = Date.parse(d.DateTime) / 1000;
+  if (S.radar?.at === at) return S.radar;
+  const p = d.datasetInfo.parameterSet;
+  const [w, e] = p.LongitudeRange.split('-').map(Number), [s, n] = p.LatitudeRange.split('-').map(Number);
+  if (![at, w, e, s, n].every(Number.isFinite)) throw Error('雷達圖格式不符');
+  const img = await createImageBitmap(await (await get('Observation/O-A0058-005.png')).blob());
+  const my = (lat) => Math.log(Math.tan(Math.PI / 4 + (lat * RAD) / 2));
+  const cv = document.createElement('canvas');
+  cv.width = C.isMobile() ? 1200 : 1800;
+  cv.height = Math.round((cv.width * (my(n) - my(s))) / ((e - w) * RAD));
+  const g = cv.getContext('2d');
+  g.imageSmoothingEnabled = false;
+  for (let y = 0; y < cv.height; y++) {
+    const m = my(n) - ((y + 0.5) / cv.height) * (my(n) - my(s));
+    const lat = (2 * Math.atan(Math.exp(m)) - Math.PI / 2) / RAD;
+    g.drawImage(img, 0, Math.min(img.height - 1, Math.floor(((n - lat) / (n - s)) * img.height)), img.width, 1, 0, y, cv.width, 1);
+  }
+  img.close();
+  const url = URL.createObjectURL(await new Promise((ok, no) => cv.toBlob((b) => (b ? ok(b) : no(Error('雷達圖轉換失敗'))))));
+  const old = S.radar?.url;
+  S.radar = { at, url, coordinates: [[w, n], [e, n], [e, s], [w, s]], echo: null };
+  if (old) setTimeout(() => URL.revokeObjectURL(old), 30000);
+  return S.radar;
+}
+
+// ---------------------------------------------------------------- 圖層
+const EMPTY = { type: 'FeatureCollection', features: [] };
+function arrowImage() {
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = 48;
+  const g = cv.getContext('2d');
+  g.beginPath();
+  for (const [x, y] of [[24, 3], [38, 25], [28, 21], [28, 45], [20, 45], [20, 21], [10, 25]]) g.lineTo(x, y);
+  g.closePath();
+  g.fill();
+  return g.getImageData(0, 0, 48, 48);
+}
+
+function addLayers() {
+  if (map.getSource('wx')) return;
+  map.addImage('wx-arrow', arrowImage(), { sdf: true, pixelRatio: 2 });
+  map.addSource('wx', { type: 'geojson', data: EMPTY, attribution: '天氣 中央氣象署開放資料' });
+  const top = map.getLayer('cursor') ? 'cursor' : undefined;
+  const text = { 'text-color': ['get', 'c'], 'text-halo-color': 'rgba(6,9,14,0.92)', 'text-halo-width': 1.7 };
+  map.addLayer({ id: 'wx-dot', type: 'circle', source: 'wx', filter: ['!', ['has', 'rot']], paint: {
+    'circle-radius': ['interpolate', ['linear'], ['zoom'], 6, ['*', 0.42, ['get', 'r']], 8, ['*', 0.6, ['get', 'r']], 10, ['get', 'r'], 13, ['*', 1.4, ['get', 'r']]],
+    'circle-color': ['get', 'c'], 'circle-stroke-color': 'rgba(6,9,14,0.75)', 'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 7.5, 0, 9.5, 1], 'circle-opacity': 0.9 } }, top);
+  map.addLayer({ id: 'wx-wind', type: 'symbol', source: 'wx', filter: ['has', 'rot'], layout: {
+    'icon-image': 'wx-arrow', 'icon-rotate': ['get', 'rot'], 'icon-rotation-alignment': 'map', 'icon-size': ['interpolate', ['linear'], ['zoom'], 6, ['*', 0.95, ['get', 'r']], 10, ['*', 1.25, ['get', 'r']]],
+    'icon-padding': 0, 'symbol-sort-key': ['get', 'k'] }, paint: { 'icon-color': ['get', 'c'], 'icon-halo-color': 'rgba(6,9,14,0.9)', 'icon-halo-width': 1 } }, top);
+  map.addLayer({ id: 'wx-label', type: 'symbol', source: 'wx', layout: {
+    'text-field': ['step', ['zoom'], ['get', 's'], 9.4, ['get', 'l']], 'text-font': ['Noto Sans Bold'], 'text-size': ['interpolate', ['linear'], ['zoom'], 6, 12, 10, 14],
+    'text-offset': [0, 0.55], 'text-anchor': 'top', 'text-padding': 3, 'symbol-sort-key': ['get', 'k'] }, paint: text }, top);
+}
+
+function showRadar(r) {
+  const src = map.getSource('wx-radar');
+  if (src) { src.updateImage({ url: r.url, coordinates: r.coordinates }); map.setLayoutProperty('wx-radar', 'visibility', 'visible'); return; }
+  map.addSource('wx-radar', { type: 'image', url: r.url, coordinates: r.coordinates });
+  map.addLayer({ id: 'wx-radar', type: 'raster', source: 'wx-radar', paint: { 'raster-opacity': 0.74, 'raster-fade-duration': 0, 'raster-resampling': 'linear' } }, map.getLayer('parks') ? 'parks' : undefined);
+}
+
+function stationFeatures(rows, mode) {
+  const spec = {
+    temp: (r) => r[T] !== null && { c: rampColor(TEMP_RAMP, r[T]), r: 4.6, k: -r[ALT], s: `${num(r[T], 0)}°`, l: `${r[NAME]}\n${num(r[T])}°C` },
+    wind: (r) => r[WS] !== null && r[DIR] !== null && r[WS] >= 0.3 && { c: rampColor(WIND_RAMP, r[WS]), r: Math.min(1.15, 0.45 + r[WS] / 16), rot: (r[DIR] + 180) % 360, k: -r[WS], s: r[WS] >= 8 ? num(r[WS], 0) : '', l: `${r[NAME]}\n${num(r[WS])} m/s` },
+    rain: (r) => r[H24] > 0 && { c: rampColor(RAIN_RAMP, r[H24]), r: Math.min(13, 4 + Math.sqrt(r[H24]) * 0.55), k: -r[H24], s: num(r[H24], r[H24] < 10 ? 1 : 0), l: `${r[NAME]}\n${num(r[H24])} mm` },
+  }[mode];
+  return rows.flatMap((r, i) => {
+    const p = spec(r);
+    return p ? [{ type: 'Feature', properties: { ...p, i }, geometry: { type: 'Point', coordinates: [r[LON], r[LAT]] } }] : [];
+  });
+}
+
+// ---------------------------------------------------------------- 說明列
+const LEGEND = {
+  radar: { ramp: RADAR_RAMP, ticks: [0, 15, 30, 45, 60], unit: 'dBZ' },
+  temp: { ramp: TEMP_RAMP, ticks: [0, 10, 20, 30], unit: '°C' },
+  rain: { ramp: RAIN_RAMP, ticks: [10, 80, 200, 350, 500], unit: 'mm／24 小時', steps: true },
+  wind: { ramp: WIND_RAMP, ticks: [0, 8, 17.2, 28], unit: 'm/s' },
+};
+function drawLegend(mode) {
+  const { ramp, ticks, unit, steps } = LEGEND[mode];
+  const lo = ramp[0][0], hi = ramp.at(-1)[0];
+  // 雨量級距差很多，色條改成等寬分級
+  const at = steps ? (v) => (ramp.findIndex((x) => x[0] === v) / (ramp.length - 1)) * 100 : (v) => ((v - lo) / (hi - lo)) * 100;
+  $('wxBar').innerHTML = `<i style="background:linear-gradient(90deg,${ramp.map(([v, c]) => `${c} ${at(v).toFixed(1)}%`).join(',')})"></i>`
+    + `<div>${ticks.map((v) => `<span style="left:${at(v).toFixed(1)}%">${v}</span>`).join('')}<em>${unit}</em></div>`;
+}
+
+const span = (rows) => {
+  const ts = rows.map((r) => r[AT]), a = hm(Math.min(...ts)), b = hm(Math.max(...ts));
+  return a === b ? a : `${a}–${b}`;
+};
+const best = (rows, k, sign = 1) => rows.reduce((a, b) => (b[k] !== null && (a === null || sign * b[k] > sign * a[k]) ? b : a), null);
+
+// 0°C 高度：海拔 2,000 m 以上測站的氣溫對高度做直線迴歸。站數少或落在台灣山高以外就不寫
+function freezingLevel(rows) {
+  const p = rows.filter((r) => r[ALT] >= 2000 && r[T] !== null);
+  if (p.length < 8) return null;
+  const mz = p.reduce((a, r) => a + r[ALT], 0) / p.length, mt = p.reduce((a, r) => a + r[T], 0) / p.length;
+  const k = p.reduce((a, r) => a + (r[ALT] - mz) * (r[T] - mt), 0) / p.reduce((a, r) => a + (r[ALT] - mz) ** 2, 0);
+  const z = mz - mt / k;
+  return k < -0.003 && z > 2000 && z < 3950 ? { z: Math.round(z / 100) * 100, n: p.length } : null;
+}
+
+const items = (...a) => a.filter(Boolean).map((x) => `<span>${x}</span>`).join(' ');
+function describe(mode, data) {
+  const old = store[mode === 'rain' ? 'rain' : 'weather']?.failed ? '（更新失敗，沿用上一份）' : '';
+  if (mode === 'radar') {
+    const late = Date.now() / 1000 - data.at > 2400;
+    return items(`<b>${hm(data.at)}</b> 雷達回波`, '顏色愈暖，雨勢通常愈強', late && '超過 40 分鐘沒有新圖');
+  }
+  const { rows } = data;
+  if (mode === 'temp') {
+    const hi = best(rows, T), lo = best(rows, T, -1), z = freezingLevel(rows);
+    return items(`最高 <b>${num(hi[T])}°C</b> ${C.esc(hi[NAME])}`, `最低 <b>${num(lo[T])}°C</b> ${C.esc(lo[NAME])}`,
+      z && `0°C 約在海拔 <b>${C.fmtInt(z.z)} m</b>（${z.n} 個高山站推估）`, `${span(rows)} 觀測${old}`);
+  }
+  if (mode === 'wind') {
+    const hi = best(rows, WS), g = best(rows, GUST);
+    return items(`平均風最強 <b>${num(hi[WS])} m/s</b>（${beaufort(hi[WS])} 級）${C.esc(hi[NAME])}`,
+      g && `前 1 小時最大陣風 <b>${num(g[GUST])} m/s</b>（${beaufort(g[GUST])} 級）${C.esc(g[NAME])}`, '箭頭指向風吹去的方向', `${span(rows)} 觀測${old}`);
+  }
+  const h = best(rows, H1), d = best(rows, H24), wet = rows.filter((r) => r[H1] > 0).length;
+  return items(wet ? `近 1 小時 <b>${C.fmtInt(wet)}</b> 站有雨，最大 <b>${num(h[H1])} mm</b> ${C.esc(h[NAME])}` : `近 1 小時 ${C.fmtInt(rows.length)} 站都沒有量到雨`,
+    d[H24] > 0 && `24 小時最多 <b>${num(d[H24])} mm</b> ${C.esc(d[NAME])}`, `${span(rows)} 觀測${old}`);
+}
+
+const active = (list) => (list || []).filter((w) => !w[2] || w[2] > Date.now() / 1000);
+function showWarnings(data) {
+  const el = $('wxWarn'), by = new Map();
+  for (const [county, name, end] of active(data?.warnings)) by.set(`${name}|${end}`, [...(by.get(`${name}|${end}`) || []), county]);
+  const lines = [...by].map(([k, v]) => { const [name, end] = k.split('|'); return `${name}：${v.join('、')}${+end ? `（至 ${hm(+end)}）` : ''}`; });
+  el.textContent = data && data.warnings === null ? '警特報暫時讀不到，請看中央氣象署' : lines.join('；');
+  el.hidden = !el.textContent;
+}
+
+// ---------------------------------------------------------------- 開關
+export const mode = () => S.mode;
+
+function paint() {
+  $('tWeather').setAttribute('aria-pressed', String(!!S.mode));
+  for (const b of document.querySelectorAll('[data-wx]')) {
+    const on = b.dataset.wx === (S.mode || '');
+    b.setAttribute('aria-checked', String(on));
+    b.tabIndex = on ? 0 : -1;
+  }
+  $('wx').hidden = !S.mode;
+}
+
+export function setMode(m) {
+  if (!LEGEND[m]) m = null;
+  S.mode = m;
+  S.popup?.remove();
+  clearInterval(S.timer);
+  paint();
+  addLayers();
+  if (map.getLayer('wx-radar')) map.setLayoutProperty('wx-radar', 'visibility', 'none');
+  // 關掉時連圖層一起隱藏，地圖右下角的資料來源才會跟著收起
+  for (const id of ['wx-dot', 'wx-wind', 'wx-label']) map.setLayoutProperty(id, 'visibility', m ? 'visible' : 'none');
+  map.getSource('wx').setData(EMPTY);
+  if (!m) { S.token++; return; }
+  drawLegend(m);
+  $('wxText').textContent = '讀取中央氣象署資料中…';
+  $('wxWarn').hidden = true;
+  S.timer = setInterval(() => { if (!document.hidden) refresh(); }, REFRESH);
+  return refresh();
+}
+
+async function refresh() {
+  const token = ++S.token, m = S.mode;
+  load('weather').then((d) => { if (token === S.token) showWarnings(d); }, () => { if (token === S.token) showWarnings({ warnings: null }); });
+  try {
+    const data = m === 'radar' ? await loadRadar() : await load(m === 'rain' ? 'rain' : 'weather');
+    if (token !== S.token) return;
+    if (m === 'radar') showRadar(data);
+    else {
+      S.points = data.rows;
+      map.getSource('wx').setData({ type: 'FeatureCollection', features: stationFeatures(data.rows, m) });
+    }
+    $('wxText').innerHTML = describe(m, data);
+  } catch (err) {
+    if (token !== S.token) return;
+    console.warn('[weather]', err);
+    // 已有雷達圖時留著，時間照實標示；沒有任何資料才說讀不到
+    $('wxText').innerHTML = m === 'radar' && S.radar ? `${describe(m, S.radar)}<span>更新失敗，沿用上一張</span>` : '<span>中央氣象署資料暫時讀不到，5 分鐘後自動再試。</span><button type="button" class="linklike" id="wxRetry">現在重試</button>';
+    if (m === 'radar' && S.radar) showRadar(S.radar);
+    $('wxRetry')?.addEventListener('click', () => { for (const k in store) store[k].tried = 0; setMode(m); });
+  }
+}
+
+// 點測站：完整讀數。回傳 true 表示已處理這次點擊
+export function mapClick(box) {
+  if (!S.mode || S.mode === 'radar' || !map.getLayer('wx-dot')) return false;
+  const f = map.queryRenderedFeatures(box, { layers: ['wx-label', 'wx-wind', 'wx-dot'] })[0];
+  if (!f) return false;
+  const r = S.points[f.properties.i], mm = (v) => (v === null ? '—' : `${num(v)} mm`);
+  const body = S.mode === 'rain'
+    ? `10 分鐘 ${mm(r[M10])} · 1 小時 ${mm(r[H1])}<br>3 小時 ${mm(r[H3])} · 24 小時 ${mm(r[H24])}<br>今日 ${mm(r[TODAY])}`
+    : [r[T] !== null && `<b>${num(r[T])}°C</b>${r[SKY] ? ` ${C.esc(r[SKY])}` : ''}${r[RH] !== null ? ` · 濕度 ${r[RH]}%` : ''}`,
+      r[WS] !== null && `${windText(r[DIR], r[WS])}${r[GUST] !== null ? ` · 前 1 小時最大陣風 ${num(r[GUST])} m/s` : ''}`,
+      r[HI] !== null && r[LO] !== null && `今日 ${num(r[LO])}–${num(r[HI])}°C`, r[DAY] !== null && `今日雨量 ${mm(r[DAY])}`].filter(Boolean).join('<br>');
+  S.popup?.remove();
+  // 測站離說明列太近時，彈窗改開在測站下方，才不會被說明列蓋住
+  const below = map.project([r[LON], r[LAT]]).y < $('wx').getBoundingClientRect().bottom + 150;
+  S.popup = new C.maplibregl.Popup({ closeButton: false, offset: 10, maxWidth: '270px', ...(below && { anchor: 'top' }) }).setLngLat([r[LON], r[LAT]])
+    .setHTML(`<b>${C.esc(r[NAME])}</b> · ${C.esc(r[PLACE])} · ${C.fmtInt(r[ALT])} m<br>${body}<br>${hm(r[AT])} 觀測 · 中央氣象署`).addTo(map);
+  return true;
+}
+
+// ---------------------------------------------------------------- 介紹卡的此刻天氣
+// 高山上水平近、高度差大的站不具代表性：海拔差 60 m 當作 1 km 計，選總距離最小的站，水平 30 km 以內才用。
+// 只有氣溫、沒有風的站多算 3 km，附近有讀數完整的站就用那一站
+export async function cardWeather(lon, lat, elev) {
+  const data = await load('weather'), h = Math.max(0, elev);
+  let pick = null, cost = Infinity;
+  for (const r of data.rows) {
+    if (r[T] === null) continue;
+    const d = C.distanceKm([lon, lat], [r[LON], r[LAT]]), k = d + Math.abs(r[ALT] - h) / 60 + (r[WS] === null ? 3 : 0);
+    if (d <= 30 && k < cost) { cost = k; pick = { r, d }; }
+  }
+  if (!pick) return '<span>此刻天氣：30 公里內沒有測站。</span>';
+  const { r, d } = pick, dz = h - r[ALT], county = r[PLACE].slice(0, 3);
+  const est = Math.abs(dz) >= 300 ? `換算到 ${C.fmtInt(h)} m 約 <b>${num(r[T] - dz * 0.006, 0)}°C</b>（每 100 m 以 0.6°C 估）` : '';
+  const warn = active(data.warnings).filter((w) => w[0] === county);
+  return `<span>此刻 <b>${num(r[T])}°C</b>${r[SKY] ? ` ${C.esc(r[SKY])}` : ''}${r[WS] !== null ? ` · ${windText(r[DIR], r[WS])}` : ''}${r[DAY] !== null ? ` · 今日雨量\u00a0${r[DAY] ? num(r[DAY]) : 0}\u00a0mm` : ''}</span>`
+    + (est ? `<span>${est}</span>` : '')
+    + `<small>${C.esc(r[NAME])}站 ${C.fmtInt(r[ALT])} m · 距 ${d < 10 ? d.toFixed(1) : Math.round(d)} km · ${hm(r[AT])} 觀測${store.weather.failed ? '（更新失敗，沿用上一份）' : ''}</small><button type="button" class="linklike" id="cardNowMap">看全臺天氣</button>`
+    + warn.map(([, name, end]) => `<em>${C.esc(county)} ${C.esc(name)}${end ? `，至 ${hm(end)}` : ''}</em>`).join('')
+    + (data.warnings === null ? '<small>警特報暫時讀不到</small>' : '');
+}

@@ -3,12 +3,12 @@
 // 共用的地圖、狀態物件與工具函式由 init() 一次傳入，名稱與 app.js 相同，區段內的程式原樣沿用。
 // travel、ride 兩個狀態物件留在 app.js：模組載入前，導覽、鍵盤與播放器也要能判斷有沒有選取、是否正在騎乘。
 let maplibregl, map, $, travel, ride, profile, beacon, cardEl, esc, pathIndex, clamp, fmtInt, isMobile, withTimeout,
-  mapReady, viewPadding, relayout, distanceKm, bearingTo, compassWord, nextSunrise, computeHorizonSunrise, alpinePhysics, renderAlpineAtmoHtml, renderPathGradeHtml, clearSpot, closeCard, setPlayIcon, stopTour, stopOrbit,
+  mapReady, viewPadding, relayout, distanceKm, bearingTo, compassWord, nextSunrise, computeHorizonSunrise, alpinePhysics, renderAlpineAtmoHtml, renderPathGradeHtml, renderCardNow, clearSpot, closeCard, setPlayIcon, stopTour, stopOrbit,
   stopQuakes, closeProfile, profileForSpot, showPathProfile, setSheet, toast, announceCard, GRADE_STOPS, DIF_COLORS, EMPTY;
 
 export function init(api) {
   ({ maplibregl, map, $, travel, ride, profile, beacon, cardEl, esc, pathIndex, clamp, fmtInt, isMobile, withTimeout,
-    mapReady, viewPadding, relayout, distanceKm, bearingTo, compassWord, nextSunrise, computeHorizonSunrise, alpinePhysics, renderAlpineAtmoHtml, renderPathGradeHtml, clearSpot, closeCard, setPlayIcon, stopTour, stopOrbit,
+    mapReady, viewPadding, relayout, distanceKm, bearingTo, compassWord, nextSunrise, computeHorizonSunrise, alpinePhysics, renderAlpineAtmoHtml, renderPathGradeHtml, renderCardNow, clearSpot, closeCard, setPlayIcon, stopTour, stopOrbit,
     stopQuakes, closeProfile, profileForSpot, showPathProfile, setSheet, toast, announceCard, GRADE_STOPS, DIF_COLORS, EMPTY } = api);
   bindTravelUI();
 }
@@ -97,6 +97,7 @@ function showTravelCard(c) {
   $('cardElev').textContent = c.f1[1];
   $('cardCoordLabel').textContent = c.f2[0];
   $('cardCoord').textContent = c.f2[1];
+  renderCardNow(c.at);
   $('cardMetric').textContent = c.metric;
   $('cardDesc').textContent = c.desc;
   // 環島與步道用「飛覽」（沿著路線前進）取代「環繞」；可匯出時再加一顆只有圖示的 GPX 下載鈕
@@ -718,7 +719,7 @@ function selectPeak(p, { fly = true } = {}) {
   showTravelCard({
     tag: `百岳 #${p.rank}`, color: travel.done.has(p.rank) ? '#e9b44c' : '#f2c46d', index: travel.done.has(p.rank) ? '已登頂 ✓' : `${p.rank} / 100`,
     title: p.name, badge: p.alias.length ? `別名：${p.alias.join('、')}` : p.range.join('・'),
-    f1: ['最新測高', `${fmtInt(p.h)} m`], f2: ['座標', `${p.lat.toFixed(4)}°N ${p.lon.toFixed(4)}°E`],
+    at: [p.lon, p.lat, p.h], f1: ['最新測高', `${fmtInt(p.h)} m`], f2: ['座標', `${p.lat.toFixed(4)}°N ${p.lon.toFixed(4)}°E`],
     metric: `${p.range.join('・')} · 國家公園步道分級 ${p.grade ?? '—'} 級 · ${p.park ? `${p.park}國家公園` : '不在國家公園內'}`,
     desc: `常見登山路線：${p.routes.join('、') || '—'}。行政區：${p.admin.join('、')}。舊測高 ${fmtInt(p.hOld)} m。`
       + `${near.length ? `5 km 內的百岳：${near.slice(0, 6).map((q) => `${q.name}（${distanceKm([p.lon, p.lat], [q.lon, q.lat]).toFixed(1)} km）`).join('、')}。` : ''}`

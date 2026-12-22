@@ -5,7 +5,7 @@
 // 地震目錄（USGS ComCat 快照＋即時補抓）與 PB2002 板塊邊界放在 quakes.json，開啟圖層時才載入。
 // 旅遊專項（自行車環島、步道、百岳、GPX、飛覽）的程式在 travel.js，資料在三份 JSON，都在第一次用到時才載入。
 import * as maplibregl from 'https://cdn.jsdelivr.net/npm/maplibre-gl@6.14.0/dist/maplibre-gl.mjs';
-import { SPOTS, TOURS } from './data.js?v=2.24.3';
+import { SPOTS, TOURS } from './data.js?v=2.25.0';
 
 // ---------------------------------------------------------------- 常數
 const TERRARIUM = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png';
@@ -982,6 +982,7 @@ function renderCard(s) {
   $('cardCoordLabel').textContent = '座標';
   $('cardElev').textContent = s.elev < 0 ? `水深 ${fmtInt(-s.elev)} m` : `${fmtInt(s.elev)} m`;
   $('cardCoord').textContent = `${s.lat.toFixed(3)}°N ${s.lon.toFixed(3)}°E`;
+  renderCardNow([s.lon, s.lat, s.elev]);
   $('cardRide').hidden = true;
   $('cardGpx').hidden = true;
   $('cardSun').hidden = true;
@@ -2926,9 +2927,9 @@ const travelEarlyClicks = [];
 function useTravel() {
   if (!travelImport) {
     travelTries++;
-    travelImport = import(`./travel.js?v=2.14.0${travelTries > 1 ? `&retry=${travelTries}` : ''}`).then((m) => {
+    travelImport = import(`./travel.js?v=2.25.0${travelTries > 1 ? `&retry=${travelTries}` : ''}`).then((m) => {
       m.init({ maplibregl, map, $, travel, ride, profile, beacon, cardEl, esc, pathIndex, clamp, fmtInt, isMobile, withTimeout,
-        mapReady, viewPadding, relayout, distanceKm, bearingTo, compassWord, nextSunrise, computeHorizonSunrise, alpinePhysics, renderAlpineAtmoHtml, renderPathGradeHtml, clearSpot, closeCard, setPlayIcon, stopTour, stopOrbit,
+        mapReady, viewPadding, relayout, distanceKm, bearingTo, compassWord, nextSunrise, computeHorizonSunrise, alpinePhysics, renderAlpineAtmoHtml, renderPathGradeHtml, renderCardNow, clearSpot, closeCard, setPlayIcon, stopTour, stopOrbit,
         stopQuakes, closeProfile, profileForSpot, showPathProfile, setSheet, toast, announceCard, announce, GRADE_STOPS, DIF_COLORS, EMPTY });
       T = m;
       for (const b of travelEarlyClicks.splice(0)) b.click();
@@ -2940,6 +2941,49 @@ function useTravel() {
 }
 // 落雨、GPX、集水區的飛覽要先載入旅遊模組；載入失敗時提示，再按一次就換網址重試
 const rideLoadFailed = (err) => { console.warn('[travel]', err); toast('飛覽載入失敗，請稍後再試'); };
+
+// ---------------------------------------------------------------- 此刻天氣（程式在 即時天氣.js，第一次開介紹卡或天氣圖層時才載入）
+let WX = null, wxImport = null, wxTries = 0;
+function useWeather() {
+  if (!wxImport) {
+    wxTries++;
+    wxImport = import(`./即時天氣.js?v=2.25.0${wxTries > 1 ? `&retry=${wxTries}` : ''}`).then(async (m) => {
+      await mapReady;
+      m.init({ maplibregl, map, $, esc, fmtInt, isMobile, distanceKm, compassWord });
+      WX = m;
+      return m;
+    });
+    wxImport.catch(() => { wxImport = null; });
+  }
+  return wxImport;
+}
+
+// mode：temp、radar、rain、wind，其他值為關閉
+let wxWant = null;
+function setWeather(mode) {
+  wxWant = mode || null;
+  if (!mode && !WX) return;
+  if (mode && isMobile()) setSheet(false);
+  $('tWeather').setAttribute('aria-pressed', String(!!mode));
+  useWeather().then((m) => m.setMode(wxWant), (err) => {
+    console.warn('[weather]', err);
+    $('tWeather').setAttribute('aria-pressed', 'false');
+    toast('天氣圖層載入失敗，請稍後再試');
+  });
+}
+
+// 介紹卡的此刻天氣。at 為 [經度, 緯度, 海拔]；路線類卡片沒有單一地點，不顯示
+let nowToken = 0;
+function renderCardNow(at) {
+  const el = $('cardNow'), token = ++nowToken;
+  el.hidden = !at;
+  if (!at) return;
+  el.textContent = '此刻天氣讀取中…';
+  useWeather().then((m) => m.cardWeather(...at)).then((html) => { if (token === nowToken) el.innerHTML = html; }, (err) => {
+    console.warn('[weather]', err);
+    if (token === nowToken) el.textContent = '此刻天氣暫時讀不到。';
+  });
+}
 
 // ---------------------------------------------------------------- 海嘯走時模擬（程式在 tsunami.js，第一次用到時才載入）
 let W = null, tsuImport = null, tsuTries = 0;
@@ -3694,7 +3738,7 @@ $('deviceStart').onclick=async()=>{
       if (!first || point.time-first.time>20000) {first=point;return;}
       if (point.time-first.time<4000) return;
       try {
-        const api=await import('./即時交通.js?v=2.24.3');
+        const api=await import('./即時交通.js?v=2.25.0');
         if (run!==deviceRun) return;
         const base={local:{reports:[]},speeds:new Map()};
         const measured=api.withDeviceSpeed(base,first,point);
@@ -3777,7 +3821,7 @@ function updateLiveMap() {
 }
 
 async function queryTraffic(ids,sort,force,token) {
-  const api=await import('./即時交通.js?v=2.24.3');
+  const api=await import('./即時交通.js?v=2.25.0');
   let live=await api.traffic(force,ids.map(id=>tripPoint(byId.get(id))));
   if (token!==requestId) return;
   if (samplePair) {
@@ -4143,7 +4187,8 @@ function shareUrl() {
 }
 
 async function share() {
-  const url = shareUrl();
+  const wx = WX?.mode();
+  const url = shareUrl() + (wx ? `&wx=${wx}` : '');
   const title = url.includes('#tsunami=') ? '海嘯走時模擬｜台灣 3D 地景' : state.current ?`${state.current.short}｜台灣 3D 地景` : travel.sel ? `${$('cardTitle').textContent}｜台灣 3D 地景` : '台灣 3D 地景';
   if (navigator.share && isMobile()) {
     try { await navigator.share({ title, url }); return; } catch { /* 使用者取消時改複製 */ }
@@ -4170,7 +4215,7 @@ function exportShot() {
     ctx.fillText(state.current ? `${state.current.short} · 台灣 3D 地景` : travel.sel ? `${$('cardTitle').textContent} · 台灣 3D 地景` : '台灣 3D 地景', 22 * k, c.height - 30 * k);
     ctx.fillStyle = 'rgba(236,232,225,0.65)';
     ctx.font = `${11 * k}px ui-monospace, monospace`;
-    ctx.fillText('影像 Esri, Maxar, Earthstar Geographics · 地形 Mapzen Terrarium / AWS · 地名 © OpenStreetMap', 22 * k, c.height - 12 * k);
+    ctx.fillText(`影像 Esri, Maxar, Earthstar Geographics · 地形 Mapzen Terrarium / AWS · 地名 © OpenStreetMap${WX?.mode() ? ' · 天氣 中央氣象署' : ''}`, 22 * k, c.height - 12 * k);
     c.toBlob((blob) => {
       if (!blob) { toast('目前畫面無法匯出'); return; }
       const a = document.createElement('a');
@@ -4354,6 +4399,10 @@ function bindUI() {
   $('tOrbit').addEventListener('click', () => (orbit.on ? stopOrbit() : startOrbit()));
   // 面板被海嘯、可視範圍等工具占用時「地形剖面」不是按下狀態（openToolPanel），按它改開直線剖面
   $('tProfile').addEventListener('click', () => (profileEl.hidden || rain.picking || $('tProfile').getAttribute('aria-pressed') === 'false' ? startPicking() : closeProfile()));
+  $('tWeather').addEventListener('click', () => setWeather($('tWeather').getAttribute('aria-pressed') === 'true' ? null : 'temp'));
+  $('cardNow').addEventListener('click', (e) => { if (e.target.id === 'cardNowMap') setWeather('temp'); });
+  $('wxClose').addEventListener('click', () => { setWeather(null); $('tWeather').focus(); });
+  document.querySelectorAll('[data-wx]').forEach((b) => b.addEventListener('click', () => setWeather(b.dataset.wx)));
   $('tRain').addEventListener('click', () => (rain.picking ? closeProfile() : startRainPicking()));
   // 模組第一次下載中（按鈕已顯示按下）再按一次就取消
   const loading = (id, mod) => !mod && $(id).getAttribute('aria-pressed') === 'true';
@@ -4451,6 +4500,8 @@ function bindUI() {
 
   bindRadioGroup('#basemapSeg [role=radio]');
   bindRadioGroup('#seasonSeg [role=radio]');
+  bindRadioGroup('#wxPaneSeg [role=radio]');
+  bindRadioGroup('#wxSeg [role=radio]');
   bindRadioGroup('#qMagSeg [role=radio]');
   bindRadioGroup('#travelSeg [role=radio]');
   bindRadioGroup('#bikeDirSeg [role=radio]');
@@ -4492,6 +4543,7 @@ function bindMap() {
     }
     // 旅遊專項：百岳、步道、每日終點、沿線設施
     if (T?.mapClick([[e.point.x - pad, e.point.y - pad], [e.point.x + pad, e.point.y + pad]])) return;
+    if (WX?.mapClick([[e.point.x - pad, e.point.y - pad], [e.point.x + pad, e.point.y + pad]])) return;
     // 震源圓點：重疊時取規模最大的那筆
     const qHits = quake.on ? map.queryRenderedFeatures([[e.point.x - pad, e.point.y - pad], [e.point.x + pad, e.point.y + pad]], { layers: ['catalog-dot'] }) : [];
     if (qHits.length) {
@@ -4510,7 +4562,7 @@ function bindMap() {
     }
   });
 
-  for (const layer of ['catalog-dot', 'peak-dot', 'trail-head', 'trail-line', 'bike-stage', 'bike-poi']) {
+  for (const layer of ['catalog-dot', 'peak-dot', 'trail-head', 'trail-line', 'bike-stage', 'bike-poi', 'wx-dot', 'wx-wind', 'wx-label']) {
     map.on('mouseenter', layer, () => { if (!profile.picking) map.getCanvas().style.cursor = 'pointer'; });
     map.on('mouseleave', layer, () => { if (hoverId === null) map.getCanvas().style.cursor = ''; });
   }
@@ -4535,6 +4587,7 @@ function bindMap() {
 // ---------------------------------------------------------------- 網址狀態
 function applyHash() {
   const h = new URLSearchParams(location.hash.slice(1));
+  if (h.has('wx')) setWeather(h.get('wx')); // 天氣圖層可與其他狀態並存，不影響後面的飛行
   if (h.has('trip')) {
     const ids = h.get('trip').split(',');
     if (validStops(ids)) { openTrip(ids); return true; }
@@ -4630,4 +4683,4 @@ map.on('load', () => {
 addEventListener('hashchange', () => applyHash());
 
 // 方便除錯：在 console 存取 map
-window.__tw3d = { map, state, tour, quake, profile, rain, tsu, useTsunami, vs, useViewshed, sm, useSunshade, bs, useBasin, travel, ride, SPOTS, TOURS, elevationAt, sunPosition, nextSunrise, computeHorizonSunrise, computeSolarEnvelope, computeSeismogenicMetrics, alpinePhysics, analyzePathGrades, computeLineOfSight, openSkyline, traceRaindrop, importGpxText, demFixes, demGrid, announce };
+window.__tw3d = { map, state, tour, quake, profile, rain, tsu, useTsunami, vs, useViewshed, sm, useSunshade, bs, useBasin, useWeather, travel, ride, SPOTS, TOURS, elevationAt, sunPosition, nextSunrise, computeHorizonSunrise, computeSolarEnvelope, computeSeismogenicMetrics, alpinePhysics, analyzePathGrades, computeLineOfSight, openSkyline, traceRaindrop, importGpxText, demFixes, demGrid, announce };

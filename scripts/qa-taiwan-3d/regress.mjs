@@ -483,7 +483,7 @@ export default async function run(browser, opts) {
       await ctx.close();
     }
 
-    // 22. 橫向手機 812×375（寬度超過 760，用桌面版面）：工具列不超出畫面，14 顆都捲得到、點得到
+    // 22. 橫向手機 812×375（寬度超過 760，用桌面版面）：工具列不超出畫面，15 顆都捲得到、點得到
     {
       const { ctx, page, errors } = await open(browser, '#cam=121,23.7,7,0,0', { viewport: { width: 812, height: 375 }, mobile: true });
       await waitFor(page, () => !window.__tw3d.map.isMoving() && getComputedStyle(document.getElementById('veil')).visibility === 'hidden', null, 30000);
@@ -498,7 +498,7 @@ export default async function run(browser, opts) {
         T.scrollTop = 0;
         return { top: Math.round(r.top), bottom: Math.round(r.bottom), n: btns.length, miss };
       });
-      ok('22 橫向手機 812×375：工具列在畫面內，14 顆都點得到', st.top >= 0 && st.bottom <= 375 && st.n === 14 && !st.miss.length && errors.length === 0, JSON.stringify({ ...st, errors: errors.slice(0, 2) }));
+      ok('22 橫向手機 812×375：工具列在畫面內，15 顆都點得到', st.top >= 0 && st.bottom <= 375 && st.n === 15 && !st.miss.length && errors.length === 0, JSON.stringify({ ...st, errors: errors.slice(0, 2) }));
       await ctx.close();
     }
 

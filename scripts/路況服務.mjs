@@ -1,6 +1,7 @@
 // 僅轉送指定的公開資料。不接收行程、座標、查詢字串或任意網址。
 const freeway = 'https://tisvcloud.freeway.gov.tw/history/motc20/';
 const provincial = 'https://thbapp.thb.gov.tw/opendata/section/';
+const weatherData='https://cwaopendata.s3.ap-northeast-1.amazonaws.com/';
 const fireAreas=new Map([
   ['/changhua','彰化縣'],['/nantou','南投縣'],['/fire-taoyuan','桃園市'],
   ['/fire-taichung','臺中市'],['/fire-kaohsiung','高雄市'],['/fire-yunlin','雲林縣'],
@@ -44,7 +45,71 @@ const feeds = new Map([
   ['/taoyuan-speed', ['https://opendata.tycg.gov.tw/api/dataset/6449c1a9-f99b-4c66-8498-062e159641d6/resource/c7ea1c3a-05ab-4ddd-b601-07d74f10f5b7/download', 90, '<VDLiveList']],
   ['/taichung-works', ['https://newdatacenter.taichung.gov.tw/api/v1/no-auth/resource.download?rid=d5adb71a-00bb-4573-b67e-ffdccfc7cd27', 600, '是否開工']],
   ['/pingtung-permits', ['https://e-road.pthg.gov.tw/openDataService.aspx', 900, '屏東縣道路挖掘施工資訊']],
+  ['/weather', [weatherData+'Observation/O-A0001-001.json', 300, '']],
+  ['/rain', [weatherData+'Observation/O-A0002-001.json', 300, '']],
 ]);
+
+// 中央氣象署測站檔瘦身。負的缺值代碼（-99、-990）一律改成 null，不當成觀測值。
+const seconds=t=>Math.floor(Date.parse(t)/1000);
+const reading=(v,low=0)=>{ const n=Number(v); return v!=null && v!=='' && Number.isFinite(n) && n>=low?n:null; };
+function stationHead(s) {
+  const at=s.GeoInfo.Coordinates.find(c=>c.CoordinateName==='WGS84');
+  return [s.StationName,+(+at.StationLongitude).toFixed(4),+(+at.StationLatitude).toFixed(4),
+    Math.round(Number(s.GeoInfo.StationAltitude)||0),s.GeoInfo.CountyName+s.GeoInfo.TownName,seconds(s.ObsTime.DateTime)];
+}
+
+// 每列：站名、經度、緯度、海拔、縣市鄉鎮、觀測時間（秒）、氣溫、相對濕度、風向、風速、前一小時最大陣風、天氣、當日雨量、當日最高、當日最低。
+// 逐時檔測站多、含高山站；十分鐘檔較新。同一站以較新且有氣溫的一筆為準。
+export function stationWeather(hourly,recent) {
+  const rows=new Map();
+  for (const s of [...hourly,...recent]) {
+    const w=s.WeatherElement,t=reading(w.AirTemperature,-30);
+    const old=rows.get(s.StationId);
+    if (old && (t===null || seconds(s.ObsTime.DateTime)<=old[5])) continue;
+    rows.set(s.StationId,[...stationHead(s),t,reading(w.RelativeHumidity),reading(w.WindDirection),reading(w.WindSpeed),
+      reading(w.GustInfo?.PeakGustSpeed),/^-/.test(w.Weather)?null:w.Weather,reading(w.Now?.Precipitation),
+      reading(w.DailyExtreme?.DailyHigh?.TemperatureInfo?.AirTemperature,-30),reading(w.DailyExtreme?.DailyLow?.TemperatureInfo?.AirTemperature,-30)]);
+  }
+  return [...rows.values()].filter(r=>r[6]!==null || r[9]!==null);
+}
+
+// 每列：站名、經度、緯度、海拔、縣市鄉鎮、觀測時間（秒）、當日、10 分鐘、1 小時、3 小時、24 小時雨量（毫米）。
+export function stationRain(stations) {
+  const mm=(s,k)=>reading(s.RainfallElement[k]?.Precipitation);
+  return stations.map(s=>[...stationHead(s),mm(s,'Now'),mm(s,'Past10Min'),mm(s,'Past1hr'),mm(s,'Past3hr'),mm(s,'Past24hr')])
+    .filter(r=>r[8]!==null || r[10]!==null);
+}
+
+// 縣市警特報：[縣市, 名稱, 結束時間（秒）]。同一縣市可能同時有多則。
+export function countyWarnings(locations) {
+  const list=v=>v==null?[]:Array.isArray(v)?v:[v];
+  return locations.flatMap(l=>list(l.hazardConditions?.hazards).flatMap(h=>list(h.info?h:h.hazard).map(x=>
+    [l.locationName,(x.info.phenomena||'')+(x.info.significance||''),seconds((x.validTime||h.validTime)?.endTime)||null])));
+}
+
+// 瀏覽器在服務失聯時也用這個函式直接讀署方檔案。警特報讀不到時標示缺漏，不當成沒有警特報。
+export async function currentWeather(signal) {
+  const get=async f=>{
+    const r=await fetch(weatherData+f,{signal});
+    if (!r.ok) throw Error('氣象資料無回應');
+    return (await r.json()).cwaopendata.dataset;
+  };
+  const [hourly,recent,alerts]=await Promise.allSettled(['Observation/O-A0001-001.json','Observation/O-A0003-001.json','Warning/W-C0033-001.json'].map(get));
+  if (hourly.status==='rejected' && recent.status==='rejected') throw hourly.reason;
+  const rows=stationWeather(hourly.value?.Station||[],recent.value?.Station||[]);
+  if (!rows.length) throw Error('沒有可用測站');
+  let warnings=null;
+  try { warnings=countyWarnings(alerts.value.location); } catch { /* 保留 null，表示未取得 */ }
+  return {rows,warnings};
+}
+
+export async function currentRain(signal) {
+  const r=await fetch(weatherData+'Observation/O-A0002-001.json',{signal});
+  if (!r.ok) throw Error('雨量資料無回應');
+  const rows=stationRain((await r.json()).cwaopendata.dataset.Station);
+  if (!rows.length) throw Error('沒有可用雨量站');
+  return {rows};
+}
 
 // 新北 CSV 的工區座標含逗點，逐欄解碼引號及跳脫字元。僅輸出當日已報到的道路與時段。
 function newTaipeiWorks(text) {
@@ -407,6 +472,10 @@ async function load(path,feed) {
     }
     if (path==='/keelung-works' || path==='/yilan-works') {
       const data=await publicWorks(path,source,controller.signal);
+      return {body:JSON.stringify(data),type:'application/json',ttl,at:Date.now()};
+    }
+    if (path==='/weather' || path==='/rain') {
+      const data=await (path==='/weather'?currentWeather:currentRain)(controller.signal);
       return {body:JSON.stringify(data),type:'application/json',ttl,at:Date.now()};
     }
     if (path==='/events-1968') {

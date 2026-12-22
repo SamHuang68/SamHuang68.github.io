@@ -249,13 +249,13 @@ export default async function run(browser, opts) {
     ok('9 與可視範圍互相接手；工具鈕再按一次關閉', !a.on && a.vis === 'none' && a.title === '可視範圍' && !a.body && a.pressed === 'false' && !b.vs && b.view === 'false' && b.title === '集水區與洪峰流量' && !c.picking && c.panel && c.pressed === 'false',
       JSON.stringify({ a, b, c }));
 
-    // 10. 工具列 14 顆：集水區在落雨順流與海嘯之間；分隔線仍在「匯出畫面」之前
+    // 10. 工具列 15 顆：集水區在落雨順流與海嘯之間；分隔線仍在「匯出畫面」之前
     const t10 = await page.evaluate(() => {
       const ids = [...document.querySelectorAll('.tools > .tool')].map((b) => b.id);
       const sep = ids.filter((id) => getComputedStyle(document.getElementById(id), '::before').content !== 'none' && getComputedStyle(document.getElementById(id), '::before').content !== 'normal');
       return { n: ids.length, at: ids.indexOf('tBasin'), next: ids[ids.indexOf('tBasin') + 1], prev: ids[ids.indexOf('tBasin') - 1], sep };
     });
-    ok('10 工具列 14 顆、集水區鈕位置、分隔線位置', t10.n === 14 && t10.prev === 'tRain' && t10.next === 'tWave' && t10.sep.join(',') === 'tCompass,tPitch,tShot', JSON.stringify(t10));
+    ok('10 工具列 15 顆、集水區鈕位置、分隔線位置', t10.n === 15 && t10.prev === 'tRain' && t10.next === 'tWave' && t10.sep.join(',') === 'tCompass,tPitch,tShot', JSON.stringify(t10));
 
     // 17. 鍵盤與螢幕閱讀器：選點面板有「以畫面中央為出口」，用 Tab 到這顆鈕、按 Enter 就以地圖中央算集水區
     await page.evaluate(() => document.activeElement?.blur());

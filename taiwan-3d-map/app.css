@@ -252,7 +252,7 @@ body.panel-collapsed .panel-toggle { left: var(--gap); }
 .t-stats dd small { font: 500 11.5px var(--mono); color: var(--text-dim); margin-left: 3px; }
 .t-days { margin: 12px 0 2px; }
 .t-actions { display: flex; gap: 8px; margin-top: 10px; }
-.t-actions .btn { flex: 1; justify-content: center; }
+.t-actions .btn { flex: 1 1 auto; justify-content: center; padding: 0 8px; white-space: nowrap; }
 .btn.btn-accent { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
 .btn.btn-accent:hover { background: #f3c66a; color: var(--accent-ink); }
 .t-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
@@ -347,6 +347,33 @@ body.panel-collapsed .panel-toggle { left: var(--gap); }
 .panel-foot .journey:hover { text-decoration: underline; text-underline-offset: 3px; }
 .panel-foot a:hover, .linklike:hover { color: var(--accent); }
 
+/* ---------- 此刻天氣 ---------- */
+.wx {
+  position: fixed; z-index: 9; top: calc(var(--gap) + 54px);
+  left: calc(var(--inset-l) + (100vw - var(--inset-l) - var(--inset-r)) / 2); transform: translateX(-50%);
+  width: min(560px, calc(100vw - var(--inset-l) - var(--inset-r) - 84px)); padding: 6px 8px 9px; /* 左右各留 42 px，不壓到面板收合鈕 */
+  border: 1px solid var(--line-strong); border-radius: 16px;
+  background: var(--glass-strong); backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur);
+  box-shadow: var(--shadow); transition: left .35s ease, width .35s ease, top .25s ease;
+}
+.wx-head { display: flex; gap: 4px; align-items: center; }
+.wx-head .segmented { flex: 1; }
+.wx-head .icon-btn { flex: none; }
+.wx p { margin: 5px 6px 0; font-size: 12.5px; line-height: 1.55; color: var(--text-dim); font-variant-numeric: tabular-nums; text-wrap: pretty; }
+.wx #wxText { display: flex; flex-wrap: wrap; gap: 0 14px; }
+.wx p b { color: var(--text); font-weight: 600; }
+.wx .linklike { color: var(--accent); font-size: inherit; text-decoration: underline; text-underline-offset: 3px; }
+.wx .wx-warn { color: #ffc46b; }
+.wx-bar { margin: 8px 6px 0; padding-right: 84px; position: relative; }
+.wx-bar i { display: block; height: 6px; border-radius: 3px; }
+.wx-bar div { position: relative; height: 15px; font: 10.5px/15px var(--mono); color: var(--text-dim); }
+.wx-bar span { position: absolute; transform: translateX(-50%); }
+.wx-bar span[style="left:0.0%"] { transform: none; }
+.wx-bar em { position: absolute; left: calc(100% + 10px); top: -10px; font-style: normal; white-space: nowrap; }
+body:has(#tripBack:not([hidden])) .wx { top: calc(var(--gap) + 98px); }
+/* 較窄的桌面視窗同時開著面板與介紹卡時，中間放不下說明列；卡片上已有當地天氣，關掉卡片或收合面板就回來 */
+@media (min-width: 761px) and (max-width: 1120px) { body.card-open:not(.panel-collapsed) .wx { display: none; } }
+
 /* ---------- 介紹卡 ---------- */
 .card {
   position: fixed; z-index: 9;
@@ -371,6 +398,12 @@ body.panel-collapsed .panel-toggle { left: var(--gap); }
 .card-facts div { display: contents; }
 .card-facts dt { font-size: 11.5px; color: var(--text-faint); letter-spacing: 0.1em; grid-row: 1; }
 .card-facts dd { margin: 2px 0 0; font: 600 15px/1.3 var(--mono); font-variant-numeric: tabular-nums; grid-row: 2; }
+.card-now { margin: 12px 0 0; padding: 8px 10px; display: grid; gap: 2px; font-size: 12.5px; line-height: 1.55; border: 1px solid rgba(94, 194, 230, .25); border-radius: 9px; background: rgba(94, 194, 230, .07); color: #dcecf5; font-variant-numeric: tabular-nums; }
+.card-now b { color: #7ad6ff; font-weight: 600; }
+.card-now small { font-size: 11.5px; color: var(--text-dim); }
+.card-now em { font-style: normal; color: #ffc46b; }
+.card-now .linklike { justify-self: start; padding: 2px 0; color: #7ad6ff; }
+body:has(#tWeather[aria-pressed="true"]) #cardNowMap { display: none; }
 .card-metric { margin: 12px 0 0; font-size: 12.5px; color: var(--text-dim); }
 .card-sun { margin: 8px 0 0; font-size: 13px; color: #ffd88a; font-variant-numeric: tabular-nums; }
 .card-horizon { margin: 4px 0 0; font-size: 12px; color: #9be15d; font-variant-numeric: tabular-nums; }
@@ -450,7 +483,7 @@ body.panel-collapsed .panel-toggle { left: var(--gap); }
 #tCompass, #tPitch, #tShot { margin-top: 5px; }
 #tCompass::before, #tPitch::before, #tShot::before { content: ""; position: absolute; top: -3px; left: 9px; right: 9px; height: 1px; background: var(--line); }
 .compass .ic { transition: transform .15s linear; }
-/* 桌面版面的工具列（14 顆約 557 px）在矮視窗放不下時（例如橫向手機 812×375），改從畫面上緣 20 px 起、在工具列裡捲動，
+/* 桌面版面的工具列（15 顆約 595 px）在矮視窗放不下時（例如橫向手機 812×375），改從畫面上緣 20 px 起、在工具列裡捲動，
    沿用手機版已同意的作法。一般高度放得下，版面不變。不顯示捲軸：傳統捲軸會撐寬工具列，壓到以 --tools-w 計算的卡片與面板 */
 @media (min-width: 761px) {
   .tools { max-height: calc(100vh - 2 * var(--gap)); max-height: calc(100dvh - 2 * var(--gap)); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; }
@@ -733,9 +766,9 @@ body:not(.panel-collapsed) .maplibregl-ctrl-bottom-right { left: calc(var(--inse
     top: auto; right: 8px; left: 8px; bottom: calc(var(--peek) + 8px + var(--safe-b)); width: auto;
     max-height: 50vh; max-height: 50dvh; padding: 14px 16px; border-radius: 16px;
   }
-  /* 卡片開著時收起環繞、剖面、落雨、集水區、可視範圍、匯出與分享（環繞、剖面、視域、分享卡片上都有），避免蓋住卡片關閉鈕。
+  /* 卡片開著時收起環繞、天氣、剖面、落雨、集水區、可視範圍、匯出與分享（環繞、剖面、視域、分享卡片上都有），避免蓋住卡片關閉鈕。
      卡片被結果面板藏起來時（profile-open，見下方）不收：卡片上的鈕跟著卡片看不到，工具列的分享、匯出要回來，放不下就在工具列裡捲動 */
-  body.card-open:not(.profile-open) #tOrbit, body.card-open:not(.profile-open) #tProfile, body.card-open:not(.profile-open) #tRain, body.card-open:not(.profile-open) #tBasin,
+  body.card-open:not(.profile-open) #tOrbit, body.card-open:not(.profile-open) #tWeather, body.card-open:not(.profile-open) #tProfile, body.card-open:not(.profile-open) #tRain, body.card-open:not(.profile-open) #tBasin,
   body.card-open:not(.profile-open) #tView, body.card-open:not(.profile-open) #tShot, body.card-open:not(.profile-open) #tShare { display: none; }
   .card-title { font-size: 19px; margin-top: 8px; }
   .card-actions { gap: 4px; }
@@ -760,6 +793,15 @@ body:not(.panel-collapsed) .maplibregl-ctrl-bottom-right { left: calc(var(--inse
   /* 卡片看得到時才收起比例尺與來源說明 ⓘ；卡片被結果面板藏起來時 ⓘ 回到面板上方 */
   body.card-open:not(.profile-open) .maplibregl-ctrl-bottom-left, body.card-open:not(.profile-open) .maplibregl-ctrl-bottom-right { opacity: 0; pointer-events: none; }
   .toast { top: 64px; left: 50%; }
+  .wx { top: 66px; left: 12px; right: 60px; width: auto; transform: none; padding: 5px 6px 8px; }
+  .wx .segmented button { padding: 7px 2px; }
+  .wx p { font-size: 12px; line-height: 1.5; }
+  body:has(#tripBack:not([hidden])) .wx { top: 114px; }
+  body:has(#player:not([hidden])) .wx { top: 128px; }
+  body.sheet-open .wx { display: none; }
+  /* 卡片開著時只留切換列，讓出地標；當地天氣看卡片，關掉卡片說明就回來 */
+  body.card-open:not(.profile-open) .wx { padding-bottom: 5px; }
+  body.card-open:not(.profile-open) .wx .wx-bar, body.card-open:not(.profile-open) .wx #wxText, body.card-open:not(.profile-open) .wx p { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {
