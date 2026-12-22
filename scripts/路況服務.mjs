@@ -241,12 +241,9 @@ const rocDay=s=>Number(s.replaceAll('-',''))-19110000;
 const cleanPage=text=>text.replace(/<script\b[^>]*>[\s\S]*?<\/script>|<[^>]*>/gi,' ')
   .normalize('NFKC').replace(/&nbsp;|\s/g,'');
 const labelDate=s=>+s.replace('日','').replace(/[年月]/g,'/').split('/').map(v=>v.padStart(2,'0')).join('');
-async function requestList(url,params,signal,useQuery=false) {
-  const body=new URLSearchParams(params);
-  const response=useQuery
-    ? await fetch(url+'?'+body,{redirect:'manual',cache:'no-store',signal})
-    : await fetch(url,{method:'POST',body,redirect:'manual',signal});
-  if (!response.ok) throw Error('施工清單無回應');
+async function postList(url,params,signal) {
+  const response=await fetch(url,{method:'POST',body:new URLSearchParams(params),redirect:'manual',signal});
+  if (!response.ok) throw Error('施工清單無回應',{cause:response.status});
   const json=await response.json(),rows=typeof json==='string'?JSON.parse(json):json;
   if (!Array.isArray(rows)) throw Error('施工清單格式錯誤');
   return rows;
@@ -291,19 +288,15 @@ async function keelungBulletins(signal) {
 }
 
 // 僅重試查詢，空陣列代表查詢成功。保留整批的逾時上限。
+// 基隆主機約半數連線完全沒有回應，接通時不到一秒，因此縮短等待並重新連線。
+// 526 是憑證驗證失敗（2026-12-22 核對，市府未附中繼憑證），重試無效，立即結束。
 async function queryWorks(url,params,signal) {
-  const first=new AbortController();
-  const stop=()=>first.abort();
-  signal.addEventListener('abort',stop,{once:true});
-  const timer=setTimeout(stop,8000);
-  try { return await requestList(url,params,first.signal); }
-  catch (error) {
-    if (signal.aborted) throw error;
-    // 基隆同一公開查詢也接受網址參數。宜蘭只接受表單。
-    return requestList(url,params,signal,params.Mode==='swork');
-  } finally {
-    signal.removeEventListener('abort',stop);
-    clearTimeout(timer);
+  const waits=params.Mode==='swork'?[2000,2000,2000,2000,2000]:[8000,19000];
+  for (const [i,wait] of waits.entries()) {
+    try { return await postList(url,params,AbortSignal.any([signal,AbortSignal.timeout(wait)])); }
+    catch (error) {
+      if (signal.aborted || error.cause===526 || i===waits.length-1) throw error;
+    }
   }
 }
 
