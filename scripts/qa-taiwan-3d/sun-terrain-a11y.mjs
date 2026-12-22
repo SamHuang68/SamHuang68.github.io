@@ -72,8 +72,21 @@ export default async function run(browser, opts) {
     await page.evaluate(([lon, lat]) => window.__tw3d.map.jumpTo({ center: [lon, lat], zoom: 15.6, bearing: 40, pitch: 62 }), P);
     const raw = await probe();
     ok('5 海底地形模式壞線補平', raw.src === 'dem-raw' && raw.zoom > 15 && raw.spread < 30, JSON.stringify(raw));
+    // 2.31.0：zoom 8–12 縮小圖磚往上竄的假尖峰（原本基隆港 2,567 m、清水斷崖外海 2,587 m、宜蘭平原 1,640 m），真的山頂不能被削低
+    const peaks = await page.evaluate(async () => {
+      const T = window.__tw3d, out = {}, high = async (lon, lat, z) => { let h = -1e5; for (let a = -4; a <= 4; a++) for (let b = -4; b <= 4; b++) h = Math.max(h, await T.elevationAt(lon + a * 0.0004, lat + b * 0.0004, z)); return Math.round(h); };
+      for (const [name, lon, lat] of [['基隆港', 121.7527, 25.1548], ['清水斷崖外海', 121.7647, 24.2975], ['宜蘭平原', 121.7653, 24.7153], ['玉山', 120.9572, 23.47], ['雪山', 121.2315, 24.3834]]) out[name] = await Promise.all([9, 10, 11, 12, 13].map((z) => high(lon, lat, z)));
+      return out;
+    });
+    ok('5 縮小圖磚的假尖峰改回真實高程，真的山頂不受影響', ['基隆港', '清水斷崖外海', '宜蘭平原'].every((k) => peaks[k].every((h) => h < 100)) && peaks['玉山'].slice(2).every((h) => h > 3850) && peaks['雪山'].slice(2).every((h) => h > 3800), JSON.stringify(peaks));
     ok('4–5 無 JS 錯誤', errors.length === 0, errors.slice(0, 3).join(' | '));
     await ctx.close();
+    const alt = await browser.newContext(), q = await alt.newPage();
+    await q.route('**/dem-fix.json*', (r) => r.fulfill({ status: 404, body: '' }));
+    await q.goto(`${BASE}#cam=121,23.7,7,0,0`, { waitUntil: 'load' });
+    await waitFor(q, () => window.__tw3d?.elevationAt, null, 60000);
+    ok('5 更正表讀不到：地形照樣讀得到', await q.evaluate(() => window.__tw3d.elevationAt(120.9572, 23.47, 12)) > 3700);
+    await alt.close();
   }
 
   // 6–8. 百岳日出：算法對照 USNO（2026-11-04 臺北 06:03、高雄 06:05）、玉山卡片、其他卡片不顯示

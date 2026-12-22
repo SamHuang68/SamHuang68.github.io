@@ -359,7 +359,7 @@ body.panel-collapsed .panel-toggle { left: var(--gap); }
 }
 .wx-head { display: flex; gap: 4px; align-items: center; }
 .wx-head .segmented { flex: 1; }
-.wx-head .segmented button { padding-inline: 2px; white-space: nowrap; }
+.wx-head .segmented button, #wxPaneSeg button { padding-inline: 2px; white-space: nowrap; }
 .wx-head .icon-btn { flex: none; }
 .wx p { margin: 5px 6px 0; font-size: 12.5px; line-height: 1.55; color: var(--text-dim); font-variant-numeric: tabular-nums; text-wrap: pretty; }
 .wx #wxText { display: flex; flex-wrap: wrap; gap: 0 14px; }
@@ -371,7 +371,7 @@ body.panel-collapsed .panel-toggle { left: var(--gap); }
 #wxDays button { min-height: 50px; padding: 5px 0 4px; color: var(--text); align-content: center; }
 #wxDays i { width: 62%; height: 4px; border-radius: 2px; background: linear-gradient(90deg, #ffd166 calc(var(--v) * 100%), rgba(126, 200, 255, .32) 0); }
 #wxDays small { font-size: 11px; color: var(--text-dim); }
-/* 日出圖的地點名單 */
+/* 日出圖與日落圖的地點名單；--sun 是當時的標示色 */
 .wx-pick { margin: 6px 6px 0; border-top: 1px solid var(--line); font-size: 12.5px; }
 .wx-pick summary { display: flex; align-items: center; min-height: 32px; cursor: pointer; color: var(--text-dim); list-style: none; }
 .wx-pick summary::-webkit-details-marker { display: none; }
@@ -383,7 +383,9 @@ body.panel-collapsed .panel-toggle { left: var(--gap); }
 #wxPickList div > span { display: flex; flex-wrap: wrap; gap: 0 2px; }
 #wxPickList button { display: inline-flex; align-items: center; gap: 4px; min-height: 30px; padding: 0 7px; border: 0; border-radius: 7px; background: none; color: var(--text); font-size: 12.5px; }
 #wxPickList button:hover { background: rgba(255, 255, 255, .08); }
-#wxPickList i { font-style: normal; color: #ffd88a; font-variant-numeric: tabular-nums; }
+#wxPickList i { font-style: normal; color: var(--sun); font-variant-numeric: tabular-nums; }
+#wxPickList i b { font-weight: 400; }
+#wxPickList i small { margin-right: 5px; padding: 1px 5px; border: 1px solid rgba(94, 194, 230, .45); border-radius: 6px; font-size: 11px; color: #9fdcf5; }
 #wxPickList .wx-ic { width: 15px; height: 15px; }
 /* 寬螢幕放在右側、介紹卡的位置；開著介紹卡時讓給卡片 */
 .wx-pick.side { position: fixed; z-index: 9; top: var(--gap); right: calc(var(--gap) + var(--tools-w) + 12px); width: 268px; margin: 0; padding: 5px 12px 9px;
@@ -458,6 +460,7 @@ body:has(#tWeather[aria-pressed="true"]) #cardNowMap { display: none; }
 .card-metric { margin: 12px 0 0; font-size: 12.5px; color: var(--text-dim); }
 .card-sun { margin: 8px 0 0; font-size: 13px; color: #ffd88a; font-variant-numeric: tabular-nums; }
 .card-dawn { margin: 8px 0 0; font-size: 13px; line-height: 1.55; color: #ffd88a; font-variant-numeric: tabular-nums; }
+.card-dawn.dusk { color: #ffb48a; }
 .card-dawn span { display: flex; flex-wrap: wrap; align-items: center; gap: 0 5px; color: var(--text); }
 .card-dawn small { margin-left: 5px; font-size: 11.5px; color: var(--text-dim); }
 .card-horizon { margin: 4px 0 0; font-size: 12px; color: #9be15d; font-variant-numeric: tabular-nums; }

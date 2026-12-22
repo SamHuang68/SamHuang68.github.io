@@ -1,5 +1,5 @@
-// 替日出地點（導覽點、百岳、署方登山預報點）烘製東側稜線：方位 60–130° 每 1° 一個地形仰角，輸出 dawn.json
-// 子站用它換算「隔著山稜幾點見光」，不必在使用者的裝置上下載地形圖磚。以子站本身的 Terrarium 解碼取高程
+// 替導覽點、百岳、署方登山預報點烘製兩側稜線：東側方位 60–130° 輸出 dawn.json、西側 230–300° 輸出 dusk.json，每 1° 一個地形仰角
+// 子站用它換算「隔著山稜幾點見光、幾點隱入山後」，不必在使用者的裝置上下載地形圖磚。以子站本身的 Terrarium 解碼取高程
 // 用法：node taiwan-3d-map/tools/bake-dawn.mjs [--out=<目錄>] [--playwright=<playwright 套件目錄>] [--port=4192]
 // 導覽點座標或海拔改了、百岳名單或署方預報點有變動時重跑；沒有對應資料的地點，子站會退回即時計算
 import fs from 'node:fs';
@@ -10,7 +10,8 @@ import { forecast } from '../../scripts/路況服務.mjs';
 import { SPOTS } from '../data.js';
 import { OUT, ROOT, args, readJson, writeJson } from './lib.mjs';
 
-const FROM = 60, TO = 130; // 全年日出方位 64–117°，日出後一小時內不超過 126°
+// 全年日出方位 64–117°、日出後一小時內不超過 126°；日落對稱
+const SIDES = [{ file: 'dawn.json', side: '東', from: 60, to: 130 }, { file: 'dusk.json', side: '西', from: 230, to: 300 }];
 const spec = args.playwright || process.env.PLAYWRIGHT_MODULE || 'playwright';
 const { chromium } = await import(fs.existsSync(spec) ? pathToFileURL(path.join(spec, 'index.mjs')).href : spec);
 const port = Number(args.port || 4192);
@@ -25,7 +26,7 @@ const points = [
 ].sort((a, b) => a.lat - b.lat);
 
 const key = (p) => `${p.lon.toFixed(4)},${p.lat.toFixed(4)}`;
-const bake = (page, part) => page.evaluate(async ({ part, FROM, TO }) => {
+const bake = (page, part) => page.evaluate(async ({ part, SIDES }) => {
   const RAD = Math.PI / 180, R2 = 2 * 7323; // 等效地球半徑（含折射），同 app.js 的 R_EFF_KM
   // 取樣距離：近處每 35 m、最遠到 260 km，間距與所用圖磚的一格相當
   const D = [];
@@ -51,20 +52,27 @@ const bake = (page, part) => page.evaluate(async ({ part, FROM, TO }) => {
     const spots = near.map(([x, y]) => place(x, y, 12));
     await need(spots.map((s) => s.key));
     spots.forEach((s, i) => { const e = at(s); if (e > top) { top = e; [lon, lat] = near[i]; } });
-    const eye = Math.max(0, p.h, top) + 1.8, row = [Math.round(p.snap ? Math.max(0, top) : p.h)];
-    const rays = [];
-    for (let az = FROM; az <= TO; az++) rays.push(D.map((d) => place(...move(lon, lat, az, d), zoom(d))));
-    await need(rays.flat().map((s) => s.key));
-    for (const ray of rays) {
-      let a = -90;
-      ray.forEach((s, i) => { a = Math.max(a, Math.atan2(Math.max(0, at(s)) - eye - (D[i] * D[i] * 1000) / R2, D[i] * 1000) / RAD); });
-      row.push(Math.round(a * 10));
+    const eye = Math.max(0, p.h, top) + 1.8, h = Math.round(p.snap ? Math.max(0, top) : p.h);
+    // 海平線：看出去最高的就是海平面、海平線前後（z10 有水深）都是海。海平線超過 80 km（眼高約 435 m 以上）多半隱在霞霧裡，不算
+    const rim = Math.sqrt((eye * R2) / 1000), dip = Math.atan2(-2 * eye, rim * 1000) / RAD, water = rim <= 80 ? [0.6, 0.8, 1, 1.2].map((k) => k * rim) : [];
+    const sides = [];
+    for (const { from, to } of SIDES) {
+      const rays = [], seas = [], row = [h], sea = [];
+      for (let az = from; az <= to; az++) { rays.push(D.map((d) => place(...move(lon, lat, az, d), zoom(d)))); seas.push(water.map((d) => place(...move(lon, lat, az, d), 10))); }
+      await need([...rays, ...seas].flat().map((s) => s.key));
+      rays.forEach((ray, n) => {
+        let a = -90;
+        ray.forEach((s, i) => { a = Math.max(a, Math.atan2(Math.max(0, at(s)) - eye - (D[i] * D[i] * 1000) / R2, D[i] * 1000) / RAD); });
+        row.push(Math.round(a * 10));
+        if (water.length && a <= dip + 0.03 && seas[n].every((s) => at(s) < -0.5)) { if (sea.at(-1) === from + n - 1) sea[sea.length - 1]++; else sea.push(from + n, from + n); }
+      });
+      sides.push([row, sea]);
     }
-    res.push([`${p.lon.toFixed(4)},${p.lat.toFixed(4)}`, row]);
+    res.push([`${p.lon.toFixed(4)},${p.lat.toFixed(4)}`, sides]);
     while (tiles.size > 400) tiles.delete(tiles.keys().next().value);
   }
   return res;
-}, { part, FROM, TO });
+}, { part, SIDES });
 
 const server = spawn(process.execPath, ['scripts/serve-local.mjs'], { cwd: ROOT, env: { ...process.env, PORT: String(port) }, stdio: ['ignore', 'pipe', 'inherit'] });
 let browser = null;
@@ -86,10 +94,15 @@ try {
   };
   const third = Math.ceil(jobs.length / 3);
   await Promise.all([0, 1, 2].map((n) => lane(jobs.slice(n * third, (n + 1) * third))));
-  const out = Object.fromEntries(points.map((p) => key(p)).map((k) => [k, found.get(k)]));
-  if (Object.values(out).some((v) => v?.length !== TO - FROM + 2 || !v.every(Number.isFinite))) throw new Error('有地點的稜線不完整，不寫檔');
-  const size = writeJson(path.join(OUT, 'dawn.json'), { source: 'Terrarium 高程（AWS Terrain Tiles），z12–z9，向東取樣到 260 km', baked: new Date(Date.now() + 288e5).toISOString().slice(0, 10), note: '鍵是「經度,緯度」；值是 [海拔 m, 方位 60°, 61° … 130° 的地形仰角（0.1°）]', from: FROM, points: out });
-  console.log(`dawn.json ${Object.keys(out).length} 處、${size} bytes、${((Date.now() - t0) / 1000).toFixed(0)} s`);
+  const keys = [...new Set(points.map(key))];
+  if (keys.some((k) => SIDES.some(({ from, to }, n) => { const v = found.get(k)?.[n][0]; return v?.length !== to - from + 2 || !v.every(Number.isFinite); }))) throw new Error('有地點的稜線不完整，不寫檔');
+  SIDES.forEach(({ file, side, from, to }, n) => {
+    const size = writeJson(path.join(OUT, file), { source: `Terrarium 高程（AWS Terrain Tiles），z12–z9，向${side}取樣到 260 km`, baked: new Date(Date.now() + 288e5).toISOString().slice(0, 10),
+      note: `鍵是「經度,緯度」；points 的值是 [海拔 m, 方位 ${from}° … ${to}° 的地形仰角（0.1°）]；sea 的值是看得到海平線的方位範圍 [起, 迄, 起, 迄 …]`,
+      from, points: Object.fromEntries(keys.map((k) => [k, found.get(k)[n][0]])), sea: Object.fromEntries(keys.map((k) => [k, found.get(k)[n][1]]).filter(([, v]) => v.length)) });
+    console.log(`${file} ${keys.length} 處、${size} bytes`);
+  });
+  console.log(`${((Date.now() - t0) / 1000).toFixed(0)} s`);
 } finally {
   await browser?.close();
   server.kill();

@@ -5,7 +5,7 @@
 // 地震目錄（USGS ComCat 快照＋即時補抓）與 PB2002 板塊邊界放在 quakes.json，開啟圖層時才載入。
 // 旅遊專項（自行車環島、步道、百岳、GPX、飛覽）的程式在 travel.js，資料在三份 JSON，都在第一次用到時才載入。
 import * as maplibregl from 'https://cdn.jsdelivr.net/npm/maplibre-gl@6.14.0/dist/maplibre-gl.mjs';
-import { SPOTS, TOURS } from './data.js?v=2.30.0';
+import { SPOTS, TOURS } from './data.js?v=2.31.0';
 
 // ---------------------------------------------------------------- 常數
 const TERRARIUM = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png';
@@ -193,17 +193,22 @@ function despike(d, S) {
 }
 const demFixes = new Map(); // 除錯用：修正過的圖磚與像素數
 
+// 往上竄的壞值只出現在 zoom 8–12 的縮小圖磚：基隆港、清水斷崖外海、宜蘭與雲林沿海等處冒出數百到 2,587 m 的假尖峰，zoom 13 起沒有。
+// dem-fix.json 是逐格對照 zoom 13 真值的更正表（tools/scan-dem.mjs）：高過該處真實最高點 40 m 以上的格子改成真實高程。
+// 讀不到時照原樣顯示，不擋住地形
+const demFixTable = fetch('./dem-fix.json?v=2.31.0', { signal: AbortSignal.timeout(8000) }).then((r) => { if (!r.ok) throw Error(`dem-fix.json ${r.status}`); return r.json(); }).then((d) => d.tiles, (err) => { console.warn('[dem-fix]', err); return {}; });
+
 async function fetchTerrarium(z, x, y, signal) {
   const bmp = await createImageBitmap(await fetchDemBlob(z, x, y, signal), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
   const canvas = decodeCanvas(bmp.width, bmp.height);
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   ctx.drawImage(bmp, 0, 0);
   bmp.close?.();
-  const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
-  if (z >= SPIKE_MIN_Z) {
-    const n = despike(img.data, img.width);
-    if (n) demFixes.set(`${z}/${x}/${y}`, n);
-  }
+  const img = ctx.getImageData(0, 0, canvas.width, canvas.height), key = `${z}/${x}/${y}`;
+  const table = z >= 8 && z <= 12 ? (await demFixTable)[key] : null;
+  for (let i = 0; i < (table?.length || 0); i += 2) encodeTerrarium(img.data, table[i] * 4, table[i + 1]);
+  const n = (table?.length || 0) / 2 + (z >= SPIKE_MIN_Z ? despike(img.data, img.width) : 0);
+  if (n) demFixes.set(key, n);
   return { canvas, ctx, img };
 }
 
@@ -356,22 +361,24 @@ function sunPosition(date, lat = SUN_SITE.lat, lon = SUN_SITE.lon) {
 // 山頂的下一次日出：太陽上緣碰到海平面地平線的時刻與方位。大氣折射加日面半徑取 0.833°；
 // 山高讓地平線再往下沉約 1.76′·√h（含地面折射），玉山約 1.8°，比平地早約 8 分鐘。
 // 只算到海平面地平線，東方有更高的山稜擋住時實際會晚一些。
-function nextSunrise(lat, lon, h, now = new Date()) {
+function sunEvent(lat, lon, h, now, set) {
   const h0 = -0.833 - (1.76 / 60) * Math.sqrt(Math.max(0, h));
   const tw = new Date(now.getTime() + 8 * 3600e3);
   let t;
   for (let day = 0; day < 2; day++) {
     const mid = Date.UTC(tw.getUTCFullYear(), tw.getUTCMonth(), tw.getUTCDate() + day) - 8 * 3600e3; // 台灣時間午夜
-    let a = mid + 3 * 3600e3, b = mid + 9 * 3600e3;
+    let a = mid + (set ? 15 : 3) * 3600e3, b = a + 6 * 3600e3;
     for (let i = 0; i < 24; i++) {
       const m = (a + b) / 2;
-      if (sunPosition(new Date(m), lat, lon).altitude < h0) a = m; else b = m;
+      if ((sunPosition(new Date(m), lat, lon).altitude < h0) !== set) a = m; else b = m;
     }
     t = { date: new Date(b), tomorrow: day === 1 };
     if (b > now.getTime()) break;
   }
   return { ...t, azimuth: sunPosition(t.date, lat, lon).azimuth };
 }
+function nextSunrise(lat, lon, h, now = new Date()) { return sunEvent(lat, lon, h, now, false); }
+function nextSunset(lat, lon, h, now = new Date()) { return sunEvent(lat, lon, h, now, true); } // 山高反而讓日落變晚
 
 function sunDate() {
   const now = new Date();
@@ -2113,19 +2120,21 @@ async function ridgeAngle(lon, lat, hObs, az) {
   const e = await Promise.all(RIDGE_KM.map((d) => elevationAt(...offsetKm([lon, lat], az, d), d < 5 ? 12 : d < 16 ? 11 : 10)));
   return Math.max(...RIDGE_KM.map((d, i) => Math.atan2(Math.max(0, e[i]) - hObs - (d * d * 1000) / (2 * R_EFF_KM), d * 1000) / RAD));
 }
-// 導覽點、百岳與登山預報點的東側稜線已用細密取樣算到 260 km，存在 dawn.json（tools/bake-dawn.mjs）。
+// 導覽點、百岳與登山預報點兩側的稜線已用細密取樣算到 260 km，東側存在 dawn.json、西側存在 dusk.json（tools/bake-dawn.mjs）。
 // 中央山脈在 100 km 外仍高出海平線 1° 以上，澎湖與西部沿海的日出會因此晚幾分鐘；檔案讀不到、沒有這個地點或方位在範圍外時，才即時取地形（到 70 km）
-let dawnFile = null;
-const dawnRidges = () => dawnFile ||= fetch('./dawn.json?v=2.30.0', { signal: AbortSignal.timeout(12000) }).then((r) => { if (!r.ok) throw Error(`dawn.json ${r.status}`); return r.json(); })
-  .catch((err) => { console.warn('[dawn]', err); dawnFile = null; return null; });
-async function dawnSite(lon, lat) {
-  const file = await dawnRidges(), row = file?.points[`${lon.toFixed(4)},${lat.toFixed(4)}`];
-  return row ? { h: row[0], ridge: (az) => (az >= file.from && row[az - file.from + 1] !== undefined ? row[az - file.from + 1] / 10 : undefined) } : null;
+const ridgeFiles = {};
+const ridgeFile = (side) => ridgeFiles[side] ||= fetch(`./${side}.json?v=2.31.0`, { signal: AbortSignal.timeout(12000) }).then((r) => { if (!r.ok) throw Error(`${side}.json ${r.status}`); return r.json(); })
+  .catch((err) => { console.warn('[ridge]', err); ridgeFiles[side] = null; return null; });
+// ocean：這個方位看出去是海平線
+async function ridgeSite(lon, lat, side = 'dawn') {
+  const file = await ridgeFile(side), key = `${lon.toFixed(4)},${lat.toFixed(4)}`, row = file?.points[key], sea = file?.sea?.[key] || [];
+  return row ? { h: row[0], ridge: (az) => (az >= file.from && row[az - file.from + 1] !== undefined ? row[az - file.from + 1] / 10 : undefined),
+    ocean: (az) => sea.some((from, i) => i % 2 === 0 && az >= from && az <= sea[i + 1]) } : null;
 }
 // 從 start 起一分鐘一步（step 為 1 往後、−1 往回），找太陽上緣高過它所在方位地形的第一個時刻；limit 分鐘內都被擋住時 date 為 null。
 // 太陽越升越偏南，一小時可以移 10° 以上，所以每一步都看當時方位的稜線，不能只看日出方位
 async function litFrom(lat, lon, h, start, step, limit) {
-  const h0 = -0.833 - (1.76 / 60) * Math.sqrt(Math.max(0, h)), memo = new Map(), site = await dawnSite(lon, lat);
+  const h0 = -0.833 - (1.76 / 60) * Math.sqrt(Math.max(0, h)), memo = new Map(), site = await ridgeSite(lon, lat, step > 0 ? 'dawn' : 'dusk');
   let eye = null;
   const live = async (az) => ridgeAngle(lon, lat, await (eye ||= elevationAt(lon, lat, 12).then((e) => Math.max(0, h, e) + 1.8)), az);
   const at = (az) => { if (!memo.has(az)) memo.set(az, site?.ridge(az) ?? live(az)); return memo.get(az); };
@@ -2133,14 +2142,19 @@ async function litFrom(lat, lon, h, start, step, limit) {
     const date = new Date(+start + step * i * 60000), { azimuth, altitude } = sunPosition(date, lat, lon);
     if (altitude < h0 - 0.01) continue;
     const a = Math.floor(azimuth), f = azimuth - a, [r0, r1] = await Promise.all([at(a), at(a + 1)]), angle = r0 * (1 - f) + r1 * f;
-    if (sunTop(altitude) >= angle) return { date, delayMin: i, angle };
+    if (sunTop(altitude) >= angle) return { date, delayMin: i, angle, ocean: !!site?.ocean(azimuth) };
   }
-  return { date: null, delayMin: null, angle: null };
+  return { date: null, delayMin: null, angle: null, ocean: false };
 }
 // 下一次日出（海平面地平線）與東側山稜後面第一次見到太陽的時刻；日出後 limit 分鐘內都被擋住時 date 為 null
 async function dawnLight(lat, lon, h, now = new Date(), limit = 360) {
   const sea = nextSunrise(lat, lon, h, now);
   return { sea, ...await litFrom(lat, lon, h, sea.date, 1, limit) };
+}
+// 下一次日落與最後一次見到太陽、隨後隱入西側山稜的時刻；delayMin 是比日落早幾分鐘
+async function duskLight(lat, lon, h, now = new Date(), limit = 360) {
+  const sea = nextSunset(lat, lon, h, now);
+  return { sea, ...await litFrom(lat, lon, h, sea.date, -1, limit) };
 }
 async function computeHorizonSunrise(lat, lon, h, now = new Date()) {
   const east = await dawnLight(lat, lon, h, now), tw = new Date(east.sea.date.getTime() + 8 * 3600e3);
@@ -2938,7 +2952,7 @@ const travelEarlyClicks = [];
 function useTravel() {
   if (!travelImport) {
     travelTries++;
-    travelImport = import(`./travel.js?v=2.30.0${travelTries > 1 ? `&retry=${travelTries}` : ''}`).then((m) => {
+    travelImport = import(`./travel.js?v=2.31.0${travelTries > 1 ? `&retry=${travelTries}` : ''}`).then((m) => {
       m.init({ maplibregl, map, $, travel, ride, profile, beacon, cardEl, esc, pathIndex, clamp, fmtInt, isMobile, withTimeout,
         mapReady, viewPadding, relayout, distanceKm, bearingTo, compassWord, nextSunrise, computeHorizonSunrise, alpinePhysics, renderAlpineAtmoHtml, renderPathGradeHtml, renderCardNow, clearSpot, closeCard, setPlayIcon, stopTour, stopOrbit,
         stopQuakes, closeProfile, profileForSpot, showPathProfile, setSheet, toast, announceCard, announce, GRADE_STOPS, DIF_COLORS, EMPTY });
@@ -2958,9 +2972,9 @@ let WX = null, wxImport = null, wxTries = 0;
 function useWeather() {
   if (!wxImport) {
     wxTries++;
-    wxImport = import(`./即時天氣.js?v=2.30.0${wxTries > 1 ? `&retry=${wxTries}` : ''}`).then(async (m) => {
+    wxImport = import(`./即時天氣.js?v=2.31.0${wxTries > 1 ? `&retry=${wxTries}` : ''}`).then(async (m) => {
       await mapReady;
-      m.init({ maplibregl, map, $, esc, fmtInt, isMobile, distanceKm, compassWord, elevationAt, demTile, nextSunrise, dawnLight, dawnSite, SPOTS, FEATURED, relayout: settleLayout, selectSpot: (id) => { stopTour(); selectSpot(byId.get(id)); } });
+      m.init({ maplibregl, map, $, esc, fmtInt, isMobile, distanceKm, compassWord, elevationAt, demTile, nextSunrise, nextSunset, dawnLight, duskLight, ridgeSite, SPOTS, FEATURED, relayout: settleLayout, selectSpot: (id) => { stopTour(); selectSpot(byId.get(id)); } });
       WX = m;
       return m;
     });
@@ -2969,7 +2983,7 @@ function useWeather() {
   return wxImport;
 }
 
-// mode：temp、radar、rain、wind、days（預報）、dawn（日出），其他值為關閉
+// mode：temp、radar、rain、wind、days（預報）、dawn（日出）、dusk（日落），其他值為關閉
 let wxWant = null;
 function setWeather(mode) {
   wxWant = mode || null;
@@ -2989,7 +3003,7 @@ function renderCardNow(at) {
   const el = $('cardNow'), token = ++nowToken;
   el.hidden = !at;
   $('cardWeek').hidden = true;
-  $('cardDawn').hidden = true;
+  $('cardDawn').hidden = $('cardDusk').hidden = true;
   if (!at) return;
   el.textContent = '此刻天氣讀取中…';
   useWeather().then((m) => m.cardWeather(...at)).then((html) => { if (token === nowToken) el.innerHTML = html; }, (err) => {
@@ -3009,11 +3023,15 @@ function renderCardNow(at) {
     $('cardWeekBody').replaceChildren();
     $('cardWeek').hidden = false;
   });
-  useWeather().then((m) => m.cardDawn(...at)).then((html) => {
-    if (token !== nowToken || !html) return;
-    $('cardDawn').innerHTML = html;
-    $('cardDawn').hidden = false;
-  }, (err) => console.warn('[weather]', err));
+  // 日落圖開著時日落排在前面，手機的卡片不必往下捲就看得到
+  $('cardDawn')[WX?.mode() === 'dusk' ? 'before' : 'after']($('cardDusk'));
+  for (const [side, id] of [['dawn', 'cardDawn'], ['dusk', 'cardDusk']]) {
+    useWeather().then((m) => m.cardSunTime(side, ...at)).then((html) => {
+      if (token !== nowToken || !html) return;
+      $(id).innerHTML = html;
+      $(id).hidden = false;
+    }, (err) => console.warn('[weather]', err));
+  }
 }
 
 // ---------------------------------------------------------------- 海嘯走時模擬（程式在 tsunami.js，第一次用到時才載入）
@@ -3775,7 +3793,7 @@ $('deviceStart').onclick=async()=>{
       if (!first || point.time-first.time>20000) {first=point;return;}
       if (point.time-first.time<4000) return;
       try {
-        const api=await import('./即時交通.js?v=2.30.0');
+        const api=await import('./即時交通.js?v=2.31.0');
         if (run!==deviceRun) return;
         const base={local:{reports:[]},speeds:new Map()};
         const measured=api.withDeviceSpeed(base,first,point);
@@ -3858,7 +3876,7 @@ function updateLiveMap() {
 }
 
 async function queryTraffic(ids,sort,force,token) {
-  const api=await import('./即時交通.js?v=2.30.0');
+  const api=await import('./即時交通.js?v=2.31.0');
   let live=await api.traffic(force,ids.map(id=>tripPoint(byId.get(id))));
   if (token!==requestId) return;
   if (samplePair) {
@@ -4760,4 +4778,4 @@ mapReady.then(() => {
 addEventListener('hashchange', () => applyHash());
 
 // 方便除錯：在 console 存取 map
-window.__tw3d = { map, state, tour, quake, profile, rain, tsu, useTsunami, vs, useViewshed, sm, useSunshade, bs, useBasin, useWeather, travel, ride, SPOTS, TOURS, elevationAt, demTile, sunPosition, nextSunrise, dawnLight, computeHorizonSunrise, computeSolarEnvelope, computeSeismogenicMetrics, alpinePhysics, analyzePathGrades, computeLineOfSight, openSkyline, traceRaindrop, importGpxText, demFixes, demGrid, announce };
+window.__tw3d = { map, state, tour, quake, profile, rain, tsu, useTsunami, vs, useViewshed, sm, useSunshade, bs, useBasin, useWeather, travel, ride, SPOTS, TOURS, elevationAt, demTile, sunPosition, nextSunrise, nextSunset, dawnLight, duskLight, computeHorizonSunrise, computeSolarEnvelope, computeSeismogenicMetrics, alpinePhysics, analyzePathGrades, computeLineOfSight, openSkyline, traceRaindrop, importGpxText, demFixes, demGrid, announce };
