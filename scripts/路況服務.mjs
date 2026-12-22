@@ -47,7 +47,13 @@ const feeds = new Map([
   ['/pingtung-permits', ['https://e-road.pthg.gov.tw/openDataService.aspx', 900, '屏東縣道路挖掘施工資訊']],
   ['/weather', [weatherData+'Observation/O-A0001-001.json', 300, '']],
   ['/rain', [weatherData+'Observation/O-A0002-001.json', 300, '']],
+  ['/mountains', [weatherData+'Forecast/F-B0053-031.json', 1800, '']],
 ]);
+// 鄉鎮預報每縣市兩檔，編號依署方順序：未來三天逐 3 小時（001、005…085）與一週逐 12 小時（003、007…087）
+for (let n=1;n<=85;n+=4) for (const [kind,k] of [['hours',n],['week',n+2]]) {
+  const id=String(k).padStart(3,'0');
+  feeds.set(`/${kind}-${id}`,[`${weatherData}Forecast/F-D0047-${id}.json`,1800,'']);
+}
 
 // 中央氣象署測站檔瘦身。負的缺值代碼（-99、-990）一律改成 null，不當成觀測值。
 const seconds=t=>Math.floor(Date.parse(t)/1000);
@@ -101,6 +107,32 @@ export async function currentWeather(signal) {
   let warnings=null;
   try { warnings=countyWarnings(alerts.value.location); } catch { /* 保留 null，表示未取得 */ }
   return {rows,warnings};
+}
+
+// 預報每點：[地名, 經度, 緯度, 時段]；時段為 [開始秒, 結束秒, 低溫, 高溫, 降雨機率, 天氣, 蒲福風級]。
+// 三種預報檔（登山逐日、鄉鎮逐 3 小時、鄉鎮逐 12 小時）共用。署方只給前三天的降雨機率，其後為「-」，保留 null。
+export function forecastPoints(dataset) {
+  return [].concat(dataset.Locations).flatMap(g=>g.Location).map(l=>{
+    const by=Object.fromEntries(l.WeatherElement.map(e=>[e.ElementName.replace(/^\d+小時/,''),e.Time]));
+    const pick=(name,key,from,to)=>(by[name]||[]).filter(t=>{ const s=seconds(t.StartTime||t.DataTime); return s>=from && s<to; })
+      .map(t=>[].concat(t.ElementValue)[0][key]);
+    const slots=by['天氣現象'].map(t=>{
+      const from=seconds(t.StartTime),to=seconds(t.EndTime);
+      const temps=[...pick('溫度','Temperature',from,to),...pick('最低溫度','MinTemperature',from,to),...pick('最高溫度','MaxTemperature',from,to)].map(v=>reading(v,-30)).filter(v=>v!==null);
+      const wind=pick('風速','BeaufortScale',from,to).map(v=>Number(/\d+(?=\D*$)/.exec(v)?.[0])).filter(Number.isFinite);
+      return [from,to,temps.length?Math.min(...temps):null,temps.length?Math.max(...temps):null,
+        reading(pick('降雨機率','ProbabilityOfPrecipitation',from,to)[0]?.trim()||null),[].concat(t.ElementValue)[0].Weather,wind.length?Math.max(...wind):null];
+    });
+    return [l.LocationName,+(+l.Longitude).toFixed(4),+(+l.Latitude).toFixed(4),slots];
+  });
+}
+
+export async function forecast(path,signal) {
+  const r=await fetch(feeds.get(path)[0],{signal});
+  if (!r.ok) throw Error('預報無回應');
+  const dataset=(await r.json()).cwaopendata.Dataset,rows=forecastPoints(dataset);
+  if (!rows.length) throw Error('沒有可用預報');
+  return {issued:seconds(dataset.DatasetInfo.Update),rows};
 }
 
 export async function currentRain(signal) {
@@ -474,8 +506,8 @@ async function load(path,feed) {
       const data=await publicWorks(path,source,controller.signal);
       return {body:JSON.stringify(data),type:'application/json',ttl,at:Date.now()};
     }
-    if (path==='/weather' || path==='/rain') {
-      const data=await (path==='/weather'?currentWeather:currentRain)(controller.signal);
+    if (source.startsWith(weatherData)) {
+      const data=await (path==='/weather'?currentWeather(controller.signal):path==='/rain'?currentRain(controller.signal):forecast(path,controller.signal));
       return {body:JSON.stringify(data),type:'application/json',ttl,at:Date.now()};
     }
     if (path==='/events-1968') {

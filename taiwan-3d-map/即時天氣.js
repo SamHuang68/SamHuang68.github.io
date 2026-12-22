@@ -1,4 +1,4 @@
-// 此刻天氣：雷達回波、測站氣溫、雨量與風貼在 3D 地形上，介紹卡顯示最近測站的現況。
+// 天氣：雷達回波、測站氣溫、雨量與風貼在 3D 地形上；介紹卡顯示最近測站的現況與一週預報；行程顯示各站抵達時的預報。
 // app.js 第一次用到時才以 import() 載入。資料是中央氣象署開放資料（AWS 公開資料集 cwaopendata，免金鑰、允許跨來源讀取）。
 // 兩份測站檔合計約 2 MB，先取交通服務瘦身後的 /weather、/rain（各約 27 KB）；服務失聯時在瀏覽器用同一個函式直接讀署方檔案。
 const CWA = 'https://cwaopendata.s3.ap-northeast-1.amazonaws.com/';
@@ -37,6 +37,7 @@ const windText = (dir, ws) => (ws < 0.3 ? '靜風' : `${dir === null ? '風' : `
 export function init(api) {
   C = api;
   ({ map, $ } = api);
+  bindTrip();
   document.addEventListener('visibilitychange', () => { if (!document.hidden && S.mode) refresh(); });
 }
 
@@ -47,6 +48,9 @@ const T = 6, RH = 7, DIR = 8, WS = 9, GUST = 10, SKY = 11, DAY = 12, HI = 13, LO
 const TODAY = 6, M10 = 7, H1 = 8, H3 = 9, H24 = 10;
 const store = {};
 
+// 預報檔的有效期較長；最後時段還沒過就能沿用
+const isForecast = (kind) => !['weather', 'rain'].includes(kind);
+
 async function read(kind) {
   let data;
   try {
@@ -54,9 +58,11 @@ async function read(kind) {
     if (!r.ok) throw Error('天氣服務沒有回應');
     data = await r.json();
   } catch {
-    const m = await import('../scripts/路況服務.mjs?v=2.25.0');
-    data = await m[kind === 'weather' ? 'currentWeather' : 'currentRain'](AbortSignal.timeout(20000));
+    const m = await import('../scripts/路況服務.mjs?v=2.26.0');
+    const signal = AbortSignal.timeout(20000);
+    data = await (isForecast(kind) ? m.forecast(`/${kind}`, signal) : m[kind === 'weather' ? 'currentWeather' : 'currentRain'](signal));
   }
+  if (isForecast(kind)) return data;
   const now = Date.now() / 1000;
   data.rows = data.rows.filter((r) => now - r[AT] < MAX_AGE && r[AT] - now < 900);
   if (!data.rows.length) throw Error('沒有三小時內的觀測');
@@ -66,10 +72,10 @@ async function read(kind) {
 // 5 分鐘內共用同一份。更新失敗時沿用仍在時限內的上一份，並標示
 function load(kind) {
   const c = store[kind] ||= {};
-  if (c.data && Date.now() - c.tried < REFRESH - 5000) return Promise.resolve(c.data);
+  if (c.data && Date.now() - c.tried < (isForecast(kind) ? 6 : 1) * REFRESH - 5000) return Promise.resolve(c.data);
   return c.pending ||= read(kind).then((d) => { c.data = d; c.failed = false; return d; }, (err) => {
     const now = Date.now() / 1000;
-    const rows = c.data?.rows.filter((r) => now - r[AT] < MAX_AGE);
+    const rows = c.data?.rows.filter((r) => (isForecast(kind) ? r[3].at(-1)[1] > now : now - r[AT] < MAX_AGE));
     if (!rows?.length) { c.data = null; throw err; }
     c.failed = true;
     return (c.data = { ...c.data, rows });
@@ -296,7 +302,8 @@ export function mapClick(box) {
 // ---------------------------------------------------------------- 介紹卡的此刻天氣
 // 高山上水平近、高度差大的站不具代表性：海拔差 60 m 當作 1 km 計，選總距離最小的站，水平 30 km 以內才用。
 // 只有氣溫、沒有風的站多算 3 km，附近有讀數完整的站就用那一站
-export async function cardWeather(lon, lat, elev) {
+// place：{ town: 縣市鄉鎮 }（導覽點）或 { peak: true, admin: [縣市…] }（百岳），警特報依所在縣市，不依測站
+export async function cardWeather(lon, lat, elev, place = {}) {
   const data = await load('weather'), h = Math.max(0, elev);
   let pick = null, cost = Infinity;
   for (const r of data.rows) {
@@ -305,12 +312,166 @@ export async function cardWeather(lon, lat, elev) {
     if (d <= 30 && k < cost) { cost = k; pick = { r, d }; }
   }
   if (!pick) return '<span>此刻天氣：30 公里內沒有測站。</span>';
-  const { r, d } = pick, dz = h - r[ALT], county = r[PLACE].slice(0, 3);
+  const { r, d } = pick, dz = h - r[ALT], counties = place.admin || [(place.town || r[PLACE]).slice(0, 3)];
   const est = Math.abs(dz) >= 300 ? `換算到 ${C.fmtInt(h)} m 約 <b>${num(r[T] - dz * 0.006, 0)}°C</b>（每 100 m 以 0.6°C 估）` : '';
-  const warn = active(data.warnings).filter((w) => w[0] === county);
+  const warn = active(data.warnings).filter((w) => counties.includes(w[0]));
   return `<span>此刻 <b>${num(r[T])}°C</b>${r[SKY] ? ` ${C.esc(r[SKY])}` : ''}${r[WS] !== null ? ` · ${windText(r[DIR], r[WS])}` : ''}${r[DAY] !== null ? ` · 今日雨量\u00a0${r[DAY] ? num(r[DAY]) : 0}\u00a0mm` : ''}</span>`
     + (est ? `<span>${est}</span>` : '')
     + `<small>${C.esc(r[NAME])}站 ${C.fmtInt(r[ALT])} m · 距 ${d < 10 ? d.toFixed(1) : Math.round(d)} km · ${hm(r[AT])} 觀測${store.weather.failed ? '（更新失敗，沿用上一份）' : ''}</small><button type="button" class="linklike" id="cardNowMap">看全臺天氣</button>`
-    + warn.map(([, name, end]) => `<em>${C.esc(county)} ${C.esc(name)}${end ? `，至 ${hm(end)}` : ''}</em>`).join('')
+    + warn.map(([county, name, end]) => `<em>${C.esc(county)} ${C.esc(name)}${end ? `，至 ${hm(end)}` : ''}</em>`).join('')
     + (data.warnings === null ? '<small>警特報暫時讀不到</small>' : '');
+}
+
+// ---------------------------------------------------------------- 預報
+// 署方鄉鎮預報檔的縣市順序；第 n 個縣市的三天檔是 4n+1 號，一週檔是 4n+3 號
+const COUNTIES = ['宜蘭縣', '桃園市', '新竹縣', '苗栗縣', '彰化縣', '南投縣', '雲林縣', '嘉義縣', '屏東縣', '臺東縣', '花蓮縣', '澎湖縣', '基隆市', '新竹市', '嘉義市', '臺北市', '高雄市', '新北市', '臺中市', '臺南市', '連江縣', '金門縣'];
+// 時段欄位
+const FROM = 0, TO = 1, LOW = 2, HIGH = 3, POP = 4, TEXT = 5, BF = 6;
+const DAY_S = 86400, TPE = 28800; // 臺灣時間的日界
+const dayOf = (sec) => Math.floor((sec + TPE) / DAY_S);
+const dayParts = new Intl.DateTimeFormat('zh-TW', { timeZone: 'Asia/Taipei', month: 'numeric', day: 'numeric', weekday: 'narrow' });
+function dayName(day) {
+  const p = Object.fromEntries(dayParts.formatToParts((day * DAY_S - TPE + 43200) * 1000).map((x) => [x.type, x.value]));
+  return { week: `週${p.weekday}`, date: `${p.month}/${p.day}` };
+}
+const relDay = (day) => ['今天', '明天'][day - dayOf(Date.now() / 1000)] || dayName(day).week;
+
+const SKY_ICON = [[/雪/, 'snow'], [/雷/, 'storm'], [/雨/, 'rain'], [/霧/, 'fog'], [/晴.*雲|雲.*晴/, 'part'], [/晴/, 'sun']];
+const skyKind = (t) => SKY_ICON.find(([re]) => re.test(t))?.[1] || 'cloud';
+const skyIcon = (t) => `<svg class="ic wx-ic wx-${skyKind(t)}" aria-hidden="true"><use href="#i-wx-${skyKind(t)}"/></svg>`;
+const range = (lo, hi) => (lo === null ? '—' : lo === hi ? `${num(lo, 0)}°C` : `${num(lo, 0)}–${num(hi, 0)}°C`);
+const rainText = (p) => (p === null ? '—' : `${p}%`);
+
+// 一個地點用哪一份預報：百岳與高山導覽點取 3 km 內的登山預報點；其餘取所在鄉鎮。
+// 山區鄉鎮很大（武陵農場離和平區預報點 47 km），鄉鎮點超過 15 km 而 8 km 內有登山預報點時改用後者。
+// 預報點與地點海拔差 300 m 以上時以每 100 m 0.6°C 換算（與「此刻」同一算法）
+async function forecastPoint({ lon, lat, elev, town, peak }) {
+  const away = (x) => C.distanceKm([lon, lat], [x[1], x[2]]);
+  const convert = async (x) => {
+    const z = Math.max(0, await C.elevationAt(x[1], x[2], 11)), dz = elev - z;
+    return Math.abs(dz) < 300 ? { shift: 0, text: '' } : { shift: -dz * 0.006, text: `，氣溫由海拔 ${C.fmtInt(z)} m 換算到 ${C.fmtInt(elev)} m` };
+  };
+  const n = COUNTIES.indexOf(town?.slice(0, 3)), id = (k) => String(4 * n + k).padStart(3, '0'), name = town?.slice(3);
+  const week = !peak && n >= 0 ? await load(`week-${id(3)}`) : null;
+  const here = week?.rows.find((x) => x[0] === name), far = here ? away(here) : Infinity;
+  if (peak || elev >= 1500 || (elev >= 400 && far > 15)) {
+    const { rows, issued } = await load('mountains');
+    const r = rows.reduce((a, x) => (away(x) < away(a) ? x : a)), d = away(r), high = peak || elev >= 1500;
+    if (high && d <= 3) return { issued, week: r[3], shift: 0, note: `署方登山預報點「${r[0]}」` };
+    if (far > 15 && d <= 8) { const v = await convert(r); return { issued, week: r[3], shift: v.shift, note: `署方登山預報點「${r[0]}」（距 ${d.toFixed(1)} km）${v.text}` }; }
+  }
+  if (far > 40) return null;
+  const v = elev >= 400 ? await convert(here) : { shift: 0, text: '' };
+  // 三天逐 3 小時檔只有行程用得到，需要時才讀
+  return { issued: week.issued, week: here[3], hoursId: `hours-${id(1)}`, name, shift: v.shift, note: `${town}的鄉鎮預報${v.text}` };
+}
+
+const shifted = (v, s) => (v === null ? null : v + s);
+// 依開始日期（臺灣時間）合併成一天一筆；天氣取白天時段
+function daily({ week, shift }) {
+  const by = new Map(), now = Date.now() / 1000;
+  for (const s of week) if (s[TO] > now) by.set(dayOf(s[FROM]), [...(by.get(dayOf(s[FROM])) || []), s]);
+  return [...by].map(([day, list]) => {
+    const nums = (k) => list.map((s) => s[k]).filter((v) => v !== null), noon = day * DAY_S - TPE + 43200;
+    const main = list.find((s) => s[FROM] <= noon && s[TO] > noon) || list[0], pick = (k, f) => (nums(k).length ? f(...nums(k)) : null);
+    return { day, lo: shifted(pick(LOW, Math.min), shift), hi: shifted(pick(HIGH, Math.max), shift), pop: pick(POP, Math.max), text: main[TEXT], bf: pick(BF, Math.max) };
+  });
+}
+
+// 介紹卡的一週預報：摘要列寫明天，展開看每一天
+export async function cardForecast(lon, lat, elev, place = {}) {
+  const p = await forecastPoint({ lon, lat, elev: Math.max(0, elev), ...place });
+  if (!p) return null;
+  const days = daily(p), next = days.find((d) => d.day === dayOf(Date.now() / 1000) + 1) || days[0];
+  if (!next) return null;
+  return {
+    summary: `<span>一週預報</span><span>${relDay(next.day)} ${skyIcon(next.text)}<b>${range(next.lo, next.hi)}</b> 降雨 ${rainText(next.pop)}</span>`,
+    body: `<ol class="wk">${days.map((d) => { const { week, date } = dayName(d.day); return `<li><b>${relDay(d.day) === week ? week : relDay(d.day)}</b><i>${date}</i>${skyIcon(d.text)}<span>${C.esc(d.text)}</span><b>${range(d.lo, d.hi)}</b><span>${d.pop === null ? '—' : `降雨 ${d.pop}%`}</span></li>`; }).join('')}</ol>`
+      + `<small>${C.esc(p.note)} · 中央氣象署 ${dayName(dayOf(p.issued)).date} ${hm(p.issued)} 發布。降雨機率只提供前三天。</small>`,
+  };
+}
+
+// 某個時刻的預報：先找逐 3 小時，再找一週檔；超出範圍回傳 null
+async function forecastAt(point, sec) {
+  const hit = (list) => list.find((s) => s[FROM] <= sec && s[TO] > sec);
+  let s = null;
+  if (point.hoursId) s = hit((await load(point.hoursId)).rows.find((x) => x[0] === point.name)?.[3] || []);
+  s ||= hit(point.week);
+  return s ? { lo: shifted(s[LOW], point.shift), hi: shifted(s[HIGH], point.shift), pop: s[POP], text: s[TEXT], bf: s[BF], hours: (s[TO] - s[FROM]) / 3600 } : null;
+}
+
+// ---------------------------------------------------------------- 行程沿途天氣
+const trip = { stops: null, legs: null, token: 0, clock: null }; // clock：自訂的出發時刻（當日秒數），換日比較時沿用
+const localInput = (sec) => new Date((sec + TPE) * 1000).toISOString().slice(0, 16); // datetime-local 一律當作臺灣時間
+const departAt = () => {
+  const v = $('tripDepart').value, now = Math.floor(Date.now() / 1000), t = v ? Date.parse(`${v}:00+08:00`) / 1000 : now;
+  return Number.isFinite(t) && t > now ? t : now;
+};
+// 各站抵達時刻；停留時間只算中途站
+function arrivals(from) {
+  const stay = +$('tripStay').value * 60, out = [from];
+  trip.legs.forEach((s, i) => out.push(out[i] + (i ? stay : 0) + s));
+  return out;
+}
+const rough = (f) => f && ((f.pop ?? 0) >= 60 || /雷|雪|大雨|豪雨/.test(f.text) || (f.bf ?? 0) >= 6);
+const RANK = ['sun', 'part', 'cloud', 'fog', 'rain', 'snow', 'storm'];
+
+function bindTrip() {
+  $('tripDepart').addEventListener('change', () => {
+    const v = $('tripDepart').value.slice(11, 16).split(':').map(Number);
+    trip.clock = v.length === 2 ? v[0] * 3600 + v[1] * 60 : null;
+    drawTrip();
+  });
+  $('tripStay').addEventListener('change', () => drawTrip());
+  $('tripDays').addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    $('tripDepart').value = b.dataset.at ? localInput(+b.dataset.at) : '';
+    drawTrip().then(() => $('tripDays').querySelector('[aria-pressed=true]')?.focus());
+  });
+}
+
+export function renderTrip(stops, legs) {
+  trip.stops = stops;
+  trip.legs = legs;
+  const now = Date.now() / 1000;
+  $('tripDepart').min = localInput(now);
+  $('tripDepart').max = localInput(now + 6 * DAY_S);
+  return drawTrip();
+}
+
+async function drawTrip() {
+  if (!trip.stops) return;
+  const token = ++trip.token, from = departAt(), now = Math.floor(Date.now() / 1000), today = dayOf(now), clock = trip.clock ?? (now + TPE) % DAY_S;
+  if (!$('tripSky').childElementCount) $('tripSkyNote').textContent = '讀取沿途預報中…';
+  try {
+    const points = await Promise.all(trip.stops.map((s) => forecastPoint({ ...s, elev: Math.max(0, s.elev) })));
+    const at = (start) => Promise.all(arrivals(start).map((t, i) => points[i] && forecastAt(points[i], t)));
+    // 未來七天同一時刻出發。今天那個時刻已過就用現在
+    const starts = [...Array(7)].map((_, i) => (i ? (today + i) * DAY_S - TPE + clock : Math.max(now, today * DAY_S - TPE + clock)));
+    const [list, ...week] = await Promise.all([at(from), ...starts.map(at)]);
+    if (token !== trip.token) return;
+    const times = arrivals(from);
+    $('tripSky').innerHTML = trip.stops.map((s, i) => {
+      const f = list[i], t = times[i], day = dayOf(t) === dayOf(from) ? '' : `${relDay(dayOf(t))} `;
+      return `<li${rough(f) ? ' class="rough"' : ''}><time>${day}${hm(t)}</time><span><b>${C.esc(s.short)}</b><small>${i ? '抵達' : '出發'}${f ? ` · ${C.esc(f.text)}${f.bf === null ? '' : ` · 風 ${f.bf} 級`}${f.hours > 12 ? ' · 全日預報' : f.hours > 3 ? ' · 半日預報' : ''}` : ''}</small></span>`
+        + (f ? `${skyIcon(f.text)}<span class="sky-t">${range(f.lo, f.hi)}<small>降雨 ${rainText(f.pop)}</small></span>` : `<small>${points[i] ? '超出預報範圍' : '沒有預報點'}</small>`) + '</li>';
+    }).join('');
+    $('tripDays').innerHTML = week.map((w, i) => {
+      const known = w.filter(Boolean);
+      if (known.length < trip.stops.length) return '';
+      const worst = known.reduce((a, b) => (RANK.indexOf(skyKind(b.text)) > RANK.indexOf(skyKind(a.text)) ? b : a)), pops = known.map((f) => f.pop).filter((v) => v !== null);
+      const { week: wd, date } = dayName(today + i), pop = pops.length === known.length ? Math.max(...pops) : null, on = dayOf(from) === today + i;
+      return `<button type="button" aria-pressed="${on}" data-at="${i || starts[0] > now ? starts[i] : ''}" aria-label="${date} ${wd}出發，沿途最差${C.esc(worst.text)}${pop === null ? '' : `，最高降雨機率 ${pop}%`}"><b>${i ? wd : '今天'}</b>${skyIcon(worst.text)}<small>${rainText(pop)}</small></button>`;
+    }).join('');
+    const issued = Math.min(...points.filter(Boolean).map((p) => p.issued)), moved = points.some((p) => p?.shift);
+    $('tripSkyNote').textContent = Number.isFinite(issued) ? `中央氣象署 ${dayName(dayOf(issued)).date} ${hm(issued)} 發布。每天的圖示取沿途最差的天氣，百分比是最高降雨機率（只提供前三天）。${moved ? '海拔差大的站已換算氣溫。' : ''}` : '這些站點附近沒有預報點。';
+  } catch (err) {
+    if (token !== trip.token) return;
+    console.warn('[weather]', err);
+    $('tripSky').replaceChildren();
+    $('tripDays').replaceChildren();
+    $('tripSkyNote').innerHTML = '沿途預報暫時讀不到。<button type="button" class="linklike" id="tripSkyRetry">重試</button>';
+    $('tripSkyRetry').addEventListener('click', () => drawTrip());
+  }
 }

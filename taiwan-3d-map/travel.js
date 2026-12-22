@@ -719,7 +719,7 @@ function selectPeak(p, { fly = true } = {}) {
   showTravelCard({
     tag: `百岳 #${p.rank}`, color: travel.done.has(p.rank) ? '#e9b44c' : '#f2c46d', index: travel.done.has(p.rank) ? '已登頂 ✓' : `${p.rank} / 100`,
     title: p.name, badge: p.alias.length ? `別名：${p.alias.join('、')}` : p.range.join('・'),
-    at: [p.lon, p.lat, p.h], f1: ['最新測高', `${fmtInt(p.h)} m`], f2: ['座標', `${p.lat.toFixed(4)}°N ${p.lon.toFixed(4)}°E`],
+    at: [p.lon, p.lat, p.h, { peak: true, admin: p.admin }], f1: ['最新測高', `${fmtInt(p.h)} m`], f2: ['座標', `${p.lat.toFixed(4)}°N ${p.lon.toFixed(4)}°E`],
     metric: `${p.range.join('・')} · 國家公園步道分級 ${p.grade ?? '—'} 級 · ${p.park ? `${p.park}國家公園` : '不在國家公園內'}`,
     desc: `常見登山路線：${p.routes.join('、') || '—'}。行政區：${p.admin.join('、')}。舊測高 ${fmtInt(p.hOld)} m。`
       + `${near.length ? `5 km 內的百岳：${near.slice(0, 6).map((q) => `${q.name}（${distanceKm([p.lon, p.lat], [q.lon, q.lat]).toFixed(1)} km）`).join('、')}。` : ''}`

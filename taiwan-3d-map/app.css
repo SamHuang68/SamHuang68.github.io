@@ -404,6 +404,23 @@ body:has(#tripBack:not([hidden])) .wx { top: calc(var(--gap) + 98px); }
 .card-now em { font-style: normal; color: #ffc46b; }
 .card-now .linklike { justify-self: start; padding: 2px 0; color: #7ad6ff; }
 body:has(#tWeather[aria-pressed="true"]) #cardNowMap { display: none; }
+.card-week { margin: 6px 0 0; border: 1px solid var(--line); border-radius: 9px; background: rgba(255, 255, 255, .025); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.card-week summary { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 10px; padding: 7px 10px; min-height: 36px; cursor: pointer; color: var(--text-dim); list-style: none; }
+.card-week summary::-webkit-details-marker { display: none; }
+.card-week summary span:first-child::after { content: "▸"; margin-left: 5px; display: inline-block; transition: transform .2s; }
+.card-week[open] summary span:first-child::after { transform: rotate(90deg); }
+.card-week summary span { display: inline-flex; align-items: center; gap: 5px; }
+.card-week b { color: var(--text); font-weight: 600; }
+.card-week small { display: block; padding: 6px 10px 9px; font-size: 11.5px; line-height: 1.55; color: var(--text-dim); }
+.wk { list-style: none; margin: 0; padding: 0 10px; }
+.wk li { display: grid; grid-template-columns: 32px 36px 20px 1fr auto 66px; gap: 6px; align-items: center; padding: 5px 0; border-top: 1px solid var(--line); }
+.wk i { font-style: normal; color: var(--text-dim); }
+.wk li > span:last-child { text-align: right; color: var(--text-dim); }
+.wx-ic { width: 18px; height: 18px; flex: none; color: #cfd8df; }
+.wx-sun, .wx-part { color: #ffd166; }
+.wx-rain { color: #7ec8ff; }
+.wx-snow { color: #d9f0ff; }
+.wx-storm { color: #ffab4a; }
 .card-metric { margin: 12px 0 0; font-size: 12.5px; color: var(--text-dim); }
 .card-sun { margin: 8px 0 0; font-size: 13px; color: #ffd88a; font-variant-numeric: tabular-nums; }
 .card-horizon { margin: 4px 0 0; font-size: 12px; color: #9be15d; font-variant-numeric: tabular-nums; }
@@ -876,6 +893,25 @@ body:not(.panel-collapsed) .maplibregl-ctrl-bottom-right { left: calc(var(--inse
 #drive #trafficRefresh { font-size:13px; padding:4px 7px }
 #trip #trafficState:not(:empty) { padding:8px; border-left:3px solid #90e2c0; color:var(--text); background:#7fd1ae0a }
 #trafficHelp summary { font-size:13px }
+
+/* 沿途天氣 */
+#tripWx { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--line); }
+#tripWx h3 { margin: 0 0 6px; font-size: 15px; }
+.trip-when { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 8px; }
+#drive .trip-when label { margin: 0; font-size: 13px; color: var(--text-dim); }
+#drive .trip-when input, #drive .trip-when select { display: block; width: 100%; min-width: 0; height: 40px; margin-top: 4px; padding: 0 8px; font-size: 16px; color: var(--text); background: var(--ink); border: 1px solid var(--line-strong); border-radius: 8px; color-scheme: dark; }
+@media (max-width: 460px) { .trip-when { grid-template-columns: 1fr; } }
+#trip #tripDepartHint, #trip #tripSkyNote { margin: 6px 0 0; font-size: 12px; color: var(--text-dim); }
+#tripDays { display: flex; gap: 4px; margin: 10px 0 4px; }
+#tripDays button { flex: 1 1 0; min-width: 0; min-height: 62px; padding: 6px 0; display: grid; gap: 2px; justify-items: center; border: 1px solid var(--line); border-radius: 9px; background: rgba(255, 255, 255, .03); font-size: 12px; }
+#tripDays button[aria-pressed="true"] { border-color: #90e2c0; background: #14362f; }
+#trip #tripDays small { margin: 0; font-size: 11.5px; color: var(--text-dim); }
+#trip #tripSky { list-style: none; margin: 0; padding: 0; }
+#trip #tripSky li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; gap: 8px; align-items: center; padding: 8px 4px; font-size: 14px; }
+#trip #tripSky li b { display: block; width: auto; height: auto; background: none; color: var(--text); font: 600 14px/1.4 var(--sans); }
+#tripSky time { min-width: 44px; font: 600 14px var(--mono); }
+#tripSky .sky-t { text-align: right; font-weight: 600; }
+#tripSky li.rough { background: linear-gradient(90deg, transparent, rgba(255, 171, 74, .13)); }
 
 /* 行程中的道路比較與地圖里程尺 */
 #driveLegs li:has(.leg-choices) { flex-wrap:wrap }

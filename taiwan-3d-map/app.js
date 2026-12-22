@@ -5,7 +5,7 @@
 // 地震目錄（USGS ComCat 快照＋即時補抓）與 PB2002 板塊邊界放在 quakes.json，開啟圖層時才載入。
 // 旅遊專項（自行車環島、步道、百岳、GPX、飛覽）的程式在 travel.js，資料在三份 JSON，都在第一次用到時才載入。
 import * as maplibregl from 'https://cdn.jsdelivr.net/npm/maplibre-gl@6.14.0/dist/maplibre-gl.mjs';
-import { SPOTS, TOURS } from './data.js?v=2.25.0';
+import { SPOTS, TOURS } from './data.js?v=2.26.0';
 
 // ---------------------------------------------------------------- 常數
 const TERRARIUM = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png';
@@ -982,7 +982,7 @@ function renderCard(s) {
   $('cardCoordLabel').textContent = '座標';
   $('cardElev').textContent = s.elev < 0 ? `水深 ${fmtInt(-s.elev)} m` : `${fmtInt(s.elev)} m`;
   $('cardCoord').textContent = `${s.lat.toFixed(3)}°N ${s.lon.toFixed(3)}°E`;
-  renderCardNow([s.lon, s.lat, s.elev]);
+  renderCardNow([s.lon, s.lat, s.elev, { town: s.town }]);
   $('cardRide').hidden = true;
   $('cardGpx').hidden = true;
   $('cardSun').hidden = true;
@@ -2927,7 +2927,7 @@ const travelEarlyClicks = [];
 function useTravel() {
   if (!travelImport) {
     travelTries++;
-    travelImport = import(`./travel.js?v=2.25.0${travelTries > 1 ? `&retry=${travelTries}` : ''}`).then((m) => {
+    travelImport = import(`./travel.js?v=2.26.0${travelTries > 1 ? `&retry=${travelTries}` : ''}`).then((m) => {
       m.init({ maplibregl, map, $, travel, ride, profile, beacon, cardEl, esc, pathIndex, clamp, fmtInt, isMobile, withTimeout,
         mapReady, viewPadding, relayout, distanceKm, bearingTo, compassWord, nextSunrise, computeHorizonSunrise, alpinePhysics, renderAlpineAtmoHtml, renderPathGradeHtml, renderCardNow, clearSpot, closeCard, setPlayIcon, stopTour, stopOrbit,
         stopQuakes, closeProfile, profileForSpot, showPathProfile, setSheet, toast, announceCard, announce, GRADE_STOPS, DIF_COLORS, EMPTY });
@@ -2947,9 +2947,9 @@ let WX = null, wxImport = null, wxTries = 0;
 function useWeather() {
   if (!wxImport) {
     wxTries++;
-    wxImport = import(`./即時天氣.js?v=2.25.0${wxTries > 1 ? `&retry=${wxTries}` : ''}`).then(async (m) => {
+    wxImport = import(`./即時天氣.js?v=2.26.0${wxTries > 1 ? `&retry=${wxTries}` : ''}`).then(async (m) => {
       await mapReady;
-      m.init({ maplibregl, map, $, esc, fmtInt, isMobile, distanceKm, compassWord });
+      m.init({ maplibregl, map, $, esc, fmtInt, isMobile, distanceKm, compassWord, elevationAt });
       WX = m;
       return m;
     });
@@ -2972,16 +2972,30 @@ function setWeather(mode) {
   });
 }
 
-// 介紹卡的此刻天氣。at 為 [經度, 緯度, 海拔]；路線類卡片沒有單一地點，不顯示
+// 介紹卡的此刻天氣與一週預報。at 為 [經度, 緯度, 海拔, 所在地]；路線類卡片沒有單一地點，不顯示
 let nowToken = 0;
 function renderCardNow(at) {
   const el = $('cardNow'), token = ++nowToken;
   el.hidden = !at;
+  $('cardWeek').hidden = true;
   if (!at) return;
   el.textContent = '此刻天氣讀取中…';
   useWeather().then((m) => m.cardWeather(...at)).then((html) => { if (token === nowToken) el.innerHTML = html; }, (err) => {
     console.warn('[weather]', err);
     if (token === nowToken) el.textContent = '此刻天氣暫時讀不到。';
+  });
+  // 展開狀態留著：逐座看百岳時不必每張都再點開
+  useWeather().then((m) => m.cardForecast(...at)).then((f) => {
+    if (token !== nowToken || !f) return;
+    $('cardWeekSum').innerHTML = f.summary;
+    $('cardWeekBody').innerHTML = f.body;
+    $('cardWeek').hidden = false;
+  }, (err) => {
+    console.warn('[weather]', err);
+    if (token !== nowToken) return;
+    $('cardWeekSum').textContent = '一週預報暫時讀不到';
+    $('cardWeekBody').replaceChildren();
+    $('cardWeek').hidden = false;
   });
 }
 
@@ -3707,6 +3721,10 @@ function renderDriveRoute(ids,route) {
     return row;
   }));
   $('driveResult').hidden=false;
+  useWeather().then((m) => m.renderTrip(ids.map((id) => byId.get(id)), route.legs.map((l) => l.duration)), (err) => {
+    console.warn('[weather]', err);
+    $('tripSkyNote').textContent = '沿途預報暫時讀不到。';
+  });
 }
 
 let autoTimer, liveSort=false, lastLive=0;
@@ -3738,7 +3756,7 @@ $('deviceStart').onclick=async()=>{
       if (!first || point.time-first.time>20000) {first=point;return;}
       if (point.time-first.time<4000) return;
       try {
-        const api=await import('./即時交通.js?v=2.25.0');
+        const api=await import('./即時交通.js?v=2.26.0');
         if (run!==deviceRun) return;
         const base={local:{reports:[]},speeds:new Map()};
         const measured=api.withDeviceSpeed(base,first,point);
@@ -3821,7 +3839,7 @@ function updateLiveMap() {
 }
 
 async function queryTraffic(ids,sort,force,token) {
-  const api=await import('./即時交通.js?v=2.25.0');
+  const api=await import('./即時交通.js?v=2.26.0');
   let live=await api.traffic(force,ids.map(id=>tripPoint(byId.get(id))));
   if (token!==requestId) return;
   if (samplePair) {

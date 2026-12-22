@@ -1,6 +1,6 @@
-// 2.25.0：此刻天氣（氣溫、雷達、雨量、風圖層與介紹卡現況）。氣象資料全部用固定樣本，不依賴當天天氣與網路
+// 2.25.0：此刻天氣（氣溫、雷達、雨量、風圖層與介紹卡現況）；2.26.0：一週預報與行程沿途天氣。氣象資料全部用固定樣本，不依賴當天天氣與網路
 // 由 scripts/qa-taiwan-3d.mjs 執行；BASE 為子站網址，OUT 為截圖目錄，ok(name, pass, detail) 記錄結果
-import { countyWarnings, stationRain, stationWeather } from '../路況服務.mjs';
+import { countyWarnings, forecastPoints, stationRain, stationWeather } from '../路況服務.mjs';
 
 let BASE, OUT, ok;
 const waitFor = (page, fn, arg, ms = 90000) => page.waitForFunction(fn, arg, { timeout: ms, polling: 200 });
@@ -27,23 +27,60 @@ const RAIN = [['R1', '乾站', 120.5, 23.9, [0, 0, 0, 0, 0]], ['R2', '雨站', 1
   ...head(id, n, lon, lat, 50, '宜蘭縣大同鄉', 0.2), RainfallElement: Object.fromEntries(['Now', 'Past10Min', 'Past1hr', 'Past3hr', 'Past24hr'].map((k, i) => [k, { Precipitation: String(v[i]) }])) }));
 const hazard = (n, endsIn) => ({ info: { phenomena: n, significance: '特報' }, validTime: { startTime: iso(-1), endTime: iso(endsIn) } });
 const WARN = [{ locationName: '南投縣', hazardConditions: { hazards: hazard('大雨', 6) } }, { locationName: '屏東縣', hazardConditions: { hazards: [hazard('陸上強風', -0.5)] } }, { locationName: '臺北市', hazardConditions: null }];
+// 預報樣本用署方原始格式。at(i) 給第 i 個時段的 [低溫, 高溫, 降雨機率, 天氣, 風級]；降雨機率 '-' 是署方對第四天起的寫法
+const TPE = 8 * 3600e3, tpe = (ms) => new Date(ms + TPE).toISOString().slice(0, 19) + '+08:00';
+const floorTo = (h, off = 0) => Math.floor((Date.now() + TPE - off * 3600e3) / (h * 3600e3)) * h * 3600e3 - TPE + off * 3600e3;
+function point(name, lon, lat, start, h, n, at) {
+  const slots = [...Array(n)].map((_, i) => [start + i * h * 3600e3, start + (i + 1) * h * 3600e3, ...at(i)]);
+  const el = (ElementName, key, k) => ({ ElementName, Time: slots.map((s) => ({ StartTime: tpe(s[0]), EndTime: tpe(s[1]), ElementValue: { [key]: String(s[k]) } })) });
+  // 逐 3 小時檔的溫度與風是時間點，其餘檔是時段的最低、最高
+  const moment = (ElementName, key, k) => ({ ElementName, Time: slots.map((s) => ({ DataTime: tpe(s[0]), ElementValue: { [key]: String(s[k]) } })) });
+  return { LocationName: name, Longitude: String(lon), Latitude: String(lat), WeatherElement: [
+    ...(h === 3 ? [moment('溫度', 'Temperature', 2), moment('風速', 'BeaufortScale', 6)] : [el('最低溫度', 'MinTemperature', 2), el('最高溫度', 'MaxTemperature', 3), el('風速', 'BeaufortScale', 6)]),
+    el(`${h}小時降雨機率`, 'ProbabilityOfPrecipitation', 4), el('天氣現象', 'Weather', 5)] };
+}
+const first = (n, v) => (i) => (i < n ? v : '-');
+const daysOf = (name, lon, lat, lo, hi) => point(name, lon, lat, floorTo(24), 24, 7, (i) => [lo, hi, first(3, 20)(i), '多雲', '<= 1']);
+const FORECASTS = {
+  'F-B0053-031': [daysOf('玉山', 120.957, 23.47, -2, 6), daysOf('合歡山東峰', 121.2812, 24.1355, 3, 9), daysOf('雪山東峰', 121.272, 24.3887, 0, 10)],
+  // 南投縣、花蓮縣：一週檔與三天檔；臺中市只有一週檔；嘉義縣阿里山鄉的預報點約 1,390 m
+  'F-D0047-023': [point('魚池鄉', 120.9361, 23.8964, floorTo(12, 6), 12, 14, (i) => [12, 22, first(6, 20)(i), '陰天', 2])],
+  'F-D0047-021': [point('魚池鄉', 120.9361, 23.8964, floorTo(3), 3, 32, () => [18, 18, 10, '晴', 1])],
+  'F-D0047-043': [point('秀林鄉', 121.6241, 24.1189, floorTo(12, 6), 12, 14, (i) => [15, 20, first(6, 50)(i), '陰短暫雨', 3])],
+  'F-D0047-041': [point('秀林鄉', 121.6241, 24.1189, floorTo(3), 3, 32, () => [17, 17, 80, '短暫陣雨或雷雨', 3])],
+  'F-D0047-075': [point('和平區', 120.8786, 24.1756, floorTo(12, 6), 12, 14, () => [16, 26, 10, '晴', 1])],
+  'F-D0047-031': [point('阿里山鄉', 120.7328, 23.4678, floorTo(12, 6), 12, 14, () => [12, 20, 10, '晴時多雲', 1])],
+};
+const dataset = (id) => ({ DatasetInfo: { Update: tpe(Date.now() - 3600e3) }, Locations: { Location: FORECASTS[id] } });
+const feedId = (kind) => (kind === 'mountains' ? 'F-B0053-031' : `F-D0047-${kind.split('-')[1]}`);
 const PIXEL = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPj/HwADBwIAMCbHYQAAAABJRU5ErkJggg==', 'base64');
 
 // net：service、cwa 可在測試中途切換，模擬服務失聯、署方檔案讀不到
 async function open(browser, hash, { mobile = false, viewport, net = { service: true, cwa: true } } = {}) {
   const ctx = await browser.newContext({ viewport: viewport || (mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 }), isMobile: mobile, hasTouch: mobile });
   await ctx.addInitScript(() => { Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (t) => { window.__copied = t; } } }); });
-  const page = await ctx.newPage(), errors = [], hits = { service: 0, cwa: [] };
+  const page = await ctx.newPage(), errors = [], hits = { service: 0, cwa: [], forecast: [] };
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (m) => { if (m.type() === 'warning' && m.text().includes('[map]')) errors.push(m.text()); });
   const json = (d) => ({ contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' }, body: JSON.stringify(d) });
   const service = (kind) => (kind === 'weather' ? { rows: stationWeather(STATIONS, []), warnings: countyWarnings(WARN) } : { rows: stationRain(RAIN) });
   await page.route(/\/(traffic|workers\.dev)?\/?(weather|rain)$/, (r) => { hits.service++; return net.service ? r.fulfill(json(service(r.request().url().split('/').pop()))) : r.fulfill({ status: 502, body: '' }); });
+  await page.route(/\/(mountains|(hours|week)-\d{3})$/, (r) => {
+    const kind = r.request().url().split('/').pop(), id = feedId(kind);
+    hits.forecast.push(kind);
+    return net.service && FORECASTS[id] ? r.fulfill(json({ issued: Date.now() / 1000 - 3600, rows: forecastPoints(dataset(id)) })) : r.fulfill({ status: 502, body: '' });
+  });
+  // 道路服務：每段 1.5 小時、2 小時
+  await page.route('https://routing.openstreetmap.de/**', (r) => {
+    const at = new URL(r.request().url()).pathname.split('/').pop().split(';').map((c) => c.split(',').map(Number)), legs = at.slice(1).map((_, i) => ({ distance: 60000, duration: 5400 + i * 1800, steps: [], summary: '' }));
+    return r.fulfill(json({ code: 'Ok', waypoints: at.map((location) => ({ location, distance: 5 })), routes: [{ distance: 60000 * legs.length, duration: legs.reduce((n, l) => n + l.duration, 0), geometry: { type: 'LineString', coordinates: at }, legs }] }));
+  });
   await page.route('https://cwaopendata.s3.ap-northeast-1.amazonaws.com/**', (r) => {
     const f = r.request().url().split('/').pop();
     hits.cwa.push(f);
     if (!net.cwa) return r.fulfill({ status: 503, body: '' });
-    const set = (d) => r.fulfill(json({ cwaopendata: { dataset: d } }));
+    const set = (d) => r.fulfill(json({ cwaopendata: { dataset: d } })), id = f.replace('.json', '');
+    if (/^F-/.test(f)) return FORECASTS[id] ? r.fulfill(json({ cwaopendata: { Dataset: dataset(id) } })) : r.fulfill({ status: 404, body: '' });
     if (f === 'O-A0058-005.json') return set({ DateTime: iso(-0.1), datasetInfo: { parameterSet: { LongitudeRange: '115.00-126.50', LatitudeRange: '17.75-29.25' } } });
     if (f === 'O-A0058-005.png') return r.fulfill({ contentType: 'image/png', headers: { 'Access-Control-Allow-Origin': '*' }, body: PIXEL });
     return set(f === 'W-C0033-001.json' ? { location: WARN } : { Station: f === 'O-A0002-001.json' ? RAIN : f === 'O-A0001-001.json' ? STATIONS : [] });
@@ -65,6 +102,12 @@ const wx = (page) => page.evaluate(() => {
 });
 const settled = (page) => waitFor(page, () => { const t = document.getElementById('wxText').textContent; return t && !t.includes('讀取中'); });
 const card = async (page) => { await waitFor(page, () => { const e = document.getElementById('cardNow'); return !e.hidden && !e.textContent.includes('讀取中'); }); return page.evaluate(() => document.getElementById('cardNow').innerText); };
+// 介紹卡的一週預報：摘要、逐日列、說明；沒有預報點的地點整塊不顯示
+const week = async (page) => {
+  await waitFor(page, () => !document.getElementById('cardWeek').hidden);
+  return page.evaluate(() => { const t = (e) => e.innerText.replace(/\s+/g, ' '), d = document.getElementById('cardWeek'); d.open = true; return { sum: t(document.getElementById('cardWeekSum')), days: [...d.querySelectorAll('.wk li')].map(t), note: d.querySelector('small')?.innerText ?? '' }; });
+};
+const go = (page, name) => page.evaluate((n) => { document.getElementById('cardWeek').hidden = true; [...document.querySelectorAll('#spotList button')].find((b) => b.textContent.includes(n)).click(); }, name);
 
 export default async function run(browser, opts) {
   ({ base: BASE, out: OUT, ok } = opts);
@@ -82,6 +125,8 @@ export default async function run(browser, opts) {
     ok('1 警特報只列仍有效的縣市', a.warn.startsWith('大雨特報：南投縣') && !a.warn.includes('屏東縣'), a.warn);
     const c = await card(page);
     ok('2 百岳卡片：取附近讀數完整的站，附風、雨量、站名與有效警報', /此刻 −0\.2°C 晴 · 西風 12\.0 m\/s（6 級） · 今日雨量\s2\.5\smm/.test(c) && /玉山站 3,845 m/.test(c) && /南投縣 大雨特報/.test(c), c.replace(/\n/g, '｜'));
+    const f = await week(page);
+    ok('2 一週預報：摘要寫明天，展開七天，第四天起沒有降雨機率', /^一週預報 明天 −2–6°C 降雨 20%$/.test(f.sum) && f.days.length === 7 && f.days[0].startsWith('今天') && /降雨 20%$/.test(f.days[2]) && /—$/.test(f.days[3]) && f.note.startsWith('署方登山預報點「玉山」'), JSON.stringify(f));
     await page.click('#tShare');
     await waitFor(page, () => window.__copied);
     const url = await page.evaluate(() => window.__copied);
@@ -153,7 +198,7 @@ export default async function run(browser, opts) {
   part('8–9', async () => {
     const { ctx, page, errors, net } = await open(browser, '#peak=1&wx=temp', { mobile: true, net: { service: false, cwa: false } });
     const c = await card(page);
-    ok('8 卡片讀不到天氣時照實說，其餘內容不受影響', c.trim() === '此刻天氣暫時讀不到。' && await page.evaluate(() => document.getElementById('cardTitle').textContent === '玉山'), c);
+    ok('8 卡片讀不到天氣時照實說，其餘內容不受影響', c.trim() === '此刻天氣暫時讀不到。' && await page.evaluate(() => document.getElementById('cardWeek').hidden || document.getElementById('cardWeekSum').textContent === '一週預報暫時讀不到') && await page.evaluate(() => document.getElementById('cardTitle').textContent === '玉山'), c);
     net.service = true;
     // 南湖大山（3,742 m）附近的樣本站是高山站；嘉明湖一帶 30 km 內沒有樣本站
     await page.evaluate(() => { location.hash = '#peak=5'; });
@@ -184,6 +229,57 @@ export default async function run(browser, opts) {
     await waitFor(page, () => window.__tw3d.travel.sel?.mode === 'bike');
     ok('10 環島卡片不顯示此刻天氣', await page.evaluate(() => document.getElementById('cardNow').hidden));
     ok('10 無 JS 錯誤', errors.length === 0, errors.slice(0, 3).join(' | '));
+    await ctx.close();
+  });
+
+  // 11–14. 一週預報選點與行程沿途天氣
+  part('11–14', async () => {
+    const { ctx, page, errors, hits, net } = await open(browser, '#cam=121,23.7,8,0,30');
+    await go(page, '日月潭');
+    const a = await week(page);
+    ok('11 平地導覽點用所在鄉鎮的預報，不換算', /明天 12–22°C 降雨 20%/.test(a.sum) && a.note.startsWith('南投縣魚池鄉的鄉鎮預報 ·'), JSON.stringify(a));
+    await go(page, '阿里山雲海');
+    const b = await week(page), z = /由海拔 ([\d,]+) m 換算到 2,400 m/.exec(b.note), s = z && (2400 - +z[1].replace(',', '')) * 0.006, m = (v) => String(Math.round(v)).replace('-', '−');
+    ok('11 高山導覽點附近沒有登山預報點：鄉鎮預報依海拔差換算並註明', z && b.sum.includes(`${m(12 - s)}–${m(20 - s)}°C`), JSON.stringify(b));
+    await go(page, '武陵農場');
+    const c = await week(page);
+    ok('11 鄉鎮預報點太遠時改用 8 km 內的登山預報點', /^署方登山預報點「雪山東峰」（距 \d\.\d km），氣溫由海拔 [\d,]+ m 換算到 1,750 m/.test(c.note), c.note);
+    await go(page, '東部外海深淵');
+    await card(page);
+    await page.waitForTimeout(500);
+    ok('11 外海深淵沒有預報點：整塊不顯示', await page.evaluate(() => document.getElementById('cardWeek').hidden));
+    ok('11 只取需要的縣市，每份一次', new Set(hits.forecast).size === hits.forecast.length && !hits.forecast.some((k) => k.startsWith('hours')) && !hits.cwa.some((k) => k.startsWith('F-')), hits.forecast.join('、'));
+
+    // 行程：先在兩邊都讀不到時查詢，恢復後重試
+    net.service = net.cwa = false;
+    await page.evaluate(() => { location.hash = '#trip=sunmoonlake,hehuanshan_snow,taroko_gorge'; });
+    await waitFor(page, () => document.getElementById('trip').open);
+    await page.evaluate(() => { document.getElementById('drive').open = true; });
+    await page.click('#driveRoute');
+    await page.waitForSelector('#tripSkyRetry');
+    ok('12 沿途預報讀不到：說明清楚並給重試鈕，車程照常顯示', await page.evaluate(() => /沿途預報暫時讀不到/.test(document.getElementById('tripSkyNote').textContent) && document.getElementById('driveLegs').children.length === 2 && !document.getElementById('tripSky').children.length));
+    net.service = net.cwa = true;
+    await page.click('#tripSkyRetry');
+    await waitFor(page, () => document.getElementById('tripSky').children.length === 3);
+    ok('12 恢復後按重試就有三站預報', true);
+
+    const day = (n) => tpe(Date.now() + n * 864e5).slice(0, 10);
+    const sky = (page) => page.evaluate(() => ({ rows: [...document.querySelectorAll('#tripSky li')].map((e) => ({ t: e.innerText.replace(/\s+/g, ' '), rough: e.classList.contains('rough') })), days: [...document.querySelectorAll('#tripDays button')].map((b) => b.innerText.replace(/\s+/g, ' ')), on: [...document.querySelectorAll('#tripDays button')].findIndex((b) => b.getAttribute('aria-pressed') === 'true'), depart: document.getElementById('tripDepart').value }));
+    const at = (time) => waitFor(page, (t) => document.querySelector('#tripSky li:last-child time')?.textContent === t, time);
+    await page.fill('#tripDepart', `${day(1)}T08:00`);
+    await at('12:30');
+    const t = await sky(page);
+    ok('13 明早八點出發：抵達時間含中途停留，取該時段預報', /^08:00 日月潭 出發 · 晴 · 風 1 級 18°C 降雨 10%$/.test(t.rows[0].t) && /^09:30 合歡山武嶺 抵達 · 多雲 · 風 1 級 · 全日預報 3–9°C 降雨 20%$/.test(t.rows[1].t) && /^12:30 太魯閣峽谷 抵達 · 短暫陣雨或雷雨 · 風 3 級 17°C 降雨 80%$/.test(t.rows[2].t), JSON.stringify(t.rows));
+    ok('13 只標出天氣差的站；七天比較取沿途最差', t.rows.map((r) => r.rough).join() === 'false,false,true' && t.days.length === 7 && t.on === 1 && /80%$/.test(t.days[1]) && /—$/.test(t.days[5]), JSON.stringify(t.days));
+    await page.selectOption('#tripStay', '120');
+    await at('13:30');
+    ok('13 改停留時間：後面各站順延', true);
+    await page.click('#tripDays button:nth-child(6)');
+    await waitFor(page, () => document.querySelectorAll('#tripDays button')[5]?.getAttribute('aria-pressed') === 'true');
+    const l = await sky(page);
+    ok('14 點第六天：同一時刻出發，改用一週預報，焦點留在按鈕', l.depart === `${day(5)}T08:00` && /12–22°C 降雨 —$/.test(l.rows[0].t) && /半日預報/.test(l.rows[0].t) && await page.evaluate(() => document.activeElement === document.querySelectorAll('#tripDays button')[5]), JSON.stringify(l));
+    if (OUT) { await page.evaluate(() => document.getElementById('tripWx').scrollIntoView()); await page.screenshot({ path: `${OUT}/weather-trip.png` }); }
+    ok('11–14 無 JS 錯誤', errors.length === 0, errors.slice(0, 3).join(' | '));
     await ctx.close();
   });
   await Promise.all(lanes);
