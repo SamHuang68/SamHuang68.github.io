@@ -443,9 +443,10 @@ export default {
     const cache=globalThis.caches?.default;
     const hit=await cache?.match(url.href);
     const regional=['/yilan-works','/keelung-works','/ntpc-works'].includes(path);
-    // 邊緣保留時間略長於一般更新週期。重新查詢失敗才沿用同日、仍在原有時效內的資料。
+    // 重新查詢失敗才沿用同日、仍在時效內的資料。宜蘭主機常間歇沒有回應，保留較久。
+    const keep={'/ntpc-works':300000,'/yilan-works':7200000}[path]||600000;
     const age=hit?Date.now()-Number(hit.headers.get('X-Fetched-At')):Infinity;
-    const sameDay=age>=0 && age<(path==='/ntpc-works'?300000:600000) &&
+    const sameDay=age>=0 && age<keep &&
       Math.floor((Date.now()+28800000)/86400000)===Math.floor((Date.now()-age+28800000)/86400000);
     if (hit && !regional) return hit;
     const prior=async failed=>{
@@ -465,7 +466,7 @@ export default {
         if (!cache) memory.set(path,data);
       }
       // 公告尚在但即時工區全數失聯時，不以空清單覆寫同日仍有效的工區。
-      if (path==='/keelung-works' && hit && sameDay && age+20000<600000 && !JSON.parse(data.body).worksAvailable) {
+      if (path==='/keelung-works' && hit && sameDay && age+20000<keep && !JSON.parse(data.body).worksAvailable) {
         const old=await hit.clone().json();
         if (old.worksAvailable) return prior(true);
       }
@@ -476,12 +477,12 @@ export default {
       }});
       if (cache) {
         const copy=result.clone();
-        if (regional) copy.headers.set('Cache-Control','public, max-age='+(path==='/ntpc-works'?300:600));
+        if (regional) copy.headers.set('Cache-Control','public, max-age='+keep/1000);
         ctx.waitUntil(cache.put(url.href,copy));
       }
       return result;
     } catch {
-      if (regional && hit && sameDay && age+20000<(path==='/ntpc-works'?300000:600000)) return prior(true);
+      if (regional && hit && sameDay && age+20000<keep) return prior(true);
       return new Response('路況來源暫不可用',{status:502,headers:{...headers,'Cache-Control':'no-store'}});
     }
   }
