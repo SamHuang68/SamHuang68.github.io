@@ -1,4 +1,4 @@
-// 2.25.0：此刻天氣（氣溫、雷達、雨量、風圖層與介紹卡現況）；2.26.0：一週預報與行程沿途天氣。氣象資料全部用固定樣本，不依賴當天天氣與網路
+// 2.25.0：此刻天氣（氣溫、雷達、雨量、風圖層與介紹卡現況）；2.26.0：一週預報與行程沿途天氣；2.27.0：預報圖、開場與手機抽屜。氣象資料全部用固定樣本，不依賴當天天氣與網路
 // 由 scripts/qa-taiwan-3d.mjs 執行；BASE 為子站網址，OUT 為截圖目錄，ok(name, pass, detail) 記錄結果
 import { countyWarnings, forecastPoints, stationRain, stationWeather } from '../路況服務.mjs';
 
@@ -111,9 +111,9 @@ const go = (page, name) => page.evaluate((n) => { document.getElementById('cardW
 
 export default async function run(browser, opts) {
   ({ base: BASE, out: OUT, ok } = opts);
-  // 各段用獨立的瀏覽器環境，分兩條線同時跑：最長的 1–5 一條，其餘依序一條（四段全開，軟體繪圖會互搶到逾時）。一段中斷不影響其他段
+  // 各段用獨立的瀏覽器環境，分兩條線同時跑（全部同時開，軟體繪圖會互搶到逾時）。一段中斷不影響其他段
   const lanes = [Promise.resolve(), Promise.resolve()];
-  const part = (name, fn) => { const k = name === '1–5' ? 0 : 1; lanes[k] = lanes[k].then(fn).catch((e) => ok(`${name} 執行中斷`, false, String(e.message || e).split('\n')[0])); };
+  const part = (name, fn) => { const k = ['1–5', '15–16', '17–18'].includes(name) ? 0 : 1; lanes[k] = lanes[k].then(fn).catch((e) => ok(`${name} 執行中斷`, false, String(e.message || e).split('\n')[0])); };
 
   // 1–5. 分享連結開啟氣溫圖層與百岳卡片，再切換各模式
   part('1–5', async () => {
@@ -280,6 +280,64 @@ export default async function run(browser, opts) {
     ok('14 點第六天：同一時刻出發，改用一週預報，焦點留在按鈕', l.depart === `${day(5)}T08:00` && /12–22°C 降雨 —$/.test(l.rows[0].t) && /半日預報/.test(l.rows[0].t) && await page.evaluate(() => document.activeElement === document.querySelectorAll('#tripDays button')[5]), JSON.stringify(l));
     if (OUT) { await page.evaluate(() => document.getElementById('tripWx').scrollIntoView()); await page.screenshot({ path: `${OUT}/weather-trip.png` }); }
     ok('11–14 無 JS 錯誤', errors.length === 0, errors.slice(0, 3).join(' | '));
+    await ctx.close();
+  });
+
+  // 15–16. 預報圖：選日子、看圖示、點地點。樣本只有三個縣市，其餘導覽點讀不到就略過
+  part('15–16', async () => {
+    const { ctx, page, errors } = await open(browser, '#cam=121.1,23.9,8.6,0,30&wx=days');
+    await waitFor(page, () => document.querySelectorAll('#wxDays button').length === 7);
+    const data = () => page.evaluate(() => ({ on: [...document.querySelectorAll('#wxDays button')].findIndex((b) => b.getAttribute('aria-pressed') === 'true'), days: [...document.querySelectorAll('#wxDays button')].map((b) => b.getAttribute('aria-label')), text: document.getElementById('wxText').innerText.replace(/\s+/g, ' '), bar: document.getElementById('wxBar').offsetHeight }));
+    const a = await data();
+    ok('15 預報圖：七天可選，預設明天，說明列有各種天氣的處數與高低溫', a.on === 1 && a.bar === 0 && /晴或多雲 \d+ 處、陰或有霧 \d+ 處、有雨雪 \d+ 處/.test(a.text) && /1[78] 個縣市暫時讀不到/.test(a.text) && /最低 −4°C 雪山主峰/.test(a.text) && a.days.every((d) => /\d+ 處晴或多雲$/.test(d)), JSON.stringify(a));
+    await waitFor(page, () => window.__tw3d.map.getLayer('wx-days') && window.__tw3d.map.queryRenderedFeatures({ layers: ['wx-days'] }).length > 2);
+    const shown = await page.evaluate(() => window.__tw3d.map.queryRenderedFeatures({ layers: ['wx-days'] }).map((f) => `${f.properties.kind}|${f.properties.l.replace('\n', ' ')}`));
+    ok('15 圖示與氣溫畫在地點上；測站圖層不畫預報點', shown.includes('cloud|日月潭 12–22°C') && shown.includes('part|阿里山雲海 5–13°C') && await page.evaluate(() => !window.__tw3d.map.queryRenderedFeatures({ layers: ['wx-dot', 'wx-label'] }).length), shown.slice(0, 6).join('、'));
+    await page.click('#wxDays button:nth-child(5)');
+    const b = await data();
+    ok('15 換一天：說明跟著換，焦點留在按鈕', b.on === 4 && b.text !== a.text && await page.evaluate(() => document.activeElement === document.querySelectorAll('#wxDays button')[4]), b.text);
+    await page.evaluate(() => { window.__tw3d.map.jumpTo({ center: [120.936, 23.857], zoom: 11, pitch: 0 }); });
+    // 鏡頭剛跳完時圖示的命中範圍還在舊位置，等到點得到才點
+    const at = await (await waitFor(page, () => {
+      const { map, SPOTS } = window.__tw3d, s = SPOTS.find((x) => x.short === '日月潭'), q = map.project([s.lon, s.lat]);
+      return !map.isMoving() && map.queryRenderedFeatures([q.x, q.y - 22], { layers: ['wx-days'] }).length > 0 && [q.x, q.y - 22];
+    })).jsonValue();
+    await page.mouse.click(at[0], at[1]);
+    const w = await week(page);
+    ok('16 點導覽點圖示：開介紹卡並展開一週預報', await page.evaluate(() => document.getElementById('cardTitle').textContent.includes('日月潭') && document.getElementById('cardWeek').open) && w.days.length === 7, w.sum);
+    await page.click('#cardClose');
+    await page.evaluate(() => document.querySelector('#wxSeg [data-wx=temp]').click());
+    await settled(page);
+    const t = await wx(page);
+    ok('16 切回氣溫：日期列收起，圖層換回測站', t.stations && await page.evaluate(() => document.getElementById('wxDays').offsetHeight === 0 && document.getElementById('wxBar').offsetHeight > 0 && window.__tw3d.map.getLayoutProperty('wx-days', 'visibility') === 'none'), t.text);
+    ok('15–16 無 JS 錯誤', errors.length === 0, errors.slice(0, 3).join(' | '));
+    await ctx.close();
+  });
+
+  // 17–18. 開場與手機抽屜
+  part('17–18', async () => {
+    const { ctx, page, errors } = await open(browser, '', { mobile: true });
+    await waitFor(page, () => document.getElementById('veil').classList.contains('out'));
+    ok('17 開場：不等全部圖磚到齊就揭幕進場', await page.evaluate(() => window.__tw3d.map.isMoving() || window.__tw3d.map.getZoom() > 6));
+    await waitFor(page, () => !window.__tw3d.map.isMoving() && Math.abs(window.__tw3d.map.getZoom() - 6.45) < 0.05);
+    const cd = await ctx.newCDPSession(page), touch = (type, x, y) => cd.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] });
+    // 等抽屜的收合動畫跑完再量位置
+    const still = async () => { await page.waitForTimeout(100); await waitFor(page, () => document.getElementById('panel').getAnimations().length === 0); };
+    const drag = async (x, y0, y1) => { await touch('touchStart', x, y0); for (let i = 1; i <= 6; i++) { await touch('touchMove', x, y0 + ((y1 - y0) * i) / 6); await page.waitForTimeout(30); } await touch('touchEnd', x, y1); await still(); };
+    const st = () => page.evaluate(() => { const r = document.getElementById('panel').getBoundingClientRect(); return { open: document.body.classList.contains('sheet-open'), top: Math.round(r.top), inline: document.getElementById('panel').style.transform, tab: document.querySelector('.tabs [aria-selected=true]').textContent, y: Math.round(window.__tw3d.map.project([120.96, 23.6]).y) }; });
+    const s0 = await st();
+    await drag(120, 822, 420);
+    await waitFor(page, () => !window.__tw3d.map.isMoving());
+    const s1 = await st();
+    ok('18 從分頁列往上滑：抽屜打開、不切換分頁，台灣移到抽屜上方', !s0.open && s1.open && s1.inline === '' && s1.tab === s0.tab && s1.y < s1.top && s0.y > s1.top, JSON.stringify([s0, s1]));
+    await drag(195, s1.top + 12, 760);
+    await waitFor(page, () => !window.__tw3d.map.isMoving());
+    const s2 = await st();
+    ok('18 從把手往下滑：抽屜收起，地圖回到原位', !s2.open && s2.top === s0.top && Math.abs(s2.y - s0.y) < 4, JSON.stringify(s2));
+    await page.tap('#sheetHandle');
+    await still();
+    ok('18 點把手仍可開合', (await st()).open);
+    ok('17–18 無 JS 錯誤', errors.length === 0, errors.slice(0, 3).join(' | '));
     await ctx.close();
   });
   await Promise.all(lanes);

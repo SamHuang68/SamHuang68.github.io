@@ -81,7 +81,7 @@ kbd {
   position: fixed; inset: 0; z-index: 50;
   display: grid; place-items: center;
   background: radial-gradient(120% 90% at 50% 40%, #11151c 0%, #07080a 70%);
-  transition: opacity 1.4s ease, visibility 1.4s;
+  transition: opacity .8s ease, visibility .8s;
 }
 .veil.out { opacity: 0; visibility: hidden; }
 .veil-inner { text-align: center; }
@@ -364,6 +364,13 @@ body.panel-collapsed .panel-toggle { left: var(--gap); }
 .wx p b { color: var(--text); font-weight: 600; }
 .wx .linklike { color: var(--accent); font-size: inherit; text-decoration: underline; text-underline-offset: 3px; }
 .wx .wx-warn { color: #ffc46b; }
+/* 預報圖的日期列：色條是晴或多雲的導覽點比例 */
+#wxDays { margin: 7px 0 0; }
+#wxDays button { min-height: 50px; padding: 5px 0 4px; color: var(--text); align-content: center; }
+#wxDays i { width: 62%; height: 4px; border-radius: 2px; background: linear-gradient(90deg, #ffd166 calc(var(--v) * 100%), rgba(126, 200, 255, .32) 0); }
+#wxDays small { font-size: 11px; color: var(--text-dim); }
+.wx-bar[hidden] { display: none; }
+.maplibregl-popup .wk { padding: 0; margin: 6px 0; }
 .wx-bar { margin: 8px 6px 0; padding-right: 84px; position: relative; }
 .wx-bar i { display: block; height: 6px; border-radius: 3px; }
 .wx-bar div { position: relative; height: 15px; font: 10.5px/15px var(--mono); color: var(--text-dim); }
@@ -776,6 +783,8 @@ body:not(.panel-collapsed) .maplibregl-ctrl-bottom-right { left: calc(var(--inse
   body.panel-collapsed .panel { transform: translateY(calc(100% - var(--peek) - var(--safe-b))); opacity: 1; pointer-events: auto; }
   /* 把手的觸控高度 24 px（WCAG 2.5.8）；多出的 6 px 從分頁鈕上下內距扣回，抽屜露出的高度不變 */
   .sheet-handle { display: grid; place-items: center; height: 24px; border: 0; background: none; padding: 0; }
+  .sheet-handle, .tabs { touch-action: none; } /* 上下滑動由 bindSheetDrag 處理 */
+  .panel.dragging { transition: none; }
   .sheet-handle span { width: 38px; height: 4px; border-radius: 4px; background: rgba(255, 255, 255, .25); }
   .tabs { padding-top: 0; }
   .tabs button { padding: 3px 4px 7px; }
@@ -818,7 +827,7 @@ body:not(.panel-collapsed) .maplibregl-ctrl-bottom-right { left: calc(var(--inse
   body.sheet-open .wx { display: none; }
   /* 卡片開著時只留切換列，讓出地標；當地天氣看卡片，關掉卡片說明就回來 */
   body.card-open:not(.profile-open) .wx { padding-bottom: 5px; }
-  body.card-open:not(.profile-open) .wx .wx-bar, body.card-open:not(.profile-open) .wx #wxText, body.card-open:not(.profile-open) .wx p { display: none; }
+  body.card-open:not(.profile-open) .wx .wx-bar, body.card-open:not(.profile-open) .wx .day-row, body.card-open:not(.profile-open) .wx #wxText, body.card-open:not(.profile-open) .wx p { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -902,9 +911,10 @@ body:not(.panel-collapsed) .maplibregl-ctrl-bottom-right { left: calc(var(--inse
 #drive .trip-when input, #drive .trip-when select { display: block; width: 100%; min-width: 0; height: 40px; margin-top: 4px; padding: 0 8px; font-size: 16px; color: var(--text); background: var(--ink); border: 1px solid var(--line-strong); border-radius: 8px; color-scheme: dark; }
 @media (max-width: 460px) { .trip-when { grid-template-columns: 1fr; } }
 #trip #tripDepartHint, #trip #tripSkyNote { margin: 6px 0 0; font-size: 12px; color: var(--text-dim); }
-#tripDays { display: flex; gap: 4px; margin: 10px 0 4px; }
-#tripDays button { flex: 1 1 0; min-width: 0; min-height: 62px; padding: 6px 0; display: grid; gap: 2px; justify-items: center; border: 1px solid var(--line); border-radius: 9px; background: rgba(255, 255, 255, .03); font-size: 12px; }
-#tripDays button[aria-pressed="true"] { border-color: #90e2c0; background: #14362f; }
+.day-row { display: flex; gap: 4px; margin: 10px 0 4px; }
+.day-row[hidden] { display: none; }
+.day-row button { flex: 1 1 0; min-width: 0; min-height: 62px; padding: 6px 0; display: grid; gap: 2px; justify-items: center; border: 1px solid var(--line); border-radius: 9px; background: rgba(255, 255, 255, .03); font-size: 12px; }
+.day-row button[aria-pressed="true"] { border-color: #90e2c0; background: #14362f; }
 #trip #tripDays small { margin: 0; font-size: 11.5px; color: var(--text-dim); }
 #trip #tripSky { list-style: none; margin: 0; padding: 0; }
 #trip #tripSky li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; gap: 8px; align-items: center; padding: 8px 4px; font-size: 14px; }

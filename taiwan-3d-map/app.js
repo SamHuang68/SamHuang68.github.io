@@ -5,7 +5,7 @@
 // 地震目錄（USGS ComCat 快照＋即時補抓）與 PB2002 板塊邊界放在 quakes.json，開啟圖層時才載入。
 // 旅遊專項（自行車環島、步道、百岳、GPX、飛覽）的程式在 travel.js，資料在三份 JSON，都在第一次用到時才載入。
 import * as maplibregl from 'https://cdn.jsdelivr.net/npm/maplibre-gl@6.14.0/dist/maplibre-gl.mjs';
-import { SPOTS, TOURS } from './data.js?v=2.26.0';
+import { SPOTS, TOURS } from './data.js?v=2.27.0';
 
 // ---------------------------------------------------------------- 常數
 const TERRARIUM = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png';
@@ -601,7 +601,7 @@ try {
     container: 'map',
     style: buildStyle(),
     center: [121, 23.7],
-    zoom: 1.6,
+    zoom: isMobile() ? 2.3 : 3, // 開場看得到地球弧線；離台灣近一點，進場只要 4 秒
     pitch: 0,
     bearing: 0,
     minZoom: 1,
@@ -625,14 +625,24 @@ addEventListener('load', () => {
   if (cv.clientWidth !== c.clientWidth || cv.clientHeight !== c.clientHeight) map.resize();
 }, { once: true });
 
+// 地球還在載入時就先抓全島視角要用的衛星圖塊，飛抵時直接從瀏覽器快取取用，不會先看到模糊的台灣。
+// 這些圖塊抵達後本來就要下載；分享連結開的是別處，不預抓
+if (!location.hash) {
+  const z = isMobile() ? 7 : 8, n = 2 ** z; // 圖塊 256 px，層級比鏡頭縮放大 1
+  const tx = (lon) => Math.floor(((lon + 180) / 360) * n), ty = (lat) => Math.floor(((1 - Math.asinh(Math.tan((lat * Math.PI) / 180)) / Math.PI) / 2) * n);
+  for (let x = tx(118.5); x <= tx(123); x++) for (let y = ty(26); y <= ty(21.5); y++) fetch(ESRI.replace('{z}', z).replace('{x}', x).replace('{y}', y)).catch(() => {});
+}
+
 const attribution = new maplibregl.AttributionControl({ compact: true, customAttribution: 'MapLibre GL JS' });
 map.addControl(attribution, 'bottom-right');
 // 寬螢幕上 compact 仍預設展開；收成「i」按鈕，點開才顯示完整來源。
-map.once('idle', () => attribution._container?.classList.remove('maplibregl-compact-show'));
+const foldAttribution = () => attribution._container?.classList.remove('maplibregl-compact-show');
+map.once('idle', foldAttribution);
 map.addControl(new maplibregl.ScaleControl({ unit: 'metric', maxWidth: 110 }), 'bottom-left');
 // 附上圖源與圖磚，偶發的請求錯誤才查得到是哪個圖層（例如「The user aborted a request.」）
 map.on('error', (e) => console.warn('[map]', e.error?.message || e, e.sourceId ? `(${e.sourceId}${e.tile ? ` ${e.tile.tileID.canonical.z}/${e.tile.tileID.canonical.x}/${e.tile.tileID.canonical.y}` : ''})` : ''));
-const mapReady = new Promise((resolve) => map.once('load', resolve));
+// 樣式就緒即可加圖源、圖層與飛行。不等 load：它要衛星、地形、向量圖磚與字型全部到齊，第一次開啟常要 4–6 秒
+const mapReady = new Promise((resolve) => map.once('style.load', resolve));
 
 const beaconEl = document.createElement('div');
 beaconEl.className = 'beacon';
@@ -649,8 +659,10 @@ const profileHeight = () => profileEl.offsetHeight || (isMobile() ? 190 : 212);
 
 function viewPadding() {
   const p = { top: 0, bottom: 0, left: 0, right: 0 };
+  const bar = $('wx').offsetHeight ? Math.min($('wx').getBoundingClientRect().bottom, innerHeight * 0.4) : 0; // 天氣說明列
   if (isMobile()) {
-    p.top = 56; p.right = 52; p.bottom = 58;
+    p.top = Math.max(56, bar); p.right = 52; p.bottom = 58;
+    if (document.body.classList.contains('sheet-open')) return { ...p, right: 0, bottom: panelEl.offsetHeight }; // 抽屜開著時工具列收起
     if (!profileEl.hidden) p.bottom += profileHeight() + 10;
     else if (!cardEl.hidden) p.bottom += Math.min(cardEl.offsetHeight, innerHeight * 0.5) + 8;
     return p;
@@ -660,6 +672,7 @@ function viewPadding() {
   if (!document.body.classList.contains('panel-collapsed')) p.left = gap + (parseFloat(cs.getPropertyValue('--panel-w')) || 344);
   p.right = cardEl.hidden ? 64 : innerWidth - cardEl.getBoundingClientRect().left;
   if (!profileEl.hidden) p.bottom = profileHeight() + 24;
+  p.top = bar * 0.3; // 只讓出台灣北端；整條讓出來會把恆春推出畫面
   return p;
 }
 
@@ -669,6 +682,9 @@ function relayout(duration = 450) {
   if (tour.playing || orbit.on) { map.setPadding(viewPadding()); return; }
   map.easeTo({ padding: viewPadding(), duration: reduceMQ.matches ? 0 : duration });
 }
+
+// 飛行中就等它結束。延後一拍：jumpTo、flyTo 會先送出上一段的 moveend，立刻補位會把鏡頭拉回舊位置
+const settleLayout = () => (map.isMoving() ? map.once('moveend', () => setTimeout(relayout)) : relayout());
 
 // 窄桌面（2.11.2）：借用面板的工具（海嘯、可視範圍、日照時數、集水區）開啟或重算時，結果面板被左邊的探索面板與
 // 右邊的介紹卡夾住、寬度不到 420 px，就自動收起探索面板。寬度算法同 app.css 的 --inset-l、--inset-r（.profile 的左右界）。
@@ -2927,7 +2943,7 @@ const travelEarlyClicks = [];
 function useTravel() {
   if (!travelImport) {
     travelTries++;
-    travelImport = import(`./travel.js?v=2.26.0${travelTries > 1 ? `&retry=${travelTries}` : ''}`).then((m) => {
+    travelImport = import(`./travel.js?v=2.27.0${travelTries > 1 ? `&retry=${travelTries}` : ''}`).then((m) => {
       m.init({ maplibregl, map, $, travel, ride, profile, beacon, cardEl, esc, pathIndex, clamp, fmtInt, isMobile, withTimeout,
         mapReady, viewPadding, relayout, distanceKm, bearingTo, compassWord, nextSunrise, computeHorizonSunrise, alpinePhysics, renderAlpineAtmoHtml, renderPathGradeHtml, renderCardNow, clearSpot, closeCard, setPlayIcon, stopTour, stopOrbit,
         stopQuakes, closeProfile, profileForSpot, showPathProfile, setSheet, toast, announceCard, announce, GRADE_STOPS, DIF_COLORS, EMPTY });
@@ -2947,9 +2963,9 @@ let WX = null, wxImport = null, wxTries = 0;
 function useWeather() {
   if (!wxImport) {
     wxTries++;
-    wxImport = import(`./即時天氣.js?v=2.26.0${wxTries > 1 ? `&retry=${wxTries}` : ''}`).then(async (m) => {
+    wxImport = import(`./即時天氣.js?v=2.27.0${wxTries > 1 ? `&retry=${wxTries}` : ''}`).then(async (m) => {
       await mapReady;
-      m.init({ maplibregl, map, $, esc, fmtInt, isMobile, distanceKm, compassWord, elevationAt });
+      m.init({ maplibregl, map, $, esc, fmtInt, isMobile, distanceKm, compassWord, elevationAt, SPOTS, FEATURED, relayout: settleLayout, selectSpot: (id) => { stopTour(); selectSpot(byId.get(id)); } });
       WX = m;
       return m;
     });
@@ -3756,7 +3772,7 @@ $('deviceStart').onclick=async()=>{
       if (!first || point.time-first.time>20000) {first=point;return;}
       if (point.time-first.time<4000) return;
       try {
-        const api=await import('./即時交通.js?v=2.26.0');
+        const api=await import('./即時交通.js?v=2.27.0');
         if (run!==deviceRun) return;
         const base={local:{reports:[]},speeds:new Map()};
         const measured=api.withDeviceSpeed(base,first,point);
@@ -3839,7 +3855,7 @@ function updateLiveMap() {
 }
 
 async function queryTraffic(ids,sort,force,token) {
-  const api=await import('./即時交通.js?v=2.26.0');
+  const api=await import('./即時交通.js?v=2.27.0');
   let live=await api.traffic(force,ids.map(id=>tripPoint(byId.get(id))));
   if (token!==requestId) return;
   if (samplePair) {
@@ -4265,6 +4281,37 @@ function setSheet(open) {
   document.body.classList.toggle('sheet-open', open);
   $('sheetHandle').setAttribute('aria-expanded', String(open));
   syncInert();
+  // 地圖中心移到抽屜以外的可視範圍；呼叫端接著飛行時 relayout 會自己略過
+  if (isMobile()) setTimeout(relayout, 60);
+}
+
+// 手機抽屜可以上下滑：跟著手指移動，放開時依位置與速度決定開合。移動不到 8 px 仍算點按
+function bindSheetDrag() {
+  let start = null, last = null, dragged = false;
+  const hiddenBy = () => panelEl.offsetHeight - $('sheetHandle').offsetHeight - document.querySelector('.tabs').offsetHeight;
+  for (const el of [$('sheetHandle'), document.querySelector('.tabs')]) {
+    el.addEventListener('pointerdown', (e) => { dragged = false; start = isMobile() && e.isPrimary ? { y: e.clientY, base: document.body.classList.contains('sheet-open') ? 0 : hiddenBy() } : null; });
+    el.addEventListener('pointermove', (e) => {
+      if (!start || (!dragged && Math.abs(e.clientY - start.y) < 8)) return;
+      if (!dragged) { dragged = true; el.setPointerCapture(e.pointerId); panelEl.classList.add('dragging'); }
+      const at = clamp(start.base + e.clientY - start.y, 0, hiddenBy());
+      last = { at, v: last && e.timeStamp > last.t ? (e.clientY - last.y) / (e.timeStamp - last.t) : 0, y: e.clientY, t: e.timeStamp };
+      panelEl.style.transform = `translateY(${at}px)`;
+    });
+    const end = () => {
+      if (!start) return;
+      start = null;
+      if (!dragged) return;
+      panelEl.classList.remove('dragging');
+      panelEl.style.transform = '';
+      setSheet(Math.abs(last.v) > 0.4 ? last.v < 0 : last.at < hiddenBy() / 2);
+      last = null;
+    };
+    el.addEventListener('pointerup', end);
+    el.addEventListener('pointercancel', end);
+    // 拖曳放開後瀏覽器仍會送出 click，攔下來才不會又切換一次
+    el.addEventListener('click', (e) => { if (dragged) { e.stopPropagation(); e.preventDefault(); dragged = false; } }, true);
+  }
 }
 
 function togglePanel() {
@@ -4323,6 +4370,7 @@ function bindUI() {
       setTab(n.dataset.tab, true);
     });
   });
+  bindSheetDrag();
   $('sheetHandle').addEventListener('click', () => setSheet(!document.body.classList.contains('sheet-open')));
   $('panelToggle').addEventListener('click', togglePanel);
   $('brandHome').addEventListener('click', goHome);
@@ -4677,7 +4725,7 @@ renderSpotList();
 renderTours();
 bindUI();
 
-map.on('load', () => {
+mapReady.then(() => {
   bindMap();
   applyBase();
   applySea();
@@ -4685,17 +4733,21 @@ map.on('load', () => {
   for (const inp of document.querySelectorAll('#overlayToggles input')) applyOverlay(inp.dataset.overlay, inp.checked);
   updateHudCam();
 
-  const veil = $('veil');
-  const reveal = () => veil.classList.add('out');
-  map.once('idle', reveal);
-  setTimeout(reveal, 3500);
-
+  let started = false;
   const go = () => {
+    if (started) return;
+    started = true;
+    map.off('render', check);
+    foldAttribution();
+    $('veil').classList.add('out');
     if (applyHash()) return;
     if (reduceMQ.matches) map.jumpTo({ ...HOME(), padding: viewPadding() });
-    else map.flyTo({ ...HOME(), padding: viewPadding(), duration: 7000, curve: 1.6, essential: false });
+    else map.flyTo({ ...HOME(), padding: viewPadding(), duration: 4000, curve: 1.5, essential: false });
   };
-  setTimeout(go, reduceMQ.matches ? 0 : 900);
+  // 地球的衛星影像一到就揭幕並起飛，最多等 2.5 秒；其餘圖層在進場途中補上
+  const check = () => { if (map.isSourceLoaded('sat')) go(); };
+  map.on('render', check);
+  setTimeout(go, reduceMQ.matches ? 0 : 2500);
 });
 
 addEventListener('hashchange', () => applyHash());

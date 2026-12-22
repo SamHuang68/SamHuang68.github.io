@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>台灣 3D 地景</title>
   <meta name="description" content="在 3D 地球上飛覽台灣：即時串流衛星影像與實測地形，88 處導覽點、附近探索、自訂行程、行車估時與即時路況、14 條主題路線、日照與海平面模擬、地形剖面、半世紀地震目錄與隱沒帶震源剖面、中央氣象署即時氣溫雷達雨量與風，以及自行車環島、健行步道與百岳旅遊專項。">
-  <meta name="app-version" content="2.26.0">
+  <meta name="app-version" content="2.27.0">
   <meta name="theme-color" content="#0b0d10">
   <meta property="og:type" content="website">
   <meta property="og:title" content="台灣 3D 地景">
@@ -18,7 +18,7 @@
   <link rel="preconnect" href="https://tiles.openfreemap.org" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Serif+TC:wght@600;700&display=swap">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@6.14.0/dist/maplibre-gl.css">
-  <link rel="stylesheet" href="app.css?v=2.26.0">
+  <link rel="stylesheet" href="app.css?v=2.27.0">
 </head>
 <body>
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -204,15 +204,16 @@
       </div>
 
       <div class="group">
-        <h2 class="group-title">此刻天氣</h2>
-        <div class="segmented" id="wxPaneSeg" role="radiogroup" aria-label="此刻天氣圖層">
+        <h2 class="group-title">此刻天氣與預報</h2>
+        <div class="segmented" id="wxPaneSeg" role="radiogroup" aria-label="天氣與預報圖層">
           <button type="button" role="radio" aria-checked="true" data-wx="">關</button>
           <button type="button" role="radio" aria-checked="false" data-wx="temp">氣溫</button>
           <button type="button" role="radio" aria-checked="false" data-wx="radar">雷達</button>
           <button type="button" role="radio" aria-checked="false" data-wx="rain">雨量</button>
           <button type="button" role="radio" aria-checked="false" data-wx="wind">風</button>
+          <button type="button" role="radio" aria-checked="false" data-wx="days">預報</button>
         </div>
-        <p class="hint">中央氣象署八百多個測站與雷達回波，每 5 分鐘更新。點測站看完整讀數。</p>
+        <p class="hint">中央氣象署八百多個測站與雷達回波，每 5 分鐘更新。點測站看完整讀數。「預報」選一天，看全臺哪裡放晴。</p>
       </div>
 
       <div class="group" id="quakeGroup">
@@ -327,17 +328,19 @@
     <svg class="ic" aria-hidden="true"><use href="#i-panel"/></svg>
   </button>
 
-  <section class="wx" id="wx" aria-label="此刻天氣" hidden>
+  <section class="wx" id="wx" aria-label="天氣" hidden>
     <div class="wx-head">
       <div class="segmented" id="wxSeg" role="radiogroup" aria-label="天氣圖層">
         <button type="button" role="radio" aria-checked="false" data-wx="temp">氣溫</button>
         <button type="button" role="radio" aria-checked="false" data-wx="radar">雷達</button>
         <button type="button" role="radio" aria-checked="false" data-wx="rain">雨量</button>
         <button type="button" role="radio" aria-checked="false" data-wx="wind">風</button>
+        <button type="button" role="radio" aria-checked="false" data-wx="days">預報</button>
       </div>
       <button class="icon-btn" id="wxClose" type="button" aria-label="關閉天氣圖層"><svg class="ic" aria-hidden="true"><use href="#i-close"/></svg></button>
     </div>
     <div class="wx-bar" id="wxBar" aria-hidden="true"></div>
+    <div class="day-row" id="wxDays" role="group" aria-label="選一天看預報；數字是晴或多雲的導覽點" hidden></div>
     <p id="wxText" role="status"></p>
     <p class="wx-warn" id="wxWarn" hidden></p>
   </section>
@@ -386,7 +389,7 @@
     <button class="tool" id="tZoomOut" type="button" title="縮小" aria-label="縮小"><svg class="ic" aria-hidden="true"><use href="#i-minus"/></svg></button>
     <button class="tool" id="tPitch" type="button" title="切換俯視／立體 (P)" aria-label="切換俯視或立體" aria-pressed="true"><svg class="ic" aria-hidden="true"><use href="#i-cube"/></svg></button>
     <button class="tool" id="tOrbit" type="button" title="環繞飛行 (O)" aria-label="環繞飛行" aria-pressed="false"><svg class="ic" aria-hidden="true"><use href="#i-orbit"/></svg></button>
-    <button class="tool" id="tWeather" type="button" title="此刻天氣：氣溫、雷達回波、雨量與風" aria-label="此刻天氣" aria-pressed="false"><svg class="ic" aria-hidden="true"><use href="#i-cloud"/></svg></button>
+    <button class="tool" id="tWeather" type="button" title="天氣：氣溫、雷達回波、雨量、風與一週預報" aria-label="天氣" aria-pressed="false"><svg class="ic" aria-hidden="true"><use href="#i-cloud"/></svg></button>
     <button class="tool" id="tProfile" type="button" title="地形剖面與雙點通視" aria-label="地形剖面" aria-pressed="false"><svg class="ic" aria-hidden="true"><use href="#i-profile"/></svg></button>
     <button class="tool" id="tRain" type="button" title="落雨順流追蹤 (R)：點選山坡看雨水流向何處出海" aria-label="落雨順流追蹤" aria-pressed="false"><svg class="ic" aria-hidden="true"><use href="#i-drop"/></svg></button>
     <button class="tool" id="tBasin" type="button" title="集水區與洪峰流量 (W)：點溪流上一點，看上游集水區、集流時間與洪峰流量" aria-label="集水區與洪峰流量" aria-pressed="false"><svg class="ic" aria-hidden="true"><use href="#i-basin"/></svg></button>
@@ -445,7 +448,7 @@
       <li><b>衛星影像</b>：Esri World Imagery（Esri、Maxar、Earthstar Geographics）。</li>
       <li><b>地形與水深</b>：Mapzen Terrarium，AWS Open Data 公開資料集，整合 SRTM、GEBCO 等來源；游標高程與剖面直接解碼同一份資料。高縮放圖磚偶有往下掉的壞值，比周圍低 400 m 以上的坑點（含幾個像素連成的小塊）會補成鄰點中位數。</li>
       <li><b>地名、河川、道路、建築</b>：OpenFreeMap 向量圖磚，© OpenMapTiles、© OpenStreetMap 貢獻者。</li>
-      <li><b>此刻天氣</b>：中央氣象署開放資料（政府資料開放授權），取自 AWS 公開資料集 cwa_opendata。氣溫、風與天氣用自動氣象站與署屬氣象站，雨量用自動雨量站，雷達回波為整合合成圖（每 10 分鐘一張），另附各縣市天氣警特報。觀測未經人工檢核，超過 3 小時的不顯示。介紹卡取 30 km 內、位置與海拔最接近的測站；海拔差 300 m 以上時，以每 100 m 降 0.6°C 換算並標示。0°C 高度由海拔 2,000 m 以上測站的氣溫對高度做直線迴歸推估。一週預報：百岳與高山導覽點用 3 km 內的登山預報點，其餘用所在鄉鎮的預報；鄉鎮預報點超過 15 km 時改用 8 km 內的登山預報點。海拔差 300 m 以上時同樣換算；一天的低溫取當日起算各時段的最低值。行程沿途天氣依出發時間、車程與停留時間推算抵達時刻，三天內用逐 3 小時預報，之後用逐 12 小時或逐日預報。僅供參考，防災請以中央氣象署發布為準。</li>
+      <li><b>此刻天氣</b>：中央氣象署開放資料（政府資料開放授權），取自 AWS 公開資料集 cwa_opendata。氣溫、風與天氣用自動氣象站與署屬氣象站，雨量用自動雨量站，雷達回波為整合合成圖（每 10 分鐘一張），另附各縣市天氣警特報。觀測未經人工檢核，超過 3 小時的不顯示。介紹卡取 30 km 內、位置與海拔最接近的測站；海拔差 300 m 以上時，以每 100 m 降 0.6°C 換算並標示。0°C 高度由海拔 2,000 m 以上測站的氣溫對高度做直線迴歸推估。一週預報：百岳與高山導覽點用 3 km 內的登山預報點，其餘用所在鄉鎮的預報；鄉鎮預報點超過 15 km 時改用 8 km 內的登山預報點。海拔差 300 m 以上時同樣換算；一天的低溫取當日起算各時段的最低值。「預報」圖層把同一套預報畫在每個導覽點上，另加署方 151 個登山預報點，每天的圖示取白天時段。行程沿途天氣依出發時間、車程與停留時間推算抵達時刻，三天內用逐 3 小時預報，之後用逐 12 小時或逐日預報。僅供參考，防災請以中央氣象署發布為準。</li>
       <li><b>日照</b>：以 NOAA 太陽位置近似公式計算台灣中部（23.7°N, 121°E）的方位與仰角。</li>
       <li><b>海平面</b>：只依高程門檻著色，不模擬潮汐、地層下陷與堤防，僅供示意。</li>
       <li><b>地震目錄</b>：美國地質調查所 USGS ANSS ComCat，1973 年起、北緯 20.5–26.5°、東經 118.5–124.5°、規模 4 以上，2026-11-02 快照，開啟時再向 USGS 即時補抓之後的地震。早年觀測網較疏，小地震紀錄偏少；震源深度以 USGS 定位為準，其中約三成是定位時固定的 10、33 或 35 km（剖面上畫成空心）。規模為 USGS 發布值（大地震多為地震矩規模 Mw），可能與中央氣象署的芮氏規模不同，例如 921 集集地震 USGS 為 7.7、氣象署為 7.3，2024 年花蓮地震分別為 7.4 與 7.2。</li>
@@ -527,7 +530,7 @@
             <label>每站停留<select id="tripStay"><option value="0">不停留</option><option value="30">30 分</option><option value="60" selected>1 小時</option><option value="120">2 小時</option><option value="180">3 小時</option></select></label>
           </div>
           <p id="tripDepartHint">留空為現在出發。抵達時間用上面的車程估算。</p>
-          <div id="tripDays" role="group" aria-label="比較未來七天同一時間出發"></div>
+          <div class="day-row" id="tripDays" role="group" aria-label="比較未來七天同一時間出發"></div>
           <ol id="tripSky" aria-label="各站抵達時的預報"></ol>
           <p id="tripSkyNote" role="status"></p>
         </section>
@@ -577,6 +580,6 @@
     </div>
   </section>
   <button class="btn" id="tripBack" hidden>返回行程</button>
-  <script type="module" src="app.js?v=2.26.0"></script>
+  <script type="module" src="app.js?v=2.27.0"></script>
 </body>
 </html>
