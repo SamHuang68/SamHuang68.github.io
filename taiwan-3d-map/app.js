@@ -5,7 +5,7 @@
 // 地震目錄（USGS ComCat 快照＋即時補抓）與 PB2002 板塊邊界放在 quakes.json，開啟圖層時才載入。
 // 旅遊專項（自行車環島、步道、百岳、GPX、飛覽）的程式在 travel.js，資料在三份 JSON，都在第一次用到時才載入。
 import * as maplibregl from 'https://cdn.jsdelivr.net/npm/maplibre-gl@6.14.0/dist/maplibre-gl.mjs';
-import { SPOTS, TOURS } from './data.js?v=2.27.0';
+import { SPOTS, TOURS } from './data.js?v=2.28.0';
 
 // ---------------------------------------------------------------- 常數
 const TERRARIUM = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png';
@@ -2943,7 +2943,7 @@ const travelEarlyClicks = [];
 function useTravel() {
   if (!travelImport) {
     travelTries++;
-    travelImport = import(`./travel.js?v=2.27.0${travelTries > 1 ? `&retry=${travelTries}` : ''}`).then((m) => {
+    travelImport = import(`./travel.js?v=2.28.0${travelTries > 1 ? `&retry=${travelTries}` : ''}`).then((m) => {
       m.init({ maplibregl, map, $, travel, ride, profile, beacon, cardEl, esc, pathIndex, clamp, fmtInt, isMobile, withTimeout,
         mapReady, viewPadding, relayout, distanceKm, bearingTo, compassWord, nextSunrise, computeHorizonSunrise, alpinePhysics, renderAlpineAtmoHtml, renderPathGradeHtml, renderCardNow, clearSpot, closeCard, setPlayIcon, stopTour, stopOrbit,
         stopQuakes, closeProfile, profileForSpot, showPathProfile, setSheet, toast, announceCard, announce, GRADE_STOPS, DIF_COLORS, EMPTY });
@@ -2963,9 +2963,9 @@ let WX = null, wxImport = null, wxTries = 0;
 function useWeather() {
   if (!wxImport) {
     wxTries++;
-    wxImport = import(`./即時天氣.js?v=2.27.0${wxTries > 1 ? `&retry=${wxTries}` : ''}`).then(async (m) => {
+    wxImport = import(`./即時天氣.js?v=2.28.0${wxTries > 1 ? `&retry=${wxTries}` : ''}`).then(async (m) => {
       await mapReady;
-      m.init({ maplibregl, map, $, esc, fmtInt, isMobile, distanceKm, compassWord, elevationAt, SPOTS, FEATURED, relayout: settleLayout, selectSpot: (id) => { stopTour(); selectSpot(byId.get(id)); } });
+      m.init({ maplibregl, map, $, esc, fmtInt, isMobile, distanceKm, compassWord, elevationAt, demTile, SPOTS, FEATURED, relayout: settleLayout, selectSpot: (id) => { stopTour(); selectSpot(byId.get(id)); } });
       WX = m;
       return m;
     });
@@ -3221,6 +3221,8 @@ function updateHudPos(lngLat) {
       if (e < 0) txt += ` · 水深 <b>${fmtInt(-e)}</b> m`;
       else if (e >= 1500) txt += ` · 海拔 <b>${fmtInt(e)}</b> m · 含氧 <b>${alpinePhysics(e).o2Pct}%</b>`;
       else txt += ` · 海拔 <b>${fmtInt(e)}</b> m`;
+      const t = WX?.tempAt(ll.lng, ll.lat, e);
+      if (t) txt += ` · 氣溫${t}`;
     } catch { /* 圖磚未取得時只顯示座標 */ }
     $('hudPos').innerHTML = txt;
     hudBusy = false;
@@ -3772,7 +3774,7 @@ $('deviceStart').onclick=async()=>{
       if (!first || point.time-first.time>20000) {first=point;return;}
       if (point.time-first.time<4000) return;
       try {
-        const api=await import('./即時交通.js?v=2.27.0');
+        const api=await import('./即時交通.js?v=2.28.0');
         if (run!==deviceRun) return;
         const base={local:{reports:[]},speeds:new Map()};
         const measured=api.withDeviceSpeed(base,first,point);
@@ -3855,7 +3857,7 @@ function updateLiveMap() {
 }
 
 async function queryTraffic(ids,sort,force,token) {
-  const api=await import('./即時交通.js?v=2.27.0');
+  const api=await import('./即時交通.js?v=2.28.0');
   let live=await api.traffic(force,ids.map(id=>tripPoint(byId.get(id))));
   if (token!==requestId) return;
   if (samplePair) {
@@ -4617,12 +4619,16 @@ function bindMap() {
       showQuakePopup(quake.list[f.properties.i]);
       return;
     }
-    if (isMobile()) {
-      setSheet(false);
+    // 手機沒有游標：點一下讀座標與海拔。開著氣溫圖時桌面也能點，多一行推估氣溫
+    const phone = isMobile();
+    if (phone || WX?.mode() === 'temp') {
+      if (phone) setSheet(false);
       elevationAt(e.lngLat.lng, e.lngLat.lat, clamp(Math.floor(map.getZoom()) + 1, 6, 12)).then((v) => {
+        const t = WX?.tempAt(e.lngLat.lng, e.lngLat.lat, v);
+        if (!phone && !t) return;
         new maplibregl.Popup({ closeButton: false, offset: 8, maxWidth: '240px' })
           .setLngLat(e.lngLat)
-          .setHTML(`${e.lngLat.lat.toFixed(4)}°N ${e.lngLat.lng.toFixed(4)}°E<br>${v < 0 ? '水深' : '海拔'} <b>${fmtInt(Math.abs(v))}</b> m`)
+          .setHTML(`${e.lngLat.lat.toFixed(4)}°N ${e.lngLat.lng.toFixed(4)}°E<br>${v < 0 ? '水深' : '海拔'} <b>${fmtInt(Math.abs(v))}</b> m${t ? `<br>推估氣溫${t}` : ''}`)
           .addTo(map);
       }).catch(() => {});
     }

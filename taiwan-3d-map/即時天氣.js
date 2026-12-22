@@ -8,7 +8,7 @@ const MAX_AGE = 3 * 3600; // 觀測超過 3 小時的測站不顯示
 const RAD = Math.PI / 180;
 
 let C, map, $;
-const S = { mode: null, token: 0, timer: 0, radar: null, points: [], popup: null, day: null }; // day：預報圖選的日子（臺灣時間的日序）
+const S = { mode: null, token: 0, timer: 0, radar: null, points: [], popup: null, day: null, field: null, fieldId: 0 }; // day：預報圖選的日子（臺灣時間的日序）
 
 // 色階：[值, 顏色]。雷達色標由署方圖檔與同時刻的數值網格（O-A0059-001）逐格比對得出
 const RADAR_RAMP = [[0, '#00ffff'], [7, '#007fff'], [14, '#0000ff'], [15, '#00ff00'], [25, '#009600'], [30, '#ffff00'], [35, '#ffc800'], [40, '#ff7800'], [45, '#ff0000'], [55, '#b40000'], [60, '#ff00ff'], [65, '#9600ff']];
@@ -59,7 +59,7 @@ async function read(kind) {
     if (!r.ok) throw Error('天氣服務沒有回應');
     data = await r.json();
   } catch {
-    const m = await import('../scripts/路況服務.mjs?v=2.27.0');
+    const m = await import('../scripts/路況服務.mjs?v=2.28.0');
     const signal = AbortSignal.timeout(20000);
     data = await (isForecast(kind) ? m.forecast(`/${kind}`, signal) : m[kind === 'weather' ? 'currentWeather' : 'currentRain'](signal));
   }
@@ -160,6 +160,79 @@ async function addForecastLayer() {
     'symbol-sort-key': ['get', 'k'] }, paint: { 'text-color': '#ffffff', 'text-halo-color': 'rgba(6,9,14,0.92)', 'text-halo-width': 1.7 } }, map.getLayer('cursor') ? 'cursor' : undefined);
 }
 
+// ---------------------------------------------------------------- 氣溫場：把測站氣溫推估到整座地形
+// 推估＝全臺直線遞減（a＋k×海拔）＋附近測站的殘差（距離立方反比，先算在 0.05 度網格上，像素之間雙線性）。
+// 2026-12-22 以 835 站逐站剔除檢驗，平均誤差 0.83°C；只看海拔是 1.64、用最近站換算是 0.97。畫面寫的是當次資料的檢驗值
+const CELL = 0.05, WEST = 118.1, SOUTH = 21.7, COLS = 84, ROWS = 98;
+// 臺灣本島與澎湖、綠島、蘭嶼、北方三島，金門，馬祖。範圍外（中國大陸沿岸）沒有測站，不上色
+const LAND = [[119.2, 21.8, 120.5, 25], [120.5, 21.8, 122.12, 25.7], [118.2, 24.37, 118.5, 24.535], [119.86, 25.93, 120.06, 26.245], [120.45, 26.33, 120.53, 26.4]];
+const inLand = (lon, lat) => LAND.some(([w, s, e, n]) => lon >= w && lon <= e && lat >= s && lat <= n);
+
+function makeField(rows) {
+  const p = rows.filter((r) => r[T] !== null && inLand(r[LON], r[LAT])), n = p.length;
+  const mean = (f) => p.reduce((s, r) => s + f(r), 0) / n;
+  const mz = mean((r) => r[ALT]), mt = mean((r) => r[T]), k = mean((r) => (r[ALT] - mz) * (r[T] - mt)) / mean((r) => (r[ALT] - mz) ** 2), a = mt - k * mz;
+  const xs = p.map((r) => r[LON] * 101.6), ys = p.map((r) => r[LAT] * 110.9), left = p.map((r) => r[T] - a - k * r[ALT]);
+  const residual = (lon, lat, skip = -1) => {
+    let s = 0, w = 0;
+    for (let i = 0; i < n; i++) {
+      if (i === skip) continue;
+      const dx = xs[i] - lon * 101.6, dy = ys[i] - lat * 110.9, d = Math.sqrt(dx * dx + dy * dy) + 2, u = 1 / (d * d * d);
+      s += u * left[i]; w += u;
+    }
+    return s / w;
+  };
+  let error = 0;
+  p.forEach((r, i) => { error += Math.abs(residual(r[LON], r[LAT], i) - left[i]) / n; });
+  if (!(error <= 2)) return null; // 測站太少或資料異常時不畫，只留測站讀數
+  const grid = new Float32Array(COLS * ROWS).fill(NaN);
+  const node = (i, j) => { const at = j * COLS + i; if (Number.isNaN(grid[at])) grid[at] = residual(WEST + i * CELL, SOUTH + j * CELL); return grid[at]; };
+  const at = (lon, lat, z) => {
+    const x = (lon - WEST) / CELL, y = (lat - SOUTH) / CELL, i = Math.floor(x), j = Math.floor(y), u = x - i, v = y - j;
+    return a + k * z + (node(i, j) * (1 - u) + node(i + 1, j) * u) * (1 - v) + (node(i, j + 1) * (1 - u) + node(i + 1, j + 1) * u) * v;
+  };
+  return { rows, n, error, at };
+}
+
+// 圖磚：陸地像素依推估氣溫上色，海面透明
+async function fieldTile({ url }) {
+  const [z, x, y] = url.split('://')[1].split('?')[0].split('/').map(Number), { size, h } = await C.demTile(z, x, y), f = S.field;
+  const img = new ImageData(size, size), px = new Uint32Array(img.data.buffer), world = size * 2 ** z;
+  const clamp = (v, hi) => Math.max(0, Math.min(hi, v)), land = (i, j) => h[clamp(j, size - 1) * size + clamp(i, size - 1)] > 0;
+  for (let j = 0; j < size; j++) {
+    const lat = Math.atan(Math.sinh(Math.PI * (1 - (2 * (y * size + j + 0.5)) / world))) / RAD;
+    for (let i = 0; i < size; i++) {
+      const e = h[j * size + i], lon = ((x * size + i + 0.5) / world) * 360 - 180;
+      // 盆地與下陷的沿海有零星 0 m 以下的陸地像素：四周 4 格外至少三面是陸地就補上，不留小洞
+      if ((e > 0 || land(i - 4, j) + land(i + 4, j) + land(i, j - 4) + land(i, j + 4) >= 3) && inLand(lon, lat)) px[j * size + i] = SHADES[clamp(Math.round((f.at(lon, lat, Math.max(0, e)) + 10) * 5), SHADES.length - 1)];
+    }
+  }
+  return { data: await createImageBitmap(img) };
+}
+// −10°C 起每 0.2°C 一色（ABGR）
+const SHADES = Uint32Array.from({ length: 251 }, (_, i) => { const c = parseInt(rampColor(TEMP_RAMP, i / 5 - 10).slice(1), 16); return (0xff000000 | ((c & 255) << 16) | (c & 0xff00) | (c >> 16)) >>> 0; });
+
+function showField(rows) {
+  if (S.field?.rows !== rows) {
+    S.field = makeField(rows);
+    const tiles = [`wxtemp://{z}/{x}/{y}?${++S.fieldId}`], src = map.getSource('wx-field');
+    if (S.field && src) src.setTiles(tiles);
+    else if (S.field) {
+      C.maplibregl.addProtocol('wxtemp', fieldTile);
+      map.addSource('wx-field', { type: 'raster', tiles, tileSize: 256, minzoom: 4, maxzoom: 10, bounds: [118.15, 21.8, 122.12, 26.42] });
+      // 只用到 zoom 10（約 140 m 一格）：zoom 11 起沒有水深，海岸外還有重取樣留下的正負波紋，海面會冒出假陸地。
+      // 放在暈渲之下，山形的明暗仍看得到
+      map.addLayer({ id: 'wx-field', type: 'raster', source: 'wx-field', paint: { 'raster-opacity': 0.72, 'raster-fade-duration': 0 } }, map.getLayer('shade') ? 'shade' : undefined);
+    }
+  }
+  if (map.getLayer('wx-field')) map.setLayoutProperty('wx-field', 'visibility', S.field ? 'visible' : 'none');
+}
+
+// 氣溫圖開著時，陸地上任一點的推估氣溫；其他情形回傳空字串
+export function tempAt(lon, lat, elev) {
+  return S.mode === 'temp' && S.field && elev > 0 && inLand(lon, lat) ? `約 <b>${num(S.field.at(lon, lat, elev))}°C</b>` : '';
+}
+
 function showRadar(r) {
   const src = map.getSource('wx-radar');
   if (src) { src.updateImage({ url: r.url, coordinates: r.coordinates }); map.setLayoutProperty('wx-radar', 'visibility', 'visible'); return; }
@@ -228,7 +301,8 @@ function describe(mode, data) {
   if (mode === 'temp') {
     const hi = best(rows, T), lo = best(rows, T, -1), z = freezingLevel(rows);
     return items(`最高 <b>${num(hi[T])}°C</b> ${C.esc(hi[NAME])}`, `最低 <b>${num(lo[T])}°C</b> ${C.esc(lo[NAME])}`,
-      z && `0°C 約在海拔 <b>${C.fmtInt(z.z)} m</b>（${z.n} 個高山站推估）`, `${span(rows)} 觀測${old}`);
+      z && `0°C 約在海拔 <b>${C.fmtInt(z.z)} m</b>（${z.n} 個高山站推估）`, `${span(rows)} 觀測${old}`,
+      S.field && `底色由 ${C.fmtInt(S.field.n)} 站與地形推估，平均誤差約 ${num(S.field.error)}°C`);
   }
   if (mode === 'wind') {
     const hi = best(rows, WS), g = best(rows, GUST);
@@ -271,7 +345,7 @@ export function setMode(m) {
   clearInterval(S.timer);
   paint();
   addLayers();
-  if (map.getLayer('wx-radar')) map.setLayoutProperty('wx-radar', 'visibility', 'none');
+  for (const id of ['wx-radar', 'wx-field']) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', 'none');
   // 關掉時連圖層一起隱藏，地圖右下角的資料來源才會跟著收起
   for (const id of ['wx-dot', 'wx-wind', 'wx-label']) map.setLayoutProperty(id, 'visibility', m ? 'visible' : 'none');
   map.getSource('wx').setData(EMPTY);
@@ -294,6 +368,7 @@ async function refresh() {
     else if (m === 'days') showDays(data);
     else {
       S.points = data.rows;
+      if (m === 'temp') showField(data.rows);
       map.getSource('wx').setData({ type: 'FeatureCollection', features: stationFeatures(data.rows, m) });
     }
     $('wxText').innerHTML = describe(m, data);

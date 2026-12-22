@@ -1,4 +1,4 @@
-// 2.25.0：此刻天氣（氣溫、雷達、雨量、風圖層與介紹卡現況）；2.26.0：一週預報與行程沿途天氣；2.27.0：預報圖、開場與手機抽屜。氣象資料全部用固定樣本，不依賴當天天氣與網路
+// 2.25.0：此刻天氣（氣溫、雷達、雨量、風圖層與介紹卡現況）；2.26.0：一週預報與行程沿途天氣；2.27.0：預報圖、開場與手機抽屜；2.28.0：氣溫場。氣象資料全部用固定樣本，不依賴當天天氣與網路
 // 由 scripts/qa-taiwan-3d.mjs 執行；BASE 為子站網址，OUT 為截圖目錄，ok(name, pass, detail) 記錄結果
 import { countyWarnings, forecastPoints, stationRain, stationWeather } from '../路況服務.mjs';
 
@@ -167,6 +167,27 @@ export default async function run(browser, opts) {
     await waitFor(page, () => document.querySelector('.maplibregl-popup'));
     const pop = await page.evaluate(() => { const e = document.querySelector('.maplibregl-popup-content'); return { text: e.innerText, clear: e.getBoundingClientRect().top >= document.getElementById('wx').getBoundingClientRect().bottom }; });
     ok('4 點說明列下緣的測站：彈窗開在下方，讀數完整', pop.clear && /花蓮 · 花蓮縣花蓮市 · 16 m/.test(pop.text) && /24\.0°C 晴 · 濕度 80%/.test(pop.text) && /東風 3\.0 m\/s（2 級）/.test(pop.text), pop.text.replace(/\n/g, '｜'));
+
+    // 氣溫場：底色在暈渲之下；推估值在測站附近貼近讀數，海上與範圍外沒有值；點空白處讀推估值
+    const field = await page.evaluate(async () => {
+      const { map } = window.__tw3d, ids = map.getLayersOrder(), m = await import(new URL(`即時天氣.js?v=${document.querySelector('meta[name=app-version]').content}`, document.baseURI).href);
+      const at = (...a) => m.tempAt(...a).replace(/<[^>]+>/g, '').replace('−', '-'), value = (...a) => parseFloat(at(...a).slice(2));
+      map.jumpTo({ center: [121.4, 23.93], zoom: 10.5, pitch: 0, bearing: 0, padding: { top: 0, bottom: 0, left: 0, right: 0 } });
+      return { on: map.getLayoutProperty('wx-field', 'visibility'), under: ids.indexOf('wx-field') > ids.indexOf('sat') && ids.indexOf('wx-field') < ids.indexOf('shade'), yushan: value(120.9595, 23.4876, 3845), hualien: value(121.613, 23.975, 16), high: value(121.613, 23.975, 2016), sea: at(122, 23, -3000), xiamen: at(118.1, 24.5, 30) };
+    });
+    ok('4 氣溫場：底色在暈渲之下，測站處貼近讀數，愈高愈冷，海上與大陸沿岸沒有值', field.on === 'visible' && field.under && Math.abs(field.yushan + 0.2) < 1.5 && Math.abs(field.hualien - 24) < 1.5 && field.hualien - field.high > 8 && field.sea === '' && field.xiamen === '' && /底色由 12 站與地形推估，平均誤差約 [01]\.\d°C/.test((await wx(page)).text), JSON.stringify(field));
+    await waitFor(page, () => window.__tw3d.map.isSourceLoaded('wx-field'));
+    await page.screenshot({ path: `${OUT}/weather-field.png` });
+    const blank = await page.evaluate(() => { const { map } = window.__tw3d, b = map.getContainer().getBoundingClientRect(); // 找一處沒有標記的陸地
+      for (let y = b.height * 0.5; y < b.height * 0.8; y += 17) for (let x = b.width * 0.45; x < b.width * 0.6; x += 17) if (!map.queryRenderedFeatures([[x - 16, y - 16], [x + 16, y + 16]]).some((f) => f.layer.type !== 'line')) return [x, y];
+      return null; });
+    await page.mouse.click(blank[0], blank[1]);
+    await waitFor(page, () => /推估氣溫/.test(document.querySelector('.maplibregl-popup-content')?.innerText));
+    const guess = await page.evaluate(() => document.querySelector('.maplibregl-popup-content').innerText);
+    ok('4 氣溫圖點空白處：座標、海拔與推估氣溫', /°N .*°E\n海拔 [\d,]+ m\n推估氣溫約 −?\d+\.\d°C$/.test(guess), guess.replace(/\n/g, '｜'));
+    await page.click('#wxSeg [data-wx=wind]');
+    await settled(page);
+    ok('4 換到其他圖層時收起氣溫場', await page.evaluate(() => window.__tw3d.map.getLayoutProperty('wx-field', 'visibility')) === 'none');
 
     await page.click('#wxClose');
     const off = await wx(page);
