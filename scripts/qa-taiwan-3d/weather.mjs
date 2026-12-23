@@ -761,11 +761,11 @@ export default async function run(browser, opts) {
     const up = await page.evaluate(async () => {
       const { climbed } = await import(new URL(`車程.js?v=${document.querySelector('meta[name=app-version]').content}`, document.baseURI).href);
       const cost = (o) => { const f = climbed((a, b) => (a === b ? 0 : (o[`${a}>${b}`] ?? Infinity) * 60)); return (a, b) => { const [s, feet] = f(a, b); return [Math.round(s / 60), feet.join()]; }; };
-      const west = cost({ 'a>hehuanshan_snow': 109, 'a>武嶺': 109, 'a>埔里': 43, 'a>太魯閣': 190, 'a>棲蘭': 176, 'a>wuling_salmon': 186, 'a>b': 219, '武嶺>b': 110, '埔里>b': 176, '太魯閣>b': 28, '武嶺>c': 200, 'a>c': 150 });
+      const west = cost({ 'a>hehuanshan_snow': 109, 'a>武嶺': 109, 'a>埔里': 43, 'a>太魯閣': 190, 'a>棲蘭': 176, 'a>wuling_salmon': 186, 'a>b': 219, '武嶺>b': 110, '埔里>b': 176, '太魯閣>b': 28, '武嶺>c': 200, 'a>c': 150, 'a>d': 349, '武嶺>d': 240, '太魯閣>d': 158, 'a>金崙': 300, '金崙>d': 80, 'a>東澳': 175, '東澳>d': 240 });
       const near = cost({ 'a>hehuanshan_snow': 20, 'a>埔里': 25 }), back = cost({ 'wuling_salmon>a': 186, '棲蘭>a': 176 });
-      return [west('a', 'hehuanshan_snow'), west('a', 'wuling_salmon'), west('a', 'b'), west('a', 'c'), west('a', 'taipingshan_cueifeng')[0], near('a', 'hehuanshan_snow'), back('wuling_salmon', 'a')];
+      return [west('a', 'hehuanshan_snow'), west('a', 'wuling_salmon'), west('a', 'b'), west('a', 'c'), west('a', 'd'), west('a', 'taipingshan_cueifeng')[0], near('a', 'hehuanshan_snow'), back('wuling_salmon', 'a')];
     });
-    ok('26 山路：到山腳的估算加公布的時間，在山上取兩倍，下山相同；翻過武嶺的拆成兩段，不翻山的不動', JSON.stringify(up) === JSON.stringify([[143, '埔里'], [291, '棲蘭'], [321, '埔里,太魯閣'], [150, ''], null, [40, ''], [291, '棲蘭']]), JSON.stringify(up));
+    ok('26 山路：到山腳的估算加公布的時間，在山上取兩倍，下山相同；翻過武嶺的拆成兩段，走沿海較快就改走沿海，不翻山的不動', JSON.stringify(up) === JSON.stringify([[143, '埔里'], [291, '棲蘭'], [321, '埔里,太魯閣'], [150, ''], [380, '金崙'], null, [40, ''], [291, '棲蘭']]), JSON.stringify(up));
 
     // 換一天不重查；讀不到時退回地區分組，可以重試
     const today = Math.floor((Date.now() + TPE) / 864e5);
@@ -920,7 +920,9 @@ export default async function run(browser, opts) {
     await waitFor(p, () => document.getElementById('trip').open);
     await p.evaluate(() => { document.getElementById('drive').open = true; });
     await p.selectOption('#tripFrom', 'here');
-    const near = await run('#driveRoute', p);
+    await run('#driveRoute', p);
+    await waitFor(p, () => /回到/.test(document.getElementById('tripHome').innerText)); // 天氣模組第一次載入後才算得出來
+    const near = await look(p);
     const box = await p.evaluate(() => { const d = document.getElementById('trip'), a = document.querySelectorAll('#driveLegs a'); return { side: d.scrollWidth - d.clientWidth, font: parseFloat(getComputedStyle(document.getElementById('tripFrom')).fontSize), links: [...a].map((e) => new URL(e.href).searchParams.get('origin')), kept: [localStorage.getItem('tw3d-from-v1'), location.href].join() }; });
     ok('27 小手機用我的位置：只送出約 1 公里精度，不儲存也不進網址，不左右溢出', phone.hits.route[0][0].join() === '120.65,24.18' && near.legs[0].startsWith('目前位置 → 日月潭') && /回到目前位置$/.test(near.home) && box.side <= 0 && box.font >= 16 && box.links[0] === null && !box.kept.includes('120.6'), JSON.stringify([phone.hits.route[0], near, box]));
     if (OUT) { await p.evaluate(() => document.getElementById('driveTotal').scrollIntoView()); await p.screenshot({ path: `${OUT}/weather-trip-home-mobile.png` }); }

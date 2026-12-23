@@ -53,12 +53,13 @@ export function slowRoads(route) {
   return route;
 }
 
-// 只有車程表、不知道走哪條路時：上山用「到山腳的估算＋公布的車程」，人已經在山上時取估算的兩倍；翻過武嶺的拆成上山、下山兩段
-// 前五個要查出發的車程，順序不能動
-export const MARKS = [['武嶺', 121.275, 24.137], ['埔里', 120.9645, 23.9664], ['太魯閣', 121.6215, 24.1585], ['棲蘭', 121.5129, 24.597], ['石棹', 120.6975, 23.4745], ['內灣', 121.1812, 24.7053], ['太平山莊', 121.534, 24.494]].map(([id, lon, lat]) => ({ id, lon, lat }));
+// 只有車程表、不知道走哪條路時：上山用「到山腳的估算＋公布的車程」，人已經在山上時取估算的兩倍；翻過武嶺的拆成上山、下山兩段，
+// 再和繞東澳（蘇花）、金崙（南迴）比，取快的。前七個（ROWS）還要查從那裡出發的車程，順序不能動
+export const MARKS = [['武嶺', 121.275, 24.137], ['埔里', 120.9645, 23.9664], ['太魯閣', 121.6215, 24.1585], ['棲蘭', 121.5129, 24.597], ['東澳', 121.835812, 24.495606], ['金崙', 120.969288, 22.536757], ['石棹', 120.6975, 23.4745], ['內灣', 121.1812, 24.7053], ['太平山莊', 121.534, 24.494]].map(([id, lon, lat]) => ({ id, lon, lat }));
+export const ROWS = 7;
 const HEHUAN = [['埔里', 100], ['太魯閣', 150], ['棲蘭', 221]], WULING = [['棲蘭', 115]]; // 棲蘭到合歡山沒有公布，用上面的車速換算；武陵由臺北出發的 210 分扣掉到棲蘭的估算
 const CLIMB = { 武嶺: HEHUAN, hehuanshan_snow: HEHUAN, hehuanshan_submm: HEHUAN, wuling_salmon: WULING, qijiawan_salmon: WULING, alishan_clouds: [['石棹', 60]], smangus_giant_cypress: [['內灣', 165]], taipingshan_cueifeng: [['太平山莊', 40]] };
-// t(a, b) 是兩地的估算秒數，到不了給 Infinity。回傳 (a, b) => [秒數, 經過的山腳]
+// t(a, b) 是兩地的估算秒數，到不了給 Infinity。回傳 (a, b) => [秒數, 經過的山腳或繞行點]
 export function climbed(t) {
   const plain = (a, b) => [t(a, b), []];
   const via = (a, b, base) => {
@@ -69,10 +70,11 @@ export function climbed(t) {
     }
     return best;
   };
+  const over = (a, b) => t(a, '武嶺') + t('武嶺', b) - t(a, b) < 120;
   const low = (a, b) => {
-    if (!(t(a, '武嶺') + t('武嶺', b) - t(a, b) < 120)) return plain(a, b);
+    if (!over(a, b)) return plain(a, b);
     const [up, west] = via(a, '武嶺', plain), [down, east] = via('武嶺', b, plain);
-    return [up + down, [...west, ...east]];
+    return ['東澳', '金崙'].filter((c) => !over(a, c) && !over(c, b)).map((c) => [t(a, c) + t(c, b), [c]]).reduce((x, y) => (y[0] < x[0] ? y : x), [up + down, [...west, ...east]]);
   };
   return (a, b) => via(a, b, low);
 }
