@@ -1,5 +1,6 @@
 /* 台灣 3D 地景 2.14：全幅地圖 + 玻璃面板。版面以 --inset-* 讓浮層與地圖可視中心對齊。 */
 :root {
+  --pick-w: 268px; /* 右側地點名單的寬度 */
   --ink: #0b0d10;
   --glass: rgba(16, 18, 22, 0.74);
   --glass-strong: rgba(16, 18, 22, 0.9);
@@ -48,7 +49,8 @@ body.panel-collapsed { --inset-l: var(--gap); }
 /* 桌面：介紹卡開著時，右側可用區再扣掉卡片，搜尋框、播放器、剖面與提示都在剩下的區域置中 */
 @media (min-width: 761px) {
   body.card-open { --inset-r: calc(var(--gap) + var(--tools-w) + 12px + var(--card-w) + 12px); }
-  body:not(.card-open):has(.wx-pick.side:not([hidden])) { --inset-r: calc(var(--gap) + var(--tools-w) + 12px + 268px + 12px); }
+  body:not(.card-open):has(.wx-pick.side:not([hidden])) { --inset-r: calc(var(--gap) + var(--tools-w) + 12px + var(--pick-w) + 12px); }
+  body:has(.wx-pick.go) { --pick-w: 306px; }
 }
 button, input { font: inherit; color: inherit; }
 button { cursor: pointer; }
@@ -395,20 +397,34 @@ body.panel-collapsed .panel-toggle { left: var(--gap); }
 #wxPickList .wx-ic { width: 15px; height: 15px; }
 /* 總覽：五欄圖示對齊，符合的才上色 */
 #wxPickList i:has(> span) { display: grid; grid-template-columns: repeat(5, 21px); justify-items: center; margin-left: auto; }
-#wxPickList button:has(i > span) { width: 100%; }
+#wxPickList button:has(i > span) { flex: 1 1 calc(100% - 32px); min-width: 0; width: auto; }
+.go-name { flex: 1; min-width: 0; padding: 3px 0; line-height: 1.45; }
+.go-name small { display: flex; flex-wrap: wrap; align-items: center; gap: 0 5px; font-size: 11.5px; color: var(--text-dim); }
+#wxPickList .go-add { flex: 0 0 28px; width: 28px; justify-content: center; padding: 0; color: var(--text-dim); font-size: 14px; }
+#wxPickList .go-add[aria-pressed=true] { color: var(--sun); }
+/* 出發地與行程站數 */
+.wx-from { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 2px 0 7px; }
+.wx-from[hidden] { display: none; }
+.wx-from select { flex: 1; min-width: 0; height: 32px; padding: 0 6px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--ink); color: var(--text); font: inherit; }
+.wx-from .wx-go { min-height: 32px; }
+.wx-from small { width: 100%; color: var(--text-faint); font-size: 11.5px; }
+.wx-from small:empty { display: none; }
+.wx-from a, .wx-from .linklike { color: inherit; font-size: inherit; text-decoration: underline; text-underline-offset: 2px; }
+.wx-pick.go #wxPickList div { grid-template-columns: 1fr; }
 #wxPickList em { flex: none; padding: 0 5px; border: 1px solid rgba(255, 196, 107, .5); border-radius: 6px; font: 11px/17px var(--sans); color: #ffc46b; }
 .wx #wxText > span:has(.wx-go) { display: flex; flex-wrap: wrap; gap: 5px; width: 100%; padding: 4px 0 3px; }
 #wxPickList i > span { display: flex; opacity: .2; filter: grayscale(1); }
 #wxPickList i > span.on { opacity: 1; filter: none; }
 #wxPickList > small { display: block; padding: 6px 4px 2px; color: var(--text-faint); font-size: 11.5px; }
-.wx .wx-go { display: inline-flex; align-items: center; gap: 3px; min-height: 26px; padding: 0 7px; border: 1px solid var(--line-strong); border-radius: 8px; background: none; color: var(--text-dim); font-size: inherit; }
-.wx .wx-go:hover { border-color: var(--accent); color: var(--text); }
+:is(.wx, .wx-pick) .wx-go { display: inline-flex; align-items: center; gap: 3px; min-height: 26px; padding: 0 7px; border: 1px solid var(--line-strong); border-radius: 8px; background: none; color: var(--text-dim); font-size: inherit; }
+:is(.wx, .wx-pick) .wx-go:hover { border-color: var(--accent); color: var(--text); }
 .wx-go .wx-ic { width: 15px; height: 15px; }
 /* 寬螢幕放在右側、介紹卡的位置；開著介紹卡時讓給卡片 */
-.wx-pick.side { position: fixed; z-index: 9; top: var(--gap); right: calc(var(--gap) + var(--tools-w) + 12px); width: 268px; margin: 0; padding: 5px 12px 9px;
+.wx-pick.side { position: fixed; z-index: 9; top: var(--gap); right: calc(var(--gap) + var(--tools-w) + 12px); width: var(--pick-w); margin: 0; padding: 5px 12px 9px;
   border: 1px solid var(--line-strong); border-radius: 16px; background: var(--glass-strong); backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur); box-shadow: var(--shadow); }
 .wx-pick[hidden], body.card-open .wx-pick.side { display: none; }
 .wx-pick.side #wxPickList { max-height: calc(100vh - var(--gap) * 2 - 48px); }
+.wx-pick.side.go #wxPickList { max-height: calc(100vh - var(--gap) * 2 - 150px); } /* 扣掉出發地與說明 */
 .wx-pick.side #wxPickList div { grid-template-columns: 1fr; padding: 6px 0 4px; border-top: 1px solid var(--line); }
 .wx-pick.side #wxPickList div > b { padding: 0; }
 .wx-pick.side #wxPickList button { width: 100%; padding: 0 4px; }
@@ -896,6 +912,9 @@ body:not(.panel-collapsed) .maplibregl-ctrl-bottom-right { left: calc(var(--inse
   .wx-head .segmented button { padding: 7px 2px; }
   #wxSeg { grid-auto-flow: row; grid-template-columns: repeat(5, 1fr); } /* 十格排成兩列，關閉鈕才放得下 */
   .wx p { font-size: 12px; line-height: 1.5; }
+  .wx-from select, .wx-from .wx-go { height: 40px; }
+  .wx-from select { font-size: 16px; } /* 小於 16px 時 iOS 點選會放大整頁 */
+  .wx-pick.go #wxPickList { max-height: min(280px, 34vh); }
   body:has(#tripBack:not([hidden])) .wx { --top: 114px; top: var(--top); }
   body:has(#player:not([hidden])) .wx { --top: 128px; }
   body.sheet-open .wx { display: none; }

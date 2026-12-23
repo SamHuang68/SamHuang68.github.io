@@ -78,7 +78,7 @@ async function read(kind) {
     data = await r.json();
   } catch (err) {
     if (alone) throw err;
-    const m = await import('../scripts/路況服務.mjs?v=2.34.0');
+    const m = await import('../scripts/路況服務.mjs?v=2.35.0');
     const signal = AbortSignal.timeout(20000);
     data = await (isForecast(kind) ? m.forecast(`/${kind}`, signal) : m[kind === 'weather' ? 'currentWeather' : 'currentRain'](signal));
   }
@@ -581,12 +581,20 @@ function bindDays() {
   $('wxPick').addEventListener('click', (e) => {
     const b = e.target.closest('button');
     if (!b) return;
+    if (b.dataset.add) { C.trip.toggle(b.dataset.add); return; }
+    if (b.id === 'goTrip') { openTripOn(S.sun.go); return; }
+    if (b.id === 'goRetry') { setFrom(S.from.key); return; }
     if (b.dataset.sea) { openSea(+b.dataset.sea, true); return; }
     S.popup?.remove();
     C.selectSpot(b.dataset.spot);
     if (!$('wxPick').offsetHeight) $('cardClose').focus({ preventScroll: true }); // 名單讓給卡片，鍵盤焦點跟過去
   });
   $('wxPick').addEventListener('toggle', () => { if (!$('wxPick').hidden) C.relayout(); });
+  $('goFrom').innerHTML = `<option value="">選出發地，看車程</option><option value="here">我的位置</option>${STARTS.map(([n]) => `<option>${n}</option>`).join('')}`;
+  try { $('goFrom').value = localStorage.getItem(FROM_KEY) || ''; } catch { /* 私密模式等情況下每次重選 */ }
+  if (STARTS.some(([n]) => n === $('goFrom').value)) S.from = { key: $('goFrom').value };
+  else $('goFrom').value = '';
+  $('goFrom').addEventListener('change', () => setFrom($('goFrom').value));
   $('wxDays').addEventListener('click', (e) => {
     const b = e.target.closest('button');
     if (!b || !S.data) return;
@@ -746,12 +754,16 @@ function pickDays(mode, spots) {
   return days;
 }
 
-// 地點名單，依地區分組
-function drawPick(sorted, hue, row, foot = '') {
-  const html = [...REGIONS, ['登山才到得了']].map(([name, counties]) => {
-    const list = sorted.filter((x) => (counties ? !x.p.hike && counties.includes(x.p.town.slice(0, 3)) : x.p.hike)); // 只有總覽把登山的地點分開
-    return list.length ? `<div><b>${name}</b><span>${list.map((x) => { const r = row(x); return `<button type="button" ${x.p.id ? `data-spot="${x.p.id}"` : `data-sea="${x.p.i}"`} aria-label="${C.esc(x.p.name)}，${C.esc(r.words)}">${r.icon}${C.esc(x.p.name)}${r.note || ''} <i>${r.marks || `${r.tag ? `<small>${r.tag}</small>` : ''}<b>${r.time}</b>`}</i></button>`; }).join('')}</span></div>` : '';
+// 地點名單，預設依地區分組；總覽自己給分組、每列的內容與加入行程鈕
+const BY_REGION = REGIONS.map(([name, counties]) => [name, (x) => counties.includes(x.p.town.slice(0, 3))]);
+function drawPick(sorted, hue, row, { groups = BY_REGION, title = '依地區挑地點', foot = '' } = {}) {
+  const html = groups.map(([name, has]) => {
+    const list = sorted.filter(has);
+    return list.length ? `<div><b>${name}</b><span>${list.map((x) => { const r = row(x); return `<button type="button" ${x.p.id ? `data-spot="${x.p.id}"` : `data-sea="${x.p.i}"`} aria-label="${C.esc(x.p.name)}，${C.esc(r.words)}">${r.html || `${r.icon}${C.esc(x.p.name)} <i>${r.tag ? `<small>${r.tag}</small>` : ''}<b>${r.time}</b></i>`}</button>${r.after || ''}`; }).join('')}</span></div>` : '';
   }).join('') + foot;
+  $('wxPick').querySelector('summary').textContent = title;
+  $('wxPick').classList.toggle('go', S.mode === 'go');
+  $('wxFrom').hidden = S.mode !== 'go';
   if (S.pick !== html) $('wxPickList').innerHTML = S.pick = html; // 定時更新而內容沒變時不重畫，捲動位置與焦點留著
   $('wxPick').style.setProperty('--sun', hue);
   $('wxPick').hidden = !sorted.length;
@@ -785,7 +797,7 @@ const STAR_HUE = '#b9c8ff';
 
 let glowJob = null;
 const loadGlow = () => glowJob ||= (async () => {
-  const r = await fetch('./sky.png?v=2.34.0', { signal: AbortSignal.timeout(12000) });
+  const r = await fetch('./sky.png?v=2.35.0', { signal: AbortSignal.timeout(12000) });
   if (!r.ok) throw Error(`sky.png ${r.status}`);
   const img = await createImageBitmap(await r.blob(), { colorSpaceConversion: 'none' }), { width: w, height: h } = img;
   const cv = Object.assign(document.createElement('canvas'), { width: w, height: h }), g = cv.getContext('2d', { willReadFrequently: true });
@@ -1091,6 +1103,79 @@ const NOT_OPEN = new Set(['feitsui_watershed', 'deji_hydro', 'lulin_observatory'
 export const inSeason = (p, day) => { const m = +dayName(day).date.split('/')[0]; return p.id !== 'guishan_milky' || (m >= 3 && m <= 11); };
 const LIMITED = { taroko_gorge: '通行管制' }; // 台 8 線定時放行、多條步道封閉
 
+// 出發地：各縣市的主要車站（臺鐵車站基本資料；南投縣沒有合適的車站，用縣府）。縣市選擇記在瀏覽器，定位結果不記
+const STARTS = [['基隆車站', 121.7384, 25.1319], ['臺北車站', 121.5171, 25.0478], ['板橋車站', 121.4638, 25.0143], ['桃園車站', 121.3145, 24.9889], ['新竹車站', 120.9716, 24.8016], ['竹北車站', 121.0095, 24.8392], ['苗栗車站', 120.8223, 24.57], ['臺中車站', 120.6869, 24.1373], ['彰化車站', 120.5385, 24.0818],
+  ['南投縣政府', 120.6901, 23.9024], ['斗六車站', 120.541, 23.7118], ['嘉義車站', 120.4411, 23.4792], ['臺南車站', 120.213, 22.9968], ['高雄車站', 120.3029, 22.6395], ['屏東車站', 120.4862, 22.669], ['宜蘭車站', 121.758, 24.7546], ['花蓮車站', 121.6013, 23.9927], ['臺東車站', 121.1231, 22.7937]];
+const FROM_KEY = 'tw3d-from-v1', BANDS = [[60, '1 小時內'], [120, '1–2 小時'], [180, '2–3 小時'], [240, '3–4 小時'], [Infinity, '4 小時以上']];
+const driveMin = (id) => { const s = S.from?.times?.get(id); return s === undefined ? undefined : s === null ? null : Math.max(5, Math.round(s / 300) * 5); }; // 車程取到 5 分；null 是開車到不了
+const driveText = (m) => `約 ${m < 60 ? '' : `${Math.floor(m / 60)} 小時`}${m >= 60 && m % 60 ? ' ' : ''}${m % 60 ? `${m % 60} 分` : ''}`;
+// 目前位置只取到 0.01 度（約 1 公里），估車程夠用，也不把精確位置交給車程服務
+const here = () => new Promise((done, fail) => {
+  const no = () => fail(Error('無法定位。請確認位置權限，或改選車站'));
+  if (!navigator.geolocation) no();
+  else navigator.geolocation.getCurrentPosition(({ coords: c }) => done([c.longitude, c.latitude].map((v) => Math.round(v * 100) / 100)), no, { timeout: 10000, maximumAge: 600000 });
+  setTimeout(no, 30000); // 一直沒回應權限詢問時也要有結果
+});
+
+// 山路：路網把沒標速限的山區省道當成時速 65 公里，上山會算得太快（臺北到武陵農場少算一小時）。
+// 這幾處改成「到山腳的估算＋管理單位公布的時間（分）」，2026-12-23 查證；人已經在山上時取估算的兩倍
+const FOOT = [['埔里', 120.9645, 23.9664], ['太魯閣', 121.6215, 24.1585], ['棲蘭', 121.5129, 24.597], ['石棹', 120.6975, 23.4745], ['內灣', 121.1812, 24.7053]].map(([id, lon, lat]) => ({ id, lon, lat }));
+const HEHUAN = [['埔里', 100], ['太魯閣', 150]], WULING = [['棲蘭', 115]]; // 武陵由公布的臺北出發 3.5 小時，扣掉到棲蘭的估算
+const CLIMB = { hehuanshan_snow: HEHUAN, hehuanshan_submm: HEHUAN, wuling_salmon: WULING, qijiawan_salmon: WULING, alishan_clouds: [['石棹', 60]], smangus_giant_cypress: [['內灣', 165]], taipingshan_cueifeng: [['taipingshan_leo_gateway', 40]] };
+// 改寫這幾處的車程；回傳得走台 8 線上山的地點，好註明管制
+export function uphill(times) {
+  const s = (id) => times.get(id) ?? Infinity, hwy8 = new Set();
+  for (const [id, ways] of Object.entries(CLIMB)) {
+    const [t, foot] = [[2 * s(id)], ...ways.map(([f, m]) => [s(f) + m * 60, f])].sort((a, b) => a[0] - b[0])[0];
+    times.set(id, t < Infinity ? t : null);
+    if (foot === '太魯閣') hwy8.add(id);
+  }
+  return hwy8;
+}
+
+function setFrom(key) {
+  try { if (key && key !== 'here') localStorage.setItem(FROM_KEY, key); else localStorage.removeItem(FROM_KEY); } catch { /* 存不了就只留在這一頁 */ }
+  S.from = key ? { key } : null;
+  redrawGo();
+}
+
+// 選了出發地而還沒有車程時才去問；換了出發地，晚到的結果不採用
+async function askDrive(from) {
+  if (!from || from.times || from.busy || from.fail) return;
+  from.busy = true;
+  try {
+    const at = from.key === 'here' ? await here() : STARTS.find(([n]) => n === from.key).slice(1);
+    const times = await C.driveTimes(at, [...C.SPOTS.filter((s) => isView(s) && !NOT_OPEN.has(s.id)), ...FOOT]);
+    from.hwy8 = uphill(times);
+    from.times = times;
+  } catch (err) {
+    console.warn('[weather]', err);
+    from.fail = /^[一-龥]/.test(err.message) ? err.message : '車程暫時讀不到';
+  }
+  from.busy = false;
+  if (from === S.from) redrawGo();
+}
+
+function redrawGo() {
+  if (S.mode !== 'go' || !S.data?.maps) return;
+  showGo(S.data);
+  $('wxText').innerHTML = describeGo(S.data);
+}
+
+// 名單上的加號與行程站數跟著行程走
+export function markTrip() {
+  for (const b of $('wxPickList').querySelectorAll('[data-add]')) { const on = C.trip.has(b.dataset.add); b.setAttribute('aria-pressed', on); b.textContent = on ? '✓' : '＋'; }
+  $('goTrip').hidden = !C.trip.count();
+  $('goTrip').textContent = `行程 · ${C.trip.count()} 站`;
+}
+
+// 從名單打開行程：還沒填出發時間時，先填選的那天早上八點，沿途天氣才對得上
+function openTripOn(day) {
+  const at = day * DAY_S - TPE + 8 * 3600;
+  if (!$('tripDepart').value && at > Date.now() / 1000) { $('tripDepart').value = localInput(at); trip.clock = 8 * 3600; }
+  C.trip.open();
+}
+
 async function loadGo() {
   const lost = [], or = (what) => (err) => { console.warn('[weather]', err); lost.push(what); return null; };
   const [days, dawn, dusk, star, sea] = await Promise.all([loadDays(), loadSun('dawn').catch(or('日出')), loadSun('dusk').catch(or('日落')), loadStar().catch(or('觀星')), loadSea().catch(or('浪高'))]);
@@ -1117,23 +1202,34 @@ function showGo(data) {
   if (!days.includes(S.sun.go)) S.sun.go = days.includes(today + 1) ? today + 1 : days[0]; // 同預報圖，預設明天
   const on = S.sun.go, { met, rows, good } = goDay(data, on);
   dayButtons(data, days, on, rows.length, (d) => goDay(data, d).good.length, `符合 ${MANY} 項以上`);
-  good.sort((a, b) => b.got.length - a.got.length || (a.f?.pop ?? 0) - (b.f?.pop ?? 0) || a.p.rank - b.p.rank);
+  const near = !!S.from?.times, min = (x) => driveMin(x.p.id);
+  good.sort((a, b) => b.got.length - a.got.length || (near ? (min(a) ?? 1e4) - (min(b) ?? 1e4) : 0) || (a.f?.pop ?? 0) - (b.f?.pop ?? 0) || a.p.rank - b.p.rank);
   // 風大或有長浪的照樣列入，名稱旁加註
   const swell = new Set(data.maps.sea?.points.filter((p) => p.id && seaDay(p, on).swell).map((p) => p.id));
-  const care = ({ p, f }) => [f?.bf >= 6 && `風 ${f.bf} 級`, swell.has(p.id) && '長浪', LIMITED[p.id]].filter(Boolean);
-  drawPick(good, GO_HUE, (x) => ({ icon: '', words: `符合 ${x.got.length} 項：${x.got.map((g) => g[1]).join('、')}${care(x).map((t) => `，${t}`).join('')}`, note: care(x).map((t) => `<em>${t}</em>`).join(''),
-    marks: GO.map((g) => (met[g[0]] && (g[0] !== 'sea' || COAST.has(x.p.id)) ? `<span class="${x.got.includes(g) ? 'on' : ''}">${icon(g[2])}</span>` : '<span></span>')).join('') }), '<small>出發前請查開放時間與管制</small>');
+  const care = ({ p, f }) => [f?.bf >= 6 && `風 ${f.bf} 級`, swell.has(p.id) && '長浪', LIMITED[p.id], S.from?.hwy8?.has(p.id) && '台 8 線管制'].filter(Boolean);
+  // 選了出發地就依車程分組，否則依地區；登山的地點另成一組
+  const road = near ? [...BANDS.map(([top, name], k) => [name, (x) => min(x) !== null && min(x) <= top && min(x) > (BANDS[k - 1]?.[0] ?? 0)]), ['要搭船、搭飛機或步行', (x) => min(x) === null]] : BY_REGION;
+  drawPick(good, GO_HUE, (x) => {
+    const notes = care(x), time = near && !x.p.hike && min(x) ? driveText(min(x)) : '', name = C.esc(x.p.name);
+    return { words: [`符合 ${x.got.length} 項：${x.got.map((g) => g[1]).join('、')}`, time && `車程${time}`, ...notes].filter(Boolean).join('，'),
+      html: `<span class="go-name">${name}${time || notes.length ? `<small>${time}${notes.map((t) => `<em>${t}</em>`).join('')}</small>` : ''}</span><i>${GO.map((g) => (met[g[0]] && (g[0] !== 'sea' || COAST.has(x.p.id)) ? `<span class="${x.got.includes(g) ? 'on' : ''}">${icon(g[2])}</span>` : '<span></span>')).join('')}</i>`,
+      after: `<button type="button" class="go-add" data-add="${x.p.id}" aria-label="把${name}加入行程">＋</button>` };
+  }, { groups: [...road.map(([name, has]) => [name, (x) => !x.p.hike && has(x)]), ['登山才到得了', (x) => x.p.hike]], title: near ? '依車程挑地點' : '挑地點，可選出發地', foot: '<small>出發前請查開放時間與管制</small>' });
+  markTrip();
+  $('goNote').innerHTML = !S.from ? '' : S.from.fail ? `${C.esc(S.from.fail)}。<button type="button" class="linklike" id="goRetry">重試</button>` : !near ? `${S.from.key === 'here' ? '定位並' : ''}估算車程中…`
+    : `${S.from.key === 'here' ? '位置只取到約 1 公里，不儲存。' : ''}主要山路用管理單位公布的時間，其餘依路網估算，不含塞車。© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap 貢獻者</a>`;
+  askDrive(S.from);
   map.getSource('wx').setData({ type: 'FeatureCollection', features: rows.flatMap(({ p, got, f }) => {
     const ok = got.length >= MANY;
-    return f || got.length ? [{ type: 'Feature', properties: { i: p.i, kind: skyKind(f?.text || '晴'), k: p.rank + 5 - got.length + (ok ? 0 : 5), ...(ok ? { hue: GO_HUE } : { dim: 1 }), s: ok ? `${got.length} 項` : '', l: [p.name, f?.text, got.filter((g) => g[0] !== 'days').map((g) => g[1]).join(' ')].filter(Boolean).join('\n') }, geometry: { type: 'Point', coordinates: [p.lon, p.lat] } }] : [];
+    return f || got.length ? [{ type: 'Feature', properties: { i: p.i, kind: skyKind(f?.text || '晴'), k: p.rank + 5 - got.length + (ok ? 0 : 5), ...(ok ? { hue: GO_HUE } : { dim: 1 }), s: ok ? `${got.length} 項` : '', l: [p.name, f?.text, got.filter((g) => g[0] !== 'days').map((g) => g[1]).join(' '), near && !p.hike && driveMin(p.id) && `車程${driveText(driveMin(p.id))}`].filter(Boolean).join('\n') }, geometry: { type: 'Point', coordinates: [p.lon, p.lat] } }] : [];
   }) });
   redrawCard();
   return addForecastLayer();
 }
 
 function describeGo(data) {
-  const on = S.sun.go, { week, date } = dayName(on), { met, rows, good } = goDay(data, on), now = Date.now() / 1000, count = (k) => rows.filter((x) => met[k].has(x.p.id)).length;
-  return items(`<b>${date} ${week}</b> 符合 ${MANY} 項以上的導覽點 <b>${good.length}</b> 處，共 ${rows.length} 處`,
+  const on = S.sun.go, { week, date } = dayName(on), { met, rows, good } = goDay(data, on), some = GO.filter(([k]) => met[k]), now = Date.now() / 1000, count = (k) => rows.filter((x) => met[k].has(x.p.id)).length;
+  return items(`<b>${date} ${week}</b> ${some.length < MANY ? `只剩${some.map((g) => g[1]).join('、')}，湊不到 ${MANY} 項` : `符合 ${MANY} 項以上的導覽點 <b>${good.length}</b> 處，共 ${rows.length} 處`}`, good.length && S.from?.times && `從${S.from.key === 'here' ? '目前位置' : S.from.key}出發，車程 2 小時內 <b>${good.filter((x) => !x.p.hike && driveMin(x.p.id) && driveMin(x.p.id) <= 120).length}</b> 處`,
     GO.map(([k, name, kind]) => met[k] && `<button type="button" class="wx-go" data-go="${k}" aria-label="${name} ${count(k)} 處，看這天的圖">${icon(kind)}${name} <b>${count(k)}</b></button>`).filter(Boolean).join(''), met.star && moonNote(middle(on)),
     ...GO.map(([k, name]) => !met[k] && data.maps[k] && (on > dayOf(now) ? `${name}還沒有預報` : k !== 'days' && `今天${name === '浪小' ? '白天' : name}已過`)), `${hm(data.issued)} 發布`, data.missing.length && `${data.missing.join('、')}暫時讀不到`);
 }
