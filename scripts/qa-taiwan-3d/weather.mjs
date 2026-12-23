@@ -156,7 +156,7 @@ export default async function run(browser, opts) {
   ({ base: BASE, out: OUT, ok } = opts);
   // 各段用獨立的瀏覽器環境，分兩條線同時跑（全部同時開，軟體繪圖會互搶到逾時）。一段中斷不影響其他段
   const lanes = [Promise.resolve(), Promise.resolve()];
-  const part = (name, fn) => { const k = ['1–5', '15–16', '17–18', '20', '22', '23'].includes(name) ? 0 : 1; lanes[k] = lanes[k].then(fn).catch((e) => ok(`${name} 執行中斷`, false, String(e.message || e).split('\n')[0])); };
+  const part = (name, fn) => { const k = ['1–5', '15–16', '17–18', '20', '22', '23', '25'].includes(name) ? 0 : 1; lanes[k] = lanes[k].then(fn).catch((e) => ok(`${name} 執行中斷`, false, String(e.message || e).split('\n')[0])); };
 
   // 1–5. 分享連結開啟氣溫圖層與百岳卡片，再切換各模式
   part('1–5', async () => {
@@ -650,6 +650,74 @@ export default async function run(browser, opts) {
     ok('24 手機點名單：名單收起，彈窗在說明列與抽屜之間、不超出畫面', box.closed && box.top >= 0 && box.foot >= 0 && box.left >= 0 && box.right >= 0 && box.over <= 0 && box.seg <= 0, JSON.stringify(box));
     if (OUT) await p.screenshot({ path: `${OUT}/weather-sea-mobile.png` });
     ok('24 手機無 JS 錯誤', phone.errors.length === 0, phone.errors.slice(0, 3).join(' | '));
+    await phone.ctx.close();
+  });
+
+  // 25. 這天去哪：五張圖合成一份名單，處數與判定要和各張圖一致；一般遊客到不了的地方只在這份名單排除
+  part('25', async () => {
+    const CLOSED = ['feitsui_watershed', 'deji_hydro', 'lulin_observatory', 'pengjia_fishery'], MAPS = { dawn: '日出', dusk: '日落', star: '觀星', sea: '浪小' };
+    const { ctx, page, errors } = await open(browser, '#cam=120.9,23.6,7.4,0,0&wx=go');
+    await waitFor(page, () => document.querySelectorAll('#wxPickList button').length);
+    const pick = () => page.evaluate(() => { const t = (e) => e.innerText.replace(/\s+/g, ' ').trim(); return { seg: document.querySelector('#wxSeg [aria-checked=true]').dataset.wx, pane: document.querySelector('#wxPaneSeg [aria-checked=true]').dataset.wx, text: t(document.getElementById('wxText')), foot: document.querySelector('#wxPickList > small')?.textContent ?? '',
+      days: [...document.querySelectorAll('#wxDays button')].map((b) => [+b.dataset.day, b.getAttribute('aria-pressed') === 'true', b.querySelector('small').textContent]), chips: Object.fromEntries([...document.querySelectorAll('#wxText [data-go]')].map((b) => [b.dataset.go, +b.querySelector('b').textContent])),
+      list: [...document.querySelectorAll('#wxPickList button')].map((b) => ({ id: b.dataset.spot, label: b.getAttribute('aria-label') ?? '', icons: b.querySelectorAll('i > .on').length, group: t(b.closest('section, div, li')?.querySelector('h4, h5, strong, small, b') ?? b), over: b.scrollWidth - b.clientWidth })) }; });
+    const feats = () => page.evaluate(() => { const { map } = window.__tw3d; return Object.fromEntries((map.getSource('wx')._data?.geojson ?? map.getSource('wx').serialize().data).features.map((f) => [f.properties.l.split('\n')[0], f.properties])); });
+    const short = await page.evaluate((ids) => Object.fromEntries(window.__tw3d.SPOTS.filter((s) => ids.includes(s.id)).map((s) => [s.id, s.short])), [...CLOSED, 'taroko_gorge', 'eluanbi_light', 'yushan']);
+    const today = Math.floor((Date.now() + TPE) / 864e5), a = await pick(), items = (x) => x.label.match(/符合 (\d) 項：([^，]+)/), of = (id) => a.list.find((x) => x.id === id);
+    const n = a.list.length, on = a.days.find((d) => d[1]);
+    ok('25 這天去哪：預設明天，說明列、日期列與名單的處數相同', a.seg === 'go' && a.pane === 'go' && on[0] === today + 1 && a.days.length >= 3 && a.days.length <= 5 && on[2] === `${n} 處` && new RegExp(`符合 3 項以上的導覽點 ${n} 處，共 \\d+ 處`).test(a.text) && /開放時間與管制/.test(a.foot), JSON.stringify([n, a.days, a.text, a.foot]));
+    ok('25 名單：每處至少三項，亮起的圖示數與文字說明相同，不溢出', n > 3 && a.list.every((x) => { const m = items(x); return m && +m[1] >= 3 && +m[1] === x.icons && m[2].split('、').length === x.icons && x.over <= 1; }), JSON.stringify(a.list));
+    const marks = await feats();
+    ok('25 地圖：符合的標亮並寫項數，下雨的照畫但變淡；到不了的地方不畫', marks[short.eluanbi_light]?.s === `${items(of('eluanbi_light'))[1]} 項` && !marks[short.eluanbi_light].dim && marks[short.taroko_gorge]?.dim === 1 && !of('taroko_gorge') && CLOSED.every((id) => short[id] && !marks[short[id]] && !of(id)), JSON.stringify([short, marks[short.eluanbi_light], marks[short.taroko_gorge]]));
+    ok('25 沒有車路的山另成一組', await page.evaluate(() => { const l = document.getElementById('wxPickList').innerText, at = (id) => l.indexOf(document.querySelector(`#wxPickList [data-spot=${id}]`).innerText.trim().split('\n')[0]); return l.includes('登山才到得了') && at('yushan') > l.indexOf('登山才到得了') && at('eluanbi_light') < l.indexOf('登山才到得了'); }));
+    if (OUT) await page.screenshot({ path: `${OUT}/weather-go.png` });
+
+    // 換第三天，再逐一點到各張圖：日期不變，名單上的判定與處數都一致
+    await page.click(`#wxDays button[data-day="${today + 2}"]`);
+    await waitFor(page, (d) => document.querySelector(`#wxDays button[data-day="${d}"]`).getAttribute('aria-pressed') === 'true', today + 2);
+    const b = await pick(), bad = [];
+    for (const [k, name] of Object.entries(MAPS)) {
+      if (!(k in b.chips)) { bad.push(`${k} 沒有處數`); continue; }
+      await page.click(`#wxText [data-go=${k}]`);
+      await waitFor(page, (m) => document.querySelector('#wxSeg [aria-checked=true]').dataset.wx === m && document.querySelector('#wxDays [aria-pressed=true]') && /^\d+\/\d+/.test(document.getElementById('wxText').innerText) && !document.querySelector('#wxText [data-go]'), k);
+      const m = await page.evaluate(() => ({ day: +document.querySelector('#wxDays [aria-pressed=true]').dataset.day, focus: document.activeElement.dataset.wx, ids: [...document.querySelectorAll('#wxPickList button[data-spot]')].filter((b) => !/([\d.]+) m$/.test(b.textContent.trim()) || +b.textContent.trim().match(/([\d.]+) m$/)[1] < 1.5).map((b) => b.dataset.spot).filter(Boolean) }));
+      const ids = new Set(m.ids.filter((id) => !CLOSED.includes(id)));
+      if (m.day !== today + 2 || m.focus !== k) bad.push(`${k} 日期或焦點`);
+      if (ids.size !== b.chips[k]) bad.push(`${k} 處數 ${ids.size}/${b.chips[k]}`);
+      for (const x of b.list) if (items(x)[2].split('、').includes(name) !== ids.has(x.id)) bad.push(`${k} ${x.id}`);
+      await page.click('#wxSeg [data-wx=go]');
+      await waitFor(page, () => document.querySelector('#wxText [data-go]') && document.querySelectorAll('#wxPickList button').length);
+    }
+    ok('25 與日出、日落、觀星、海況圖一致：同一天、同樣的處數與地點', bad.length === 0, JSON.stringify([bad, b.chips]));
+    ok('25 其他圖照舊顯示到不了的地方', await page.evaluate(async (names) => { document.querySelector('#wxSeg [data-wx=days]').click(); const { map } = window.__tw3d, t = Date.now(); while (Date.now() - t < 20000) { const l = (map.getSource('wx')._data?.geojson ?? map.getSource('wx').serialize().data).features?.map((f) => f.properties.l.split('\n')[0]) ?? []; if (names.some((x) => l.includes(x))) return true; await new Promise((r) => setTimeout(r, 200)); } return false; }, CLOSED.map((id) => short[id])));
+    await page.click('#wxSeg [data-wx=go]');
+    await waitFor(page, () => document.querySelector('#wxText [data-go]') && document.querySelector('#wxPickList button[data-spot=eluanbi_light]'));
+    const date = (await pick()).text.match(/^\d+\/\d+/)[0], lines = () => page.evaluate(() => ['cardDawn', 'cardDusk', 'cardStar', 'cardSea'].map((i) => (document.getElementById(i).hidden ? '' : document.getElementById(i).innerText.match(/^\d+\/\d+/)?.[0] ?? '?')));
+    await page.click('#wxPickList button[data-spot=eluanbi_light]');
+    const same = (d) => waitFor(page, (x) => ['cardDawn', 'cardDusk', 'cardStar', 'cardSea'].every((i) => !document.getElementById(i).hidden && document.getElementById(i).innerText.startsWith(x)), d).then(() => true, () => false);
+    const first = await same(date);
+    await page.click(`#wxDays button[data-day="${today + 1}"]`);
+    const next = await page.evaluate(() => document.getElementById('wxText').innerText.match(/^\d+\/\d+/)[0]);
+    ok('25 介紹卡：日出、日落、觀星、海況都寫選的那天，換日跟著換', first && next !== date && await same(next), JSON.stringify([date, next, await lines()]));
+    const season = await page.evaluate(async () => { const { inSeason } = await import(new URL(`即時天氣.js?v=${document.querySelector('meta[name=app-version]').content}`, document.baseURI).href); return ['2027-02-28', '2027-03-01', '2027-11-30', '2027-12-01'].map((d) => inSeason({ id: 'guishan_milky' }, Date.parse(d) / 864e5)); });
+    ok('25 龜山島只在 3 月到 11 月列入', season.join() === 'false,true,true,false', season.join());
+    await page.evaluate(() => { window.__copied = ''; document.getElementById('tShare').click(); });
+    await waitFor(page, () => window.__copied);
+    ok('25 可分享：網址帶 wx=go', /[#&]wx=go\b/.test(await page.evaluate(() => window.__copied)), await page.evaluate(() => window.__copied));
+    ok('25 無 JS 錯誤', errors.length === 0, errors.slice(0, 3).join(' | '));
+    await ctx.close();
+
+    // 小手機；浪高讀不到時其餘四項照樣合併
+    const phone = await open(browser, '#cam=121,23.7,7,0,0&wx=go', { mobile: true, viewport: { width: 320, height: 640 }, net: { service: true, cwa: false, waves: false } }), p = phone.page;
+    await waitFor(p, () => document.querySelectorAll('#wxPickList button').length);
+    const part4 = await p.evaluate(() => [document.getElementById('wxText').innerText.replace(/\s+/g, ' '), !!document.querySelector('#wxText [data-go=sea]')]);
+    ok('25 浪高讀不到：說明列寫明，其餘四項照列', /浪高.*暫時讀不到/.test(part4[0]) && !part4[1], part4[0]);
+    await p.tap('#wxPick summary');
+    const box = await p.evaluate(async () => { const r = (e) => e.getBoundingClientRect(), wx = document.getElementById('wx'), last = [...document.querySelectorAll('#wxPickList button')].at(-1), x = r(document.getElementById('wxClose')); last.scrollIntoView({ block: 'nearest' }); await new Promise((f) => setTimeout(f, 300)); const l = r(last), w = r(wx);
+      return { close: innerWidth - x.right > 0 && x.width >= 24 && x.top >= w.top - 1, foot: r(document.getElementById('panel')).top - w.bottom, last: l.top >= w.top && l.bottom <= w.bottom + 1, over: document.documentElement.scrollWidth - innerWidth, side: wx.scrollWidth - wx.clientWidth }; });
+    ok('25 小手機展開名單：關閉鈕在畫面內，名單不蓋過抽屜，捲得到最後一處', box.close && box.foot >= 0 && box.last && box.over <= 0 && box.side <= 0, JSON.stringify(box));
+    if (OUT) await p.screenshot({ path: `${OUT}/weather-go-mobile.png` });
+    ok('25 手機無 JS 錯誤', phone.errors.length === 0, phone.errors.slice(0, 3).join(' | '));
     await phone.ctx.close();
   });
 

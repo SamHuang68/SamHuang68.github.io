@@ -360,7 +360,7 @@ body.panel-collapsed .panel-toggle { left: var(--gap); }
 .wx-head { display: flex; gap: 4px; align-items: center; }
 .wx-head .segmented { flex: 1; }
 .wx-head .segmented button, #wxPaneSeg button { padding-inline: 2px; white-space: nowrap; }
-#wxPaneSeg { grid-auto-flow: row; grid-template-columns: repeat(5, 1fr); } /* 十格排成兩列 */
+#wxPaneSeg { grid-auto-flow: row; grid-template-columns: repeat(6, 1fr); } /* 十一格排成兩列 */
 .wx-head .icon-btn { flex: none; }
 .wx p { margin: 5px 6px 0; font-size: 12.5px; line-height: 1.55; color: var(--text-dim); font-variant-numeric: tabular-nums; text-wrap: pretty; }
 .wx #wxText { display: flex; flex-wrap: wrap; gap: 0 14px; }
@@ -393,6 +393,17 @@ body.panel-collapsed .panel-toggle { left: var(--gap); }
 #wxPickList i b { font-weight: 400; }
 #wxPickList i small { margin-right: 5px; padding: 1px 5px; border: 1px solid rgba(94, 194, 230, .45); border-radius: 6px; font-size: 11px; color: #9fdcf5; }
 #wxPickList .wx-ic { width: 15px; height: 15px; }
+/* 總覽：五欄圖示對齊，符合的才上色 */
+#wxPickList i:has(> span) { display: grid; grid-template-columns: repeat(5, 21px); justify-items: center; margin-left: auto; }
+#wxPickList button:has(i > span) { width: 100%; }
+#wxPickList em { flex: none; padding: 0 5px; border: 1px solid rgba(255, 196, 107, .5); border-radius: 6px; font: 11px/17px var(--sans); color: #ffc46b; }
+.wx #wxText > span:has(.wx-go) { display: flex; flex-wrap: wrap; gap: 5px; width: 100%; padding: 4px 0 3px; }
+#wxPickList i > span { display: flex; opacity: .2; filter: grayscale(1); }
+#wxPickList i > span.on { opacity: 1; filter: none; }
+#wxPickList > small { display: block; padding: 6px 4px 2px; color: var(--text-faint); font-size: 11.5px; }
+.wx .wx-go { display: inline-flex; align-items: center; gap: 3px; min-height: 26px; padding: 0 7px; border: 1px solid var(--line-strong); border-radius: 8px; background: none; color: var(--text-dim); font-size: inherit; }
+.wx .wx-go:hover { border-color: var(--accent); color: var(--text); }
+.wx-go .wx-ic { width: 15px; height: 15px; }
 /* 寬螢幕放在右側、介紹卡的位置；開著介紹卡時讓給卡片 */
 .wx-pick.side { position: fixed; z-index: 9; top: var(--gap); right: calc(var(--gap) + var(--tools-w) + 12px); width: 268px; margin: 0; padding: 5px 12px 9px;
   border: 1px solid var(--line-strong); border-radius: 16px; background: var(--glass-strong); backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur); box-shadow: var(--shadow); }
@@ -464,6 +475,9 @@ body:has(#tWeather[aria-pressed="true"]) #cardNowMap { display: none; }
 .wx-snow { color: #d9f0ff; }
 .wx-storm { color: #ffab4a; }
 .wx-star { color: #c3cfff; }
+.wx-dawn { color: #ffd88a; }
+.wx-dusk { color: #ff9f6b; }
+.wx-sea { color: #8fdcff; }
 .card-metric { margin: 12px 0 0; font-size: 12.5px; color: var(--text-dim); }
 .card-sun { margin: 8px 0 0; font-size: 13px; color: #ffd88a; font-variant-numeric: tabular-nums; }
 .card-dawn { margin: 8px 0 0; font-size: 13px; line-height: 1.55; color: #ffd88a; font-variant-numeric: tabular-nums; }
@@ -473,7 +487,7 @@ body:has(#tWeather[aria-pressed="true"]) #cardNowMap { display: none; }
 .card-dawn.sea span, .card-dawn.sea small { display: block; margin: 2px 0 0; }
 .card-dawn em, .sea-pop em, #wxText em { font-style: normal; color: #ffc46b; }
 .card-dawn em, .sea-pop em, .sea-pop > span { display: block; }
-.sea-pop { margin: 4px 0 6px; font-variant-numeric: tabular-nums; }
+.sea-pop { margin: 4px 0 6px; font-family: var(--sans); font-variant-numeric: tabular-nums; }
 .wx-dot { width: 10px; height: 10px; flex: none; margin-right: 5px; }
 /* 潮位曲線與逐 3 小時浪高 */
 .sea-chart { display: block; width: 100%; margin: 6px 0 2px; font: 10.5px var(--mono); }
@@ -876,11 +890,14 @@ body:not(.panel-collapsed) .maplibregl-ctrl-bottom-right { left: calc(var(--inse
   /* 卡片看得到時才收起比例尺與來源說明 ⓘ；卡片被結果面板藏起來時 ⓘ 回到面板上方 */
   body.card-open:not(.profile-open) .maplibregl-ctrl-bottom-left, body.card-open:not(.profile-open) .maplibregl-ctrl-bottom-right { opacity: 0; pointer-events: none; }
   .toast { top: 64px; left: 50%; }
-  .wx { top: 66px; left: 12px; right: 60px; width: auto; transform: none; padding: 5px 6px 8px; }
+  /* 小手機展開名單時在框內捲動，不蓋過下方抽屜 */
+  .wx { --top: 66px; top: var(--top); left: 12px; right: 60px; width: auto; transform: none; padding: 5px 6px 8px; max-height: calc(100vh - var(--top) - var(--peek) - 8px); max-height: calc(100dvh - var(--top) - var(--peek) - 8px - var(--safe-b)); overflow-y: auto; }
+  .maplibregl-popup-content { max-height: var(--room); overflow-y: auto; }
   .wx-head .segmented button { padding: 7px 2px; }
+  #wxSeg { grid-auto-flow: row; grid-template-columns: repeat(5, 1fr); } /* 十格排成兩列，關閉鈕才放得下 */
   .wx p { font-size: 12px; line-height: 1.5; }
-  body:has(#tripBack:not([hidden])) .wx { top: 114px; }
-  body:has(#player:not([hidden])) .wx { top: 128px; }
+  body:has(#tripBack:not([hidden])) .wx { --top: 114px; top: var(--top); }
+  body:has(#player:not([hidden])) .wx { --top: 128px; }
   body.sheet-open .wx { display: none; }
   /* 卡片開著時只留切換列，讓出地標；當地天氣看卡片，關掉卡片說明就回來 */
   body.card-open:not(.profile-open) .wx { padding-bottom: 5px; }
