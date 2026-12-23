@@ -5,7 +5,8 @@
 // 地震目錄（USGS ComCat 快照＋即時補抓）與 PB2002 板塊邊界放在 quakes.json，開啟圖層時才載入。
 // 旅遊專項（自行車環島、步道、百岳、GPX、飛覽）的程式在 travel.js，資料在三份 JSON，都在第一次用到時才載入。
 import * as maplibregl from 'https://cdn.jsdelivr.net/npm/maplibre-gl@6.14.0/dist/maplibre-gl.mjs';
-import { SPOTS, TOURS } from './data.js?v=2.35.0';
+import { SPOTS, TOURS } from './data.js?v=2.36.0';
+import { MARKS, climbed, setStart, slowRoads, start, startName, startOptions, startPlace } from './車程.js?v=2.36.0';
 
 // ---------------------------------------------------------------- 常數
 const TERRARIUM = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png';
@@ -196,7 +197,7 @@ const demFixes = new Map(); // 除錯用：修正過的圖磚與像素數
 // 往上竄的壞值只出現在 zoom 8–12 的縮小圖磚：基隆港、清水斷崖外海、宜蘭與雲林沿海等處冒出數百到 2,587 m 的假尖峰，zoom 13 起沒有。
 // dem-fix.json 是逐格對照 zoom 13 真值的更正表（tools/scan-dem.mjs）：高過該處真實最高點 40 m 以上的格子改成真實高程。
 // 讀不到時照原樣顯示，不擋住地形
-const demFixTable = fetch('./dem-fix.json?v=2.35.0', { signal: AbortSignal.timeout(8000) }).then((r) => { if (!r.ok) throw Error(`dem-fix.json ${r.status}`); return r.json(); }).then((d) => d.tiles, (err) => { console.warn('[dem-fix]', err); return {}; });
+const demFixTable = fetch('./dem-fix.json?v=2.36.0', { signal: AbortSignal.timeout(8000) }).then((r) => { if (!r.ok) throw Error(`dem-fix.json ${r.status}`); return r.json(); }).then((d) => d.tiles, (err) => { console.warn('[dem-fix]', err); return {}; });
 
 async function fetchTerrarium(z, x, y, signal) {
   const bmp = await createImageBitmap(await fetchDemBlob(z, x, y, signal), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
@@ -2123,7 +2124,7 @@ async function ridgeAngle(lon, lat, hObs, az) {
 // 導覽點、百岳與登山預報點兩側的稜線已用細密取樣算到 260 km，東側存在 dawn.json、西側存在 dusk.json（tools/bake-dawn.mjs）。
 // 中央山脈在 100 km 外仍高出海平線 1° 以上，澎湖與西部沿海的日出會因此晚幾分鐘；檔案讀不到、沒有這個地點或方位在範圍外時，才即時取地形（到 70 km）
 const ridgeFiles = {};
-const ridgeFile = (side) => ridgeFiles[side] ||= fetch(`./${side}.json?v=2.35.0`, { signal: AbortSignal.timeout(12000) }).then((r) => { if (!r.ok) throw Error(`${side}.json ${r.status}`); return r.json(); })
+const ridgeFile = (side) => ridgeFiles[side] ||= fetch(`./${side}.json?v=2.36.0`, { signal: AbortSignal.timeout(12000) }).then((r) => { if (!r.ok) throw Error(`${side}.json ${r.status}`); return r.json(); })
   .catch((err) => { console.warn('[ridge]', err); ridgeFiles[side] = null; return null; });
 // ocean：這個方位看出去是海平線
 async function ridgeSite(lon, lat, side = 'dawn') {
@@ -2952,7 +2953,7 @@ const travelEarlyClicks = [];
 function useTravel() {
   if (!travelImport) {
     travelTries++;
-    travelImport = import(`./travel.js?v=2.35.0${travelTries > 1 ? `&retry=${travelTries}` : ''}`).then((m) => {
+    travelImport = import(`./travel.js?v=2.36.0${travelTries > 1 ? `&retry=${travelTries}` : ''}`).then((m) => {
       m.init({ maplibregl, map, $, travel, ride, profile, beacon, cardEl, esc, pathIndex, clamp, fmtInt, isMobile, withTimeout,
         mapReady, viewPadding, relayout, distanceKm, bearingTo, compassWord, nextSunrise, computeHorizonSunrise, alpinePhysics, renderAlpineAtmoHtml, renderPathGradeHtml, renderCardNow, clearSpot, closeCard, setPlayIcon, stopTour, stopOrbit,
         stopQuakes, closeProfile, profileForSpot, showPathProfile, setSheet, toast, announceCard, announce, GRADE_STOPS, DIF_COLORS, EMPTY });
@@ -2972,7 +2973,7 @@ let WX = null, wxImport = null, wxTries = 0;
 function useWeather() {
   if (!wxImport) {
     wxTries++;
-    wxImport = import(`./即時天氣.js?v=2.35.0${wxTries > 1 ? `&retry=${wxTries}` : ''}`).then(async (m) => {
+    wxImport = import(`./即時天氣.js?v=2.36.0${wxTries > 1 ? `&retry=${wxTries}` : ''}`).then(async (m) => {
       await mapReady;
       m.init({ maplibregl, map, $, esc, fmtInt, isMobile, distanceKm, compassWord, elevationAt, demTile, sunPosition, nextSunrise, nextSunset, dawnLight, duskLight, ridgeSite, SPOTS, FEATURED, relayout: settleLayout, viewPadding, selectSpot: (id) => { stopTour(); selectSpot(byId.get(id)); }, driveTimes,
         trip: { has: (id) => savedStops.includes(id), count: () => savedStops.length, open: () => openTrip(), toggle: toggleStop } });
@@ -3358,6 +3359,8 @@ function rowAction(row, text, label, disabled, click) {
 }
 
 function renderTrip() {
+  $('tripFrom').value = start.key;
+  $('tripReturnRow').hidden = !start.key;
   resetDrive();
   const ids = sharedStops || savedStops;
   $('tripTitle').textContent = sharedStops ? '分享的行程' : '我的行程';
@@ -3370,7 +3373,7 @@ function renderTrip() {
     const s = byId.get(id);
     const km = i ? distanceKm(tripPoint(byId.get(ids[i-1])), tripPoint(s)) : 0;
     total += km;
-    const row = tripRow(s, i ? '距前站 ' + km.toFixed(1) + ' 公里' : '起點', i+1);
+    const row = tripRow(s, i ? '距前站 ' + km.toFixed(1) + ' 公里' : start.key ? '第一站' : '起點', i+1);
     if (!sharedStops) {
       const change = (to, action) => {
         const next = ids.slice();
@@ -3481,10 +3484,12 @@ $('tripPlay').onclick = () => {
 };
 
 // 有向車程矩陣。小行程用子集合動態規劃，大行程比較原順序與最近鄰，再逐對改善。
-function driveOrder(times, lock) {
+// back：各點回到出發地的時間；沒有回程就不給
+function driveOrder(times, lock, back) {
   const n = times.length;
   const original = times.map((_,i) => i);
-  const cost = order => order.slice(1).reduce((sum,j,i) => sum + times[order[i]][j],0);
+  const home = i => back ? back[i] : 0;
+  const cost = order => order.slice(1).reduce((sum,j,i) => sum + times[order[i]][j],home(order.at(-1)));
   const before = cost(original);
   let order = original.slice();
   if (n <= 14) {
@@ -3506,7 +3511,7 @@ function driveOrder(times, lock) {
       }
     }
     let end = n-1;
-    if (!lock) for (let j=1; j<n; j++) if (dp[last*n+j] < dp[last*n+end]) end = j;
+    if (!lock) for (let j=1; j<n; j++) if (dp[last*n+j] + home(j) < dp[last*n+end] + home(end)) end = j;
     let mask = last;
     for (let pos=n-1; pos>0; pos--) {
       order[pos] = end;
@@ -3541,15 +3546,18 @@ function driveOrder(times, lock) {
 }
 
 const driveIds = () => sharedStops || savedStops;
+// 出發地排在站序最前面（算回程時也排在最後），識別碼以 @ 開頭。只留在這一頁，不進清單、連結或 GPX
+let home = null;
+const placeOf = id => id === home?.id ? home : byId.get(id);
+const driveCount = () => driveIds().length && driveIds().length + Number(!!start.key);
 const driveTime = seconds => {
   const mins = Math.ceil(seconds/60);
   return (mins >= 60 ? Math.floor(mins/60) + ' 小時 ' : '') + mins%60 + ' 分';
 };
 const driveLength = metres => (metres/1000).toFixed(1) + ' 公里';
-const drivePoint = id => tripPoint(byId.get(id)).reverse().join(',');
+const drivePoint = id => tripPoint(placeOf(id)).reverse().join(',');
 const directions = 'https://www.google.com/maps/dir/?api=1&travelmode=driving&destination=';
 let driveKey = null, drivePath = null, proposal = null, requestId = 0, nextQuery = 0;
-const driveCache = new Map();
 
 function setTraffic(show) {
   const panel = $('driveFrame');
@@ -3577,24 +3585,26 @@ function selectDestination() {
 
 function resetDrive() {
   const ids = driveIds();
-  const key = ids.join(',') + (sharedStops ? ':shared' : '');
+  const count = driveCount();
+  const key = [ids,!!sharedStops,start.key,$('tripReturn').checked].join();
   if (key === driveKey) return;
   driveKey = key;
   invalidateDrive();
   lastLive=0;
   $('trafficRefresh').disabled=false;
-  $('trafficOption').hidden=ids.length<2 || ids.length>5;
+  $('trafficOption').hidden=count<2 || ids.length>5;
   if ($('trafficOption').hidden) $('trafficOn').checked=false;
   $('devicePanel').hidden=$('trafficRefresh').hidden=!$('trafficOn').checked;
   $('trafficHint').textContent=ids.length>5?'即時比對限 2 至 5 站，較長行程仍可使用一般路網排序。':'即時重算開啟後，行程或道路預覽可見時每兩分鐘更新。';
   drivePath = proposal = null;
   $('drive').hidden = !ids.length;
   $('driveResult').hidden = $('driveApply').hidden = true;
-  $('driveMessage').textContent = ids.length < 2 ? '加入第二站就能估算車程。' :
-    sharedStops ? '若要調整順序，請先加入我的行程。' : '固定起點，依道路預估時間排序。';
-  $('driveRoute').disabled = ids.length < 2;
+  $('driveMessage').textContent = count < 2 ? '選出發地，或加入第二站，就能估算車程。' :
+    sharedStops ? '若要調整順序，請先加入我的行程。' : (start.key ? '從' + startName() + '出發' : '固定起點') + '，依道路預估時間排序。';
+  $('driveRoute').disabled = count < 2;
+  $('lockText').textContent = start.key ? '固定最後一站' : '固定終點（起點一律固定）';
   $('driveSort').hidden = $('driveLock').hidden = !!sharedStops;
-  $('driveSort').disabled = ids.length < 3;
+  $('driveSort').disabled = count < 3;
   setTraffic(false);
   $('driveTarget').replaceChildren(...ids.map((id,i) => new Option((i+1) + ' · ' + byId.get(id).short,id)));
   selectDestination();
@@ -3742,11 +3752,12 @@ function renderDriveRoute(ids,route) {
   speedLine=route.legs.every(leg=>leg.bands) ? buildSpeedLine(route) : null;
   const expanded=new Set([...$('driveLegs').querySelectorAll('details[open]')].map(el=>el.dataset.leg));
   drivePath = route.geometry.coordinates;
-  $('driveTotal').textContent = driveLength(route.distance) + ' · 約 ' + driveTime(route.duration);
+  const round = ids.at(-1) === ids[0];
+  $('driveTotal').textContent = driveLength(route.distance) + ' · 約 ' + driveTime(route.duration) + (round ? '，含回程' : '');
   $('driveLegs').replaceChildren(...route.legs.map((leg,i) => {
     const row = document.createElement('li');
     const text = document.createElement('span');
-    text.textContent = byId.get(ids[i]).short + ' → ' + byId.get(ids[i+1]).short;
+    text.textContent = placeOf(ids[i]).short + ' → ' + placeOf(ids[i+1]).short;
     const info = document.createElement('small');
     info.textContent = driveLength(leg.distance) + ' · ' + driveTime(leg.duration);
     if (leg.hits) {
@@ -3756,7 +3767,7 @@ function renderDriveRoute(ids,route) {
     text.append(info);
     const link = document.createElement('a');
     link.className = 'btn';
-    link.href = directions + drivePoint(ids[i+1]) + '&origin=' + drivePoint(ids[i]);
+    link.href = directions + drivePoint(ids[i+1]) + (start.key === 'here' && !i ? '' : '&origin=' + drivePoint(ids[i])); // 不帶起點時 Google 用目前位置
     link.target = '_blank';
     link.rel = 'noopener noreferrer';
     link.textContent = '路線 ↗';
@@ -3770,7 +3781,7 @@ function renderDriveRoute(ids,route) {
     return row;
   }));
   $('driveResult').hidden=false;
-  useWeather().then((m) => m.renderTrip(ids.map((id) => byId.get(id)), route.legs.map((l) => l.duration)), (err) => {
+  useWeather().then((m) => m.renderTrip(ids.map(placeOf), route.legs.map((l) => l.duration), round), (err) => {
     console.warn('[weather]', err);
     $('tripSkyNote').textContent = '沿途預報暫時讀不到。';
   });
@@ -3805,7 +3816,7 @@ $('deviceStart').onclick=async()=>{
       if (!first || point.time-first.time>20000) {first=point;return;}
       if (point.time-first.time<4000) return;
       try {
-        const api=await import('./即時交通.js?v=2.35.0');
+        const api=await import('./即時交通.js?v=2.36.0');
         if (run!==deviceRun) return;
         const base={local:{reports:[]},speeds:new Map()};
         const measured=api.withDeviceSpeed(base,first,point);
@@ -3856,25 +3867,78 @@ $('trafficOn').onchange=()=>{
   lastLive=0;
   $('devicePanel').hidden=$('trafficRefresh').hidden=!$('trafficOn').checked;
   $('trafficRefresh').disabled=false;
-  $('driveRoute').disabled=driveIds().length<2;
-  $('driveSort').disabled=driveIds().length<3;
+  $('driveRoute').disabled=driveCount()<2;
+  $('driveSort').disabled=driveCount()<3;
   $('driveMessage').textContent='已切換為一般路網估時。';
   if ($('trafficOn').checked) queryDrive(false,true);
 };
 $('trafficRefresh').onclick=()=>queryDrive(liveSort,true);
 
+// 一般路網的查詢共用一個節流；active 回報還要不要這個答案
+async function askRoad(path, active = () => true) {
+  const at = Math.max(Date.now(),nextQuery);
+  nextQuery = at + 1150;
+  await new Promise(resolve => setTimeout(resolve,at-Date.now()));
+  if (!active()) throw Error();
+  const response = await fetch('https://routing.openstreetmap.de/routed-car/' + path,{signal:AbortSignal.timeout(20000)});
+  if (response.status === 429) nextQuery = Date.now() + 10000;
+  if (!response.ok && response.status !== 400) throw Error();
+  return response.json();
+}
+// 同樣的查詢只問一次
+const driveCache = new Map();
+async function remember(key, ask) {
+  let data = driveCache.get(key);
+  if (!data) {
+    data = await ask();
+    if (data.code !== 'Ok') return data;
+    if (driveCache.size >= 12) driveCache.delete(driveCache.keys().next().value);
+    driveCache.set(key,data);
+  }
+  return data;
+}
+
+// 車程表，連同武嶺與各山腳一起問，山路才換算得出來。all 為假時只問從第一個地點出發（另加翻山要用的四列）
+async function askTable(places, all, active) {
+  const list = [places[0],...MARKS,...places.slice(1)], row = new Map(list.map((p,i) => [p.id,i]));
+  const d = await askRoad('table/v1/driving/' + list.map(p => tripPoint(p).map(v => v.toFixed(4)).join(',')).join(';') + '?annotations=duration' + (all ? '' : '&sources=0;1;2;3;4'),active);
+  if (d.code !== 'Ok') return d;
+  if (d.durations.length !== (all ? list.length : 5) || d.durations.some(r => r.length !== list.length) || d.destinations.length !== list.length) throw Error();
+  return {code:'Ok', off:id => d.destinations[row.get(id)].distance, cost:climbed((a,b) => d.durations[row.get(a)]?.[row.get(b)] ?? Infinity)};
+}
+
 // 從一個出發地到各導覽點的車程（秒）。離道路一公里以上、接不到、或超過 12 小時（渡輪繞行）的給 null
 async function driveTimes(from, spots) {
-  await new Promise((done) => setTimeout(done, Math.max(0, nextQuery - Date.now())));
-  nextQuery = Date.now() + 1150;
-  const coords = [from, ...spots.map(tripPoint)].map((p) => p.map((v) => v.toFixed(4)).join(',')).join(';');
-  const r = await fetch('https://routing.openstreetmap.de/routed-car/table/v1/driving/' + coords + '?sources=0&annotations=duration', { signal: AbortSignal.timeout(20000) });
-  if (r.status === 429) nextQuery = Date.now() + 10000;
-  const d = r.ok && await r.json(), t = d.durations?.[0];
-  if (d.code !== 'Ok' || t?.length !== spots.length + 1 || d.destinations?.length !== t.length) throw Error('車程暫時讀不到');
-  if (!(d.sources[0].distance <= 3000)) throw Error('出發地附近沒有道路');
-  return new Map(spots.map((s, i) => [s.id, Number.isFinite(t[i + 1]) && t[i + 1] <= 43200 && d.destinations[i + 1].distance <= 1000 ? t[i + 1] : null]));
+  const {code,off,cost} = await askTable([from,...spots]);
+  if (code !== 'Ok') throw Error('車程暫時讀不到');
+  if (!(off(from.id) <= 3000)) throw Error('出發地附近沒有道路');
+  const times = new Map(), hwy8 = new Set();
+  for (const s of spots) {
+    const [t,feet] = cost(from.id,s.id), ok = t <= 43200 && off(s.id) <= 1000;
+    times.set(s.id,ok ? t : null);
+    if (ok && feet.includes('太魯閣')) hwy8.add(s.id);
+  }
+  return {times,hwy8};
 }
+
+// 依站序的道路。路網以為山路快，可能挑了比較慢的那一條（臺北到合歡山繞宜蘭）；車程表看得出從另一個山腳上去快十分鐘以上時，改走那裡
+const askRoute = (ids, active) => remember('route' + ids.join(','), async () => {
+  const ask = path => askRoad('route/v1/driving/' + path.map(id => tripPoint(placeOf(id) || MARKS.find(m => m.id === id)).join(',')).join(';') + '?overview=full&geometries=geojson&steps=true&continue_straight=false',active);
+  const data = await ask(ids);
+  if (data.code !== 'Ok') return data;
+  const route = slowRoads(data.routes[0]);
+  if (!(route.extra > 600)) return data;
+  const table = await rideTable(ids,active).catch(() => null);
+  const feet = route.legs.map((leg,i) => { const [t,by] = table?.cost?.(ids[i],ids[i+1]) || [Infinity]; return t < leg.duration - 600 ? by : []; });
+  if (!feet.flat().length) return data;
+  const other = await ask(ids.flatMap((id,i) => [id,...feet[i] || []]));
+  if (other.code !== 'Ok') return data;
+  const better = slowRoads(other.routes[0]);
+  let k = 0;
+  better.legs = feet.map(f => better.legs.slice(k,k += f.length + 1).reduce((a,b) => ({distance:a.distance + b.distance,duration:a.duration + b.duration,steps:[...a.steps,...b.steps]})));
+  return better.duration < route.duration ? {...data,routes:[better]} : data;
+});
+const rideTable = (ids, active) => { const once = [...new Set(ids)]; return remember('table' + once.slice().sort().join(','),() => askTable(once.map(placeOf),true,active)); };
 
 async function fetchPair(points,token) {
   await new Promise(resolve=>setTimeout(resolve,Math.max(0,nextQuery-Date.now())));
@@ -3886,7 +3950,9 @@ async function fetchPair(points,token) {
   const r=await fetch(url,{signal:AbortSignal.timeout(20000)});
   if (r.status===429) nextQuery=Date.now()+30000;
   if (!r.ok && r.status!==400) throw Error('道路服務暫時無法使用。');
-  return r.json();
+  const data=await r.json();
+  data.routes?.forEach(slowRoads);
+  return data;
 }
 
 function updateLiveMap() {
@@ -3901,14 +3967,15 @@ function updateLiveMap() {
 }
 
 async function queryTraffic(ids,sort,force,token) {
-  const api=await import('./即時交通.js?v=2.35.0');
-  let live=await api.traffic(force,ids.map(id=>tripPoint(byId.get(id))));
+  const api=await import('./即時交通.js?v=2.36.0');
+  const round=ids.at(-1)===ids[0];
+  let live=await api.traffic(force,ids.map(id=>tripPoint(placeOf(id))));
   if (token!==requestId) return;
   if (samplePair) {
     live=api.withDeviceSpeed(live,...samplePair);
     samplePair=null;
   } else if (deviceWatch===null) $('deviceState').textContent='';
-  const result=await api.compare(ids,ids.map(id=>tripPoint(byId.get(id))),live,sort,
+  const result=await api.compare(ids,ids.map(id=>tripPoint(placeOf(id))),live,sort,
     points=>fetchPair(points,token),()=>token===requestId,
     (i,n)=>$('driveMessage').textContent='比對候選道路 '+i+' / '+n+'…');
   if (!result || token!==requestId) return;
@@ -3923,11 +3990,12 @@ async function queryTraffic(ids,sort,force,token) {
     status.textContent='已依最新可用資料選路。未涵蓋的路段沿用一般估時。';
   } else status.textContent='目前順序有路段封閉或無法通行，沒有可用的替代道路。';
   if (sort) {
-    const {order,before,after}=driveOrder(result.costs,$('lockEnd').checked);
+    const n=ids.length-Number(round),costs=result.costs.slice(0,n);
+    const {order,before,after}=driveOrder(costs.map(row=>row.slice(0,n)),$('lockEnd').checked,round && costs.map(row=>row[n]));
     if (!Number.isFinite(after)) status.textContent='候選道路無法連通所有站點，未變更行程。';
     else if (after>=before-0.01) status.textContent='依目前路況，未找到更快的站序。';
     else {
-      proposal=order.map(i=>ids[i]);
+      proposal=order.map(i=>ids[i]).filter(id=>byId.has(id));
       status.textContent=(Number.isFinite(before)?driveTime(before):'原順序無法通行')+' → '+driveTime(after)+'。\n'+proposal.map(id=>byId.get(id).short).join(' → ');
       $('driveApply').hidden=false;
     }
@@ -3937,7 +4005,7 @@ async function queryTraffic(ids,sort,force,token) {
 
 async function queryDrive(sort,force=false) {
   const useLive=$('trafficOn').checked;
-  if (useLive && driveIds().length<2) return;
+  if (useLive && driveCount()<2) return;
   if (useLive) {
     clearTimeout(autoTimer);
     liveSort=sort;
@@ -3945,16 +4013,19 @@ async function queryDrive(sort,force=false) {
     $('localSources').hidden=true;
     $('trafficState').textContent='正在更新車速、事故、施工與道路管制…';
   }
-  const ids = driveIds();
   const token = ++requestId;
-  const service = sort ? 'table' : 'route';
-  const key = service + ids.join(',');
+  const active = () => token === requestId;
   const status = $('driveMessage');
   $('driveRoute').disabled = $('driveSort').disabled = true;
   $('driveApply').hidden = true;
   proposal = null;
-  status.textContent = sort ? '正在比較各站之間的行車時間…' : '正在取得汽車路線…';
+  if (start.key === 'here') status.textContent = '定位中…';
   try {
+    home = start.key ? await startPlace() : null;
+    if (!active()) return;
+    status.textContent = sort ? '正在比較各站之間的行車時間…' : '正在取得汽車路線…';
+    const ids = [...home ? [home.id] : [],...driveIds()], stops = ids.length, round = !!home && $('tripReturn').checked;
+    if (round) ids.push(home.id);
     if (useLive) {
       try { await queryTraffic(ids,sort,force,token); }
       catch (error) {
@@ -3967,62 +4038,53 @@ async function queryDrive(sort,force=false) {
       }
       return;
     }
-    let data = driveCache.get(key);
-    if (!data) {
-      await new Promise(resolve => setTimeout(resolve, Math.max(0,nextQuery-Date.now())));
-      if (token !== requestId) return;
-      nextQuery = Date.now()+1150;
-      const coords = ids.map(id => tripPoint(byId.get(id)).join(',')).join(';');
-      const params = sort ? '?annotations=duration' : '?overview=full&geometries=geojson&continue_straight=false';
-      const response = await fetch('https://routing.openstreetmap.de/routed-car/' + service + '/v1/driving/' + coords + params,
-        {signal:AbortSignal.timeout(20000)});
-      if (token !== requestId) return;
-      if (response.status === 429) { nextQuery = Date.now()+10000; throw Error(); }
-      if (!response.ok && response.status !== 400) throw Error();
-      data = await response.json();
-      if (token !== requestId) return;
-      if (data.code !== 'Ok') {
-        status.textContent = '無法串接這些站點。請確認是否跨海、離開道路或站點過多，調整行程後重試。';
-        return;
-      }
-      if (driveCache.size >= 8) driveCache.delete(driveCache.keys().next().value);
-      driveCache.set(key,data);
+    const data = await (sort ? rideTable(ids,active) : askRoute(ids,active));
+    if (!active()) return;
+    if (data.code !== 'Ok') {
+      status.textContent = '無法串接這些站點。請確認是否跨海、離開道路或站點過多，調整行程後重試。';
+      return;
     }
-    const snapped = sort ? data.sources : data.waypoints;
-    if (snapped.length !== ids.length) throw Error();
-    const far = ids.filter((_,i) => !Number.isFinite(snapped[i]?.distance) || snapped[i].distance > 1000);
+    const list = ids.slice(0,stops), off = sort ? data.off : id => data.waypoints[ids.indexOf(id)]?.distance;
+    const far = list.filter(id => !(off(id) <= (id === home?.id ? 3000 : 1000)));
     if (far.length) {
-      status.textContent = far.map(id => byId.get(id).short).join('、') + '沒有一公里內的可用道路。請改選鄰近入口，原行程已保留。';
+      status.textContent = far[0] === home?.id ? '出發地附近沒有道路，請改選車站。' : far.map(id => byId.get(id).short).join('、') + '沒有一公里內的可用道路。請改選鄰近入口，原行程已保留。';
       return;
     }
     if (sort) {
-      const matrix = data.durations;
-      if (matrix.length !== ids.length || matrix.some(row => row.length !== ids.length || row.some(t => !Number.isFinite(t) || t<0))) {
+      const matrix = list.map(a => list.map(b => a === b ? 0 : data.cost(a,b)[0]));
+      if (matrix.flat().includes(Infinity)) {
         status.textContent = '有站點無法互通，請確認跨海路段或道路限制。未變更行程。';
         return;
       }
-      const {order,before,after} = driveOrder(matrix,$('lockEnd').checked);
-      const method = ids.length <= 14 ? '最短預估車程' : '近似建議（超過 14 站）';
+      const {order} = driveOrder(matrix,$('lockEnd').checked,round && matrix.map(row => row[0]));
+      const next = order.map(i => list[i]);
+      const method = stops <= 14 ? '最短預估車程' : '近似建議（超過 14 站）';
+      // 兩種站序都照實際道路算一次，數字才會和「計算車程」一致
+      const total = async path => { const r = await askRoute(path,active); if (r.code !== 'Ok') throw Error(); return r.routes[0].duration; };
+      const before = await total(ids), after = await total([...next,...ids.slice(stops)]);
+      if (!active()) return;
       if (after >= before - 0.01) {
         status.textContent = method + ' · ' + driveTime(before) + '，未找到更快的順序。';
         return;
       }
-      proposal = order.map(i => ids[i]);
+      proposal = next.filter(id => byId.has(id));
       const saving = Math.floor((before-after)/60);
       status.textContent = method + ' · ' + driveTime(before) + ' → ' + driveTime(after) +
-        '，可省' + (saving ? '約 ' + saving + ' 分' : '不到 1 分') + '。\n' + proposal.map(id => byId.get(id).short).join(' → ');
+        '，可省' + (saving ? '約 ' + driveTime(saving*60) : '不到 1 分') + '。\n' + proposal.map(id => byId.get(id).short).join(' → ');
       $('driveApply').hidden = false;
     } else {
       const route = data.routes[0];
       if (route.legs.length !== ids.length-1 || !route.geometry?.coordinates?.length ||
           ![route,...route.legs].every(x => Number.isFinite(x.duration) && Number.isFinite(x.distance))) throw Error();
       renderDriveRoute(ids,route);
-      const offsets = ids.flatMap((id,i) => snapped[i].distance >= 100 ? [byId.get(id).short + '約 ' + Math.round(snapped[i].distance) + ' 公尺'] : []);
-      status.textContent = offsets.length ? '景點與道路有落差，請確認入口。' + offsets.join('、') : '依路網估算，不含即時路況。';
+      const offsets = driveIds().flatMap(id => off(id) >= 100 ? [byId.get(id).short + '約 ' + Math.round(off(id)) + ' 公尺'] : []);
+      status.textContent = [offsets.length ? '景點與道路有落差，請確認入口。' + offsets.join('、') : '依路網估算，不含即時路況。',
+        route.extra >= 300 && '山路改用公布的車程換算，比路網多算 ' + driveTime(route.extra) + '。',
+        route.hwy8 && '會走台 8 線大禹嶺到太魯閣一帶，出發前先查放行時段。'].filter(Boolean).join('\n');
       $('driveResult').hidden = false;
     }
-  } catch {
-    if (token === requestId) status.textContent = '道路服務暫時無法回應。請稍後重試，或使用下方 Google 地圖導航。';
+  } catch (error) {
+    if (active()) status.textContent = /^[一-龥]/.test(error.message) ? error.message : '道路服務暫時無法回應。請稍後重試，或使用下方 Google 地圖導航。';
   } finally {
     if (token === requestId) {
       if (useLive) {
@@ -4031,10 +4093,17 @@ async function queryDrive(sort,force=false) {
         scheduleTraffic();
       }
       $('driveRoute').disabled = false;
-      $('driveSort').disabled = ids.length < 3;
+      $('driveSort').disabled = driveCount() < 3;
     }
   }
 }
+$('tripFrom').innerHTML = '<option value="">不設，從第一站算起</option><option value="here">我的位置</option>' + startOptions;
+$('tripFrom').onchange = () => {
+  setStart($('tripFrom').value);
+  WX?.followStart();
+  renderTrip();
+};
+$('tripReturn').onchange = resetDrive;
 $('driveRoute').onclick = () => queryDrive(false);
 $('driveSort').onclick = () => queryDrive(true);
 $('lockEnd').onchange = () => {
@@ -4086,10 +4155,16 @@ function previewTrip(path) {
     element.textContent = i+1;
     tripPins.push(new maplibregl.Marker({element}).setLngLat(point).addTo(map));
   });
+  if (path && start.key) {
+    const element = document.createElement('div');
+    element.className = 'trip-pin start';
+    element.textContent = '起';
+    tripPins.push(new maplibregl.Marker({element}).setLngLat(tripPoint(home)).addTo(map));
+  }
   $('driveCredit').hidden = !path;
   $('tripBack').textContent = path ? '道路預覽 · 返回行程' : '返回行程';
   if (path) path.forEach(point => bounds.extend(point));
-  if (points.length > 1) {
+  if (path || points.length > 1) {
     map.addSource('trip-path',{type:'geojson',data:{type:'Feature',properties:{},geometry:{type:'LineString',coordinates:path || points}}});
     map.addLayer({id:'trip-path',type:'line',source:'trip-path',paint:path
       ? {'line-color':speedLine?'#132830':'#63ffe0','line-width':speedLine?8:5}
@@ -4100,7 +4175,7 @@ function previewTrip(path) {
   map.stop();
   map.setPadding(viewPadding());
   if (path && speedLine) { showSpeedLine(); fitDrive(); }
-  else if (points.length === 1) map.easeTo({center:points[0],zoom:11,pitch:0});
+  else if (!path && points.length === 1) map.easeTo({center:points[0],zoom:11,pitch:0});
   else map.fitBounds(bounds,{padding:{top:64,bottom:64,left:30,right:30},maxZoom:12,pitch:0,linear:true});
 };
 $('tripBack').onclick = () => {

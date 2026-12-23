@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>台灣 3D 地景</title>
   <meta name="description" content="在 3D 地球上飛覽台灣：即時串流衛星影像與實測地形，88 處導覽點、附近探索、自訂行程、行車估時與即時路況、14 條主題路線、日照與海平面模擬、地形剖面、半世紀地震目錄與隱沒帶震源剖面、中央氣象署即時氣溫雷達雨量與風，以及自行車環島、健行步道與百岳旅遊專項。">
-  <meta name="app-version" content="2.35.0">
+  <meta name="app-version" content="2.36.0">
   <meta name="theme-color" content="#0b0d10">
   <meta property="og:type" content="website">
   <meta property="og:title" content="台灣 3D 地景">
@@ -18,7 +18,7 @@
   <link rel="preconnect" href="https://tiles.openfreemap.org" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Serif+TC:wght@600;700&display=swap">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@6.14.0/dist/maplibre-gl.css">
-  <link rel="stylesheet" href="app.css?v=2.35.0">
+  <link rel="stylesheet" href="app.css?v=2.36.0">
 </head>
 <body>
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -488,7 +488,8 @@
       <li><b>觀星圖</b>：「天氣」→「觀星」列出接下來幾晚適合看星星的地方。先取天黑後（太陽低於地平線 18°）沒有月亮的時段，其中逐 3 小時預報至少連續一小時是晴（不含多雲）、光害又少的才列入；月亮幾乎整夜在天上的晚上照樣列出，另外註明。底色是全天人造光與自然夜空亮度的比值，依 <a href="https://doi.org/10.1016/j.jqsrt.2018.04.028" target="_blank" rel="noopener">Duriscoe 等人 2018 年的模型</a>，由 300 km 內的衛星夜間燈光算出：比值超過 10 看不到銀河，4 以下（天頂約每平方角秒 21 等）才列入。夜間燈光是 VIIRS 每月無雲合成（Earth Observation Group），取自世界銀行 Light Every Night 開放資料（CC BY 4.0），用 2024 年 7 月到 2025 年 6 月的中位數。與 Globe at Night 的實測比對，光害少的地方多在 0.3 等以內；市區與路燈旁不準，所以只分等級、不寫星等。月出月落與氣象署 2026、2027 年時刻表相差 3 分鐘以內，未計山稜。不含低雲、霧霾，也不計山體遮住的燈光。</li>
       <li><b>海況圖</b>：「天氣」→「海況」選一天，看海邊哪裡浪小、幾點乾潮。浪高是中央氣象署休閒娛樂海氣象預報模式的示性波高，每 3 小時一筆、約三天，涵蓋海水浴場、衝浪點、潛點、海釣點與漁港；箭頭是浪前進的方向，「白天」指 6 到 18 時。潮汐是署方的乾滿潮預報，潮高相對當地平均海平面；兩個時刻之間的曲線是內插，與 40 個潮位站 2026-12-23 的逐時實測相比，扣掉整體高低差後誤差多在 6 公分上下，淡水、新竹等河口可到 20 公分以上。浪高與 18 處浮標同一天中午的實測相比，平均差約 0.3 公尺，最多 0.9 公尺（臺中，預報偏低）；同日 15 時與 11 處浮標相比，西部沿海、金門與澎湖的 7 處實測都比預報高，差 0.2 到 0.8 公尺。分級同署方波浪統計：0.6 公尺以上小浪、1.5 以上中浪、2.5 以上大浪；超過 6 公尺寫巨浪。浪高 1.5 公尺以上且週期 8 秒以上標為長浪，「長浪監測」則是署方浮標目前的警戒，都用同一條件。導覽點取 12 km 內最近的潮汐點與波浪點，卡片上寫明是哪一點。示性波高是較大三分之一波浪的平均，個別的浪會更高；這是模式預報，不代表能不能下水，請看現場警示與署方警特報。</li>
       <li><b>這天去哪</b>：「天氣」→「去哪」選一天，看哪些導覽點條件最好。五項條件沿用各張圖的標準：晴或多雲（逐日預報）、日出與日落見得到太陽、晚上適合觀星、白天浪高不到 1.5 公尺（只算海邊 12 km 內有波浪預報點的地方）。符合 3 項以上的列入名單並在地圖標亮，其餘照樣畫出，顏色較淡；同樣項數先列降雨機率低的。風 6 級以上或有長浪的照樣列入，名稱旁加註。沒有車路、要走一天以上的山另成一組。只列一般遊客到得了的導覽點：翡翠水庫、德基水庫、鹿林天文台與彭佳嶼漁場不列，龜山島只在 3 月到 11 月開放登島時列入，太魯閣峽谷註明通行管制，都是 2026-12-23 查得。其他地方的開放時間、門票與臨時封閉沒有逐一核對，出發前請查官方公告。</li>
-      <li><b>從哪裡出發</b>：「去哪」名單上方選出發地（本島各縣市的主要車站、南投縣政府，或我的位置），名單改依車程分組；加號把地點加入「我的行程」。車程由 <a href="https://routing.openstreetmap.de/about.html" target="_blank" rel="noopener">OSRM</a> 依 OpenStreetMap 路網估算到離導覽點最近的道路，取到 5 分鐘，不含塞車、停車與步行。平地與國道的估算接近平常：高公局 ETC 在 2026-12-19 與 12-22 白天的平均時速是國 1、國 3 約 80–110 公里、國 5 約 63–94 公里，估算用 87 與 69 公里。山區省道在路網裡多半沒有標速限，直接估算會太快，因此這幾處改用「到山腳的估算加上管理單位公布的時間」：<a href="https://www.ali-nsa.net/zh-tw/explore/must-do" target="_blank" rel="noopener">阿里山</a>（石棹起約 1 小時）、<a href="https://hehuanline.forest.gov.tw/basic/?node=10203" target="_blank" rel="noopener">合歡山</a>（埔里起約 1 小時 40 分，太魯閣起約 2.5 小時）、<a href="https://www.wuling-farm.com.tw/tw/stay/traffic.php" target="_blank" rel="noopener">武陵農場</a>與七家灣溪（由臺北起約 3.5 小時推得）、<a href="https://smangus.org/map.html" target="_blank" rel="noopener">司馬庫斯</a>（內灣起 2.5–3 小時）、<a href="https://tps.forest.gov.tw/TPSWeb/wSite/ct?xItem=2972&amp;ctNode=288&amp;mp=1" target="_blank" rel="noopener">翠峰湖</a>（太平山莊起約 40 分）。拿武陵農場公布的臺中 5 小時、花蓮 4.5 小時、高雄 7 小時驗算，各差 10 分鐘以內；其他山路沒有公布的時間可核對，可能偏快。離道路 1 公里以上、要搭船或搭飛機的另成一組；從東部走台 8 線上合歡山的，註明管制。選車站時，選擇記在這台裝置；選「我的位置」時，座標先取到 0.01 度（約 1 公里）才送給 OSRM，不儲存。「我的行程」各段車程仍是路網估算，走山路時偏快。</li>
+      <li><b>從哪裡出發</b>：「去哪」名單上方選出發地（本島各縣市的主要車站、南投縣政府，或我的位置），名單改依車程分組；加號把地點加入「我的行程」。車程由 <a href="https://routing.openstreetmap.de/about.html" target="_blank" rel="noopener">OSRM</a> 依 OpenStreetMap 路網估算到離導覽點最近的道路，取到 5 分鐘，不含塞車、停車與步行。平地與國道的估算接近平常：高公局 ETC 在 2026-12-19 與 12-22 白天的平均時速是國 1、國 3 約 80–110 公里、國 5 約 63–94 公里，估算用 87 與 69 公里。山區省道在路網裡多半沒有標速限，直接估算會太快，因此上山與翻過合歡山的車程改用「到山腳的估算加上管理單位公布的時間」：<a href="https://www.ali-nsa.net/zh-tw/explore/must-do" target="_blank" rel="noopener">阿里山</a>（石棹起約 1 小時）、<a href="https://hehuanline.forest.gov.tw/basic/?node=10203" target="_blank" rel="noopener">合歡山</a>（埔里起約 1 小時 40 分，太魯閣起約 2.5 小時）、<a href="https://www.wuling-farm.com.tw/tw/stay/traffic.php" target="_blank" rel="noopener">武陵農場</a>與七家灣溪（由臺北起約 3.5 小時推得）、<a href="https://smangus.org/map.html" target="_blank" rel="noopener">司馬庫斯</a>（內灣起 2.5–3 小時）、<a href="https://tps.forest.gov.tw/TPSWeb/wSite/ct?xItem=2972&amp;ctNode=288&amp;mp=1" target="_blank" rel="noopener">翠峰湖</a>（太平山莊起約 40 分）。拿武陵農場公布的臺中 5 小時、花蓮 4.5 小時、高雄 7 小時驗算，各差 10 分鐘以內；棲蘭到合歡山沒有公布的時間，用同樣的車速換算；北橫、南橫等其他山路沒有公布的時間可核對，可能偏快。離道路 1 公里以上、要搭船或搭飛機的另成一組；要走台 8 線翻過大禹嶺的，註明管制。選車站時，選擇記在這台裝置；選「我的位置」時，座標先取到 0.01 度（約 1 公里）才送給 OSRM，不儲存。</li>
+      <li><b>行程從出發地算起</b>：「我的行程」的開車規劃可選同一個出發地，一站也能估，並算出幾點回到家。各段車程照實際走的道路計算，這幾條山路用上面那些公布時間反推的平均時速：台 7 甲線與台 14 甲線 30 公里、台 8 線 34 公里、台 18 線 38 公里、竹 60 線 28 公里、翠峰景觀道路 25 公里。路網挑的山路如果比從另一個山腳上去慢 10 分鐘以上，改走快的那條（例如臺北到合歡山走埔里，不繞宜蘭）。即時重算在沒有觀測車速的路段也用同樣的時速。出發地不寫進分享連結與 GPX。</li>
       <li><b>雙點通視與落雨順流追蹤</b>：直線剖面自動解算 A↔B 視線通視性（Line-of-Sight）與最高遮擋山稜；落雨順流追蹤（快捷鍵 R）依 DEM 最陡梯度追蹤雨水從山坡匯入溪谷至出海口的 3D 水路與落差剖面。</li>
       <li><b>個人 GPX 匯入與高山雲海模擬</b>：支援拖曳或選取個人 GPX 軌跡檔貼合 3D 地形、坡度著色與沿線飛覽；高山雲海滑桿依逆溫層高程門檻模擬山谷雲海與百岳破雲景觀。</li>
       <li><b>山谷見光時窗與三節氣太陽軌跡</b>：耦合 360° DEM 實測天際線與 NOAA 太陽方程，解算山谷／峰頂東稜見光至西稜入影之實際直照時數，並於環景圖疊加夏至、春秋分、冬至全年太陽軌跡包絡線。</li>
@@ -522,11 +523,16 @@
     <button class="btn" id="tripMerge" hidden>加入我的行程</button>
     <details id="drive">
       <summary>開車規劃 · 導航與即時路況</summary>
+      <div class="trip-from">
+        <label for="tripFrom">從哪裡出發</label>
+        <select id="tripFrom"></select>
+        <label id="tripReturnRow" hidden><input type="checkbox" id="tripReturn" checked> 最後回到出發地</label>
+      </div>
       <div class="trip-tools">
         <button class="btn" id="driveRoute">計算車程</button>
         <button class="btn" id="driveSort">最佳排序</button>
       </div>
-      <label id="driveLock"><input type="checkbox" id="lockEnd"> 固定終點（起點一律固定）</label>
+      <label id="driveLock"><input type="checkbox" id="lockEnd"> <span id="lockText">固定終點（起點一律固定）</span></label>
       <div id="trafficOption">
         <label><input type="checkbox" id="trafficOn"> 即時重算 · 避開疑似封路</label>
         <button class="btn" id="trafficRefresh" hidden>立即更新</button>
@@ -549,6 +555,7 @@
       <button class="btn" id="driveApply" hidden>套用建議順序</button>
       <div id="driveResult" hidden>
         <strong id="driveTotal"></strong>
+        <p id="tripHome" role="status" hidden></p>
         <ol id="driveLegs" aria-label="各段車程"></ol>
         <button class="btn" id="driveMap">在地圖查看道路</button>
         <section id="tripWx" aria-labelledby="tripWxTitle">
@@ -571,7 +578,7 @@
       </div>
       <div id="driveFrame" hidden></div>
       <p><a id="driveTraffic" target="_blank" rel="noopener noreferrer">Google 地圖路況 ↗</a> · <a href="https://www.pbs.gov.tw/pbs-road" target="_blank" rel="noopener noreferrer">警廣通報 ↗</a></p>
-      <p>查詢車程或排序時，景點座標會送至 <a href="https://routing.openstreetmap.de/about.html" target="_blank" rel="noopener">OSRM</a>。一般估時不含即時路況，兩種模式都不含停留時間。導航由 Google 地圖提供，請先確認實際入口與道路管制。</p>
+      <p>查詢車程或排序時，景點與出發地座標會送至 <a href="https://routing.openstreetmap.de/about.html" target="_blank" rel="noopener">OSRM</a>。選「我的位置」時只取到約 1 公里，不儲存，也不放進分享連結。一般估時不含即時路況，兩種模式都不含停留時間。導航由 Google 地圖提供，請先確認實際入口與道路管制。</p>
       <details id="trafficHelp"><summary>即時估時怎麼算？</summary>
         <p>依<a href="https://data.gov.tw/dataset/37658" target="_blank" rel="noopener">高公局國道車速</a>、<a href="https://tisvcloud.freeway.gov.tw/" target="_blank" rel="noopener">高公局國道事件</a>與<a href="https://data.gov.tw/dataset/15221" target="_blank" rel="noopener">警廣通報</a>比對行駛方向及道路位置。資料依政府資料開放授權條款第 1 版提供。</p>
         <p>展開各段比較可查看主要道路與相同路況下的估時。拖曳道路預覽的里程條查看有觀測資料的路段車速。灰色代表沒有觀測資料，顏色依每小時 40 與 70 公里分級。最低速只比較有資料的路段。</p>
@@ -608,6 +615,6 @@
     </div>
   </section>
   <button class="btn" id="tripBack" hidden>返回行程</button>
-  <script type="module" src="app.js?v=2.35.0"></script>
+  <script type="module" src="app.js?v=2.36.0"></script>
 </body>
 </html>

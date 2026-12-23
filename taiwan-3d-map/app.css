@@ -954,6 +954,7 @@ body:not(.panel-collapsed) .maplibregl-ctrl-bottom-right { left: calc(var(--inse
 #tripQuery { width:100%; padding:10px; font-size:16px; background:var(--ink); color:var(--text); border:1px solid var(--line-strong); border-radius:9px }
 .trip-pin, #trip li b { display:grid; place-items:center; width:26px; height:26px; border-radius:50%; background:var(--accent); color:var(--accent-ink); font:700 13px var(--mono) }
 .trip-pin { border:2px solid white; box-shadow:0 2px 8px #000; pointer-events:none }
+.trip-pin.start { background:#90e2c0 }
 #tripBack { position:absolute; z-index:5; left:50%; transform:translateX(-50%); top:72px; background:#15181d }
 @media(max-width:460px) {
   #trip { padding-inline:10px }
@@ -981,6 +982,8 @@ body:not(.panel-collapsed) .maplibregl-ctrl-bottom-right { left: calc(var(--inse
 #drive select { width:100%; color:var(--text); background:var(--ink); padding:9px; border-radius:8px; border:1px solid var(--line-strong); font-size:16px }
 #trip #driveMessage { white-space:pre-line; color:var(--accent) }
 #driveTotal { display:block; color:#90e2c0; font-size:18px; margin-top:12px }
+#trip #tripHome { color:var(--text); font-size:14px; margin:2px 0 8px }
+#tripHome b { margin:0 4px; color:#90e2c0; font-size:16px }
 #driveLegs li { font-size:14px; justify-content:space-between }
 #driveLegs span { min-width:0; overflow-wrap:anywhere }
 #driveLegs .btn { flex:0 0 auto; font-size:13px }

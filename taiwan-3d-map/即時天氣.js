@@ -1,6 +1,8 @@
 // 天氣：雷達回波、測站氣溫、雨量、風、一週預報，日出、日落、觀星地點、海況與「這天去哪」總覽貼在 3D 地形上；介紹卡顯示最近測站的現況與一週預報；行程顯示各站抵達時的預報。
 // app.js 第一次用到時才以 import() 載入。資料是中央氣象署開放資料（AWS 公開資料集 cwaopendata，免金鑰、允許跨來源讀取）。
 // 兩份測站檔合計約 2 MB，先取交通服務瘦身後的 /weather、/rain（各約 27 KB）；服務失聯時在瀏覽器用同一個函式直接讀署方檔案。
+import { setStart, start, startName, startOptions, startPlace } from './車程.js?v=2.36.0';
+
 const CWA = 'https://cwaopendata.s3.ap-northeast-1.amazonaws.com/';
 const SERVICE = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname) ? '/traffic' : 'https://taiwan-3d-traffic.samhuang68.workers.dev';
 const REFRESH = 300000; // 署方雷達與雨量每 10 分鐘更新，每 5 分鐘查一次
@@ -78,7 +80,7 @@ async function read(kind) {
     data = await r.json();
   } catch (err) {
     if (alone) throw err;
-    const m = await import('../scripts/路況服務.mjs?v=2.35.0');
+    const m = await import('../scripts/路況服務.mjs?v=2.36.0');
     const signal = AbortSignal.timeout(20000);
     data = await (isForecast(kind) ? m.forecast(`/${kind}`, signal) : m[kind === 'weather' ? 'currentWeather' : 'currentRain'](signal));
   }
@@ -590,10 +592,8 @@ function bindDays() {
     if (!$('wxPick').offsetHeight) $('cardClose').focus({ preventScroll: true }); // 名單讓給卡片，鍵盤焦點跟過去
   });
   $('wxPick').addEventListener('toggle', () => { if (!$('wxPick').hidden) C.relayout(); });
-  $('goFrom').innerHTML = `<option value="">選出發地，看車程</option><option value="here">我的位置</option>${STARTS.map(([n]) => `<option>${n}</option>`).join('')}`;
-  try { $('goFrom').value = localStorage.getItem(FROM_KEY) || ''; } catch { /* 私密模式等情況下每次重選 */ }
-  if (STARTS.some(([n]) => n === $('goFrom').value)) S.from = { key: $('goFrom').value };
-  else $('goFrom').value = '';
+  $('goFrom').innerHTML = `<option value="">選出發地，看車程</option><option value="here">我的位置</option>${startOptions}`;
+  followStart();
   $('goFrom').addEventListener('change', () => setFrom($('goFrom').value));
   $('wxDays').addEventListener('click', (e) => {
     const b = e.target.closest('button');
@@ -797,7 +797,7 @@ const STAR_HUE = '#b9c8ff';
 
 let glowJob = null;
 const loadGlow = () => glowJob ||= (async () => {
-  const r = await fetch('./sky.png?v=2.35.0', { signal: AbortSignal.timeout(12000) });
+  const r = await fetch('./sky.png?v=2.36.0', { signal: AbortSignal.timeout(12000) });
   if (!r.ok) throw Error(`sky.png ${r.status}`);
   const img = await createImageBitmap(await r.blob(), { colorSpaceConversion: 'none' }), { width: w, height: h } = img;
   const cv = Object.assign(document.createElement('canvas'), { width: w, height: h }), g = cv.getContext('2d', { willReadFrequently: true });
@@ -1103,51 +1103,24 @@ const NOT_OPEN = new Set(['feitsui_watershed', 'deji_hydro', 'lulin_observatory'
 export const inSeason = (p, day) => { const m = +dayName(day).date.split('/')[0]; return p.id !== 'guishan_milky' || (m >= 3 && m <= 11); };
 const LIMITED = { taroko_gorge: '通行管制' }; // 台 8 線定時放行、多條步道封閉
 
-// 出發地：各縣市的主要車站（臺鐵車站基本資料；南投縣沒有合適的車站，用縣府）。縣市選擇記在瀏覽器，定位結果不記
-const STARTS = [['基隆車站', 121.7384, 25.1319], ['臺北車站', 121.5171, 25.0478], ['板橋車站', 121.4638, 25.0143], ['桃園車站', 121.3145, 24.9889], ['新竹車站', 120.9716, 24.8016], ['竹北車站', 121.0095, 24.8392], ['苗栗車站', 120.8223, 24.57], ['臺中車站', 120.6869, 24.1373], ['彰化車站', 120.5385, 24.0818],
-  ['南投縣政府', 120.6901, 23.9024], ['斗六車站', 120.541, 23.7118], ['嘉義車站', 120.4411, 23.4792], ['臺南車站', 120.213, 22.9968], ['高雄車站', 120.3029, 22.6395], ['屏東車站', 120.4862, 22.669], ['宜蘭車站', 121.758, 24.7546], ['花蓮車站', 121.6013, 23.9927], ['臺東車站', 121.1231, 22.7937]];
-const FROM_KEY = 'tw3d-from-v1', BANDS = [[60, '1 小時內'], [120, '1–2 小時'], [180, '2–3 小時'], [240, '3–4 小時'], [Infinity, '4 小時以上']];
+// 出發地與山路的換算在 車程.js
+const BANDS = [[60, '1 小時內'], [120, '1–2 小時'], [180, '2–3 小時'], [240, '3–4 小時'], [Infinity, '4 小時以上']];
 const driveMin = (id) => { const s = S.from?.times?.get(id); return s === undefined ? undefined : s === null ? null : Math.max(5, Math.round(s / 300) * 5); }; // 車程取到 5 分；null 是開車到不了
 const driveText = (m) => `約 ${m < 60 ? '' : `${Math.floor(m / 60)} 小時`}${m >= 60 && m % 60 ? ' ' : ''}${m % 60 ? `${m % 60} 分` : ''}`;
-// 目前位置只取到 0.01 度（約 1 公里），估車程夠用，也不把精確位置交給車程服務
-const here = () => new Promise((done, fail) => {
-  const no = () => fail(Error('無法定位。請確認位置權限，或改選車站'));
-  if (!navigator.geolocation) no();
-  else navigator.geolocation.getCurrentPosition(({ coords: c }) => done([c.longitude, c.latitude].map((v) => Math.round(v * 100) / 100)), no, { timeout: 10000, maximumAge: 600000 });
-  setTimeout(no, 30000); // 一直沒回應權限詢問時也要有結果
-});
-
-// 山路：路網把沒標速限的山區省道當成時速 65 公里，上山會算得太快（臺北到武陵農場少算一小時）。
-// 這幾處改成「到山腳的估算＋管理單位公布的時間（分）」，2026-12-23 查證；人已經在山上時取估算的兩倍
-const FOOT = [['埔里', 120.9645, 23.9664], ['太魯閣', 121.6215, 24.1585], ['棲蘭', 121.5129, 24.597], ['石棹', 120.6975, 23.4745], ['內灣', 121.1812, 24.7053]].map(([id, lon, lat]) => ({ id, lon, lat }));
-const HEHUAN = [['埔里', 100], ['太魯閣', 150]], WULING = [['棲蘭', 115]]; // 武陵由公布的臺北出發 3.5 小時，扣掉到棲蘭的估算
-const CLIMB = { hehuanshan_snow: HEHUAN, hehuanshan_submm: HEHUAN, wuling_salmon: WULING, qijiawan_salmon: WULING, alishan_clouds: [['石棹', 60]], smangus_giant_cypress: [['內灣', 165]], taipingshan_cueifeng: [['taipingshan_leo_gateway', 40]] };
-// 改寫這幾處的車程；回傳得走台 8 線上山的地點，好註明管制
-export function uphill(times) {
-  const s = (id) => times.get(id) ?? Infinity, hwy8 = new Set();
-  for (const [id, ways] of Object.entries(CLIMB)) {
-    const [t, foot] = [[2 * s(id)], ...ways.map(([f, m]) => [s(f) + m * 60, f])].sort((a, b) => a[0] - b[0])[0];
-    times.set(id, t < Infinity ? t : null);
-    if (foot === '太魯閣') hwy8.add(id);
-  }
-  return hwy8;
-}
-
-function setFrom(key) {
-  try { if (key && key !== 'here') localStorage.setItem(FROM_KEY, key); else localStorage.removeItem(FROM_KEY); } catch { /* 存不了就只留在這一頁 */ }
-  S.from = key ? { key } : null;
+// 出發地在這裡或行程視窗改了，名單就重新估
+export function followStart() {
+  $('goFrom').value = start.key;
+  S.from = start.key ? { key: start.key } : null;
   redrawGo();
 }
+const setFrom = (key) => { setStart(key); followStart(); };
 
 // 選了出發地而還沒有車程時才去問；換了出發地，晚到的結果不採用
 async function askDrive(from) {
   if (!from || from.times || from.busy || from.fail) return;
   from.busy = true;
   try {
-    const at = from.key === 'here' ? await here() : STARTS.find(([n]) => n === from.key).slice(1);
-    const times = await C.driveTimes(at, [...C.SPOTS.filter((s) => isView(s) && !NOT_OPEN.has(s.id)), ...FOOT]);
-    from.hwy8 = uphill(times);
-    from.times = times;
+    Object.assign(from, await C.driveTimes(await startPlace(), C.SPOTS.filter((s) => isView(s) && !NOT_OPEN.has(s.id))));
   } catch (err) {
     console.warn('[weather]', err);
     from.fail = /^[一-龥]/.test(err.message) ? err.message : '車程暫時讀不到';
@@ -1174,6 +1147,7 @@ function openTripOn(day) {
   const at = day * DAY_S - TPE + 8 * 3600;
   if (!$('tripDepart').value && at > Date.now() / 1000) { $('tripDepart').value = localInput(at); trip.clock = 8 * 3600; }
   C.trip.open();
+  if (start.key) $('drive').open = true;
 }
 
 async function loadGo() {
@@ -1217,7 +1191,7 @@ function showGo(data) {
   }, { groups: [...road.map(([name, has]) => [name, (x) => !x.p.hike && has(x)]), ['登山才到得了', (x) => x.p.hike]], title: near ? '依車程挑地點' : '挑地點，可選出發地', foot: '<small>出發前請查開放時間與管制</small>' });
   markTrip();
   $('goNote').innerHTML = !S.from ? '' : S.from.fail ? `${C.esc(S.from.fail)}。<button type="button" class="linklike" id="goRetry">重試</button>` : !near ? `${S.from.key === 'here' ? '定位並' : ''}估算車程中…`
-    : `${S.from.key === 'here' ? '位置只取到約 1 公里，不儲存。' : ''}主要山路用管理單位公布的時間，其餘依路網估算，不含塞車。© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap 貢獻者</a>`;
+    : `${S.from.key === 'here' ? '位置只取到約 1 公里，不儲存。' : ''}主要山路用公布的車程換算，其餘依路網估算，不含塞車。© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap 貢獻者</a>`;
   askDrive(S.from);
   map.getSource('wx').setData({ type: 'FeatureCollection', features: rows.flatMap(({ p, got, f }) => {
     const ok = got.length >= MANY;
@@ -1229,7 +1203,7 @@ function showGo(data) {
 
 function describeGo(data) {
   const on = S.sun.go, { week, date } = dayName(on), { met, rows, good } = goDay(data, on), some = GO.filter(([k]) => met[k]), now = Date.now() / 1000, count = (k) => rows.filter((x) => met[k].has(x.p.id)).length;
-  return items(`<b>${date} ${week}</b> ${some.length < MANY ? `只剩${some.map((g) => g[1]).join('、')}，湊不到 ${MANY} 項` : `符合 ${MANY} 項以上的導覽點 <b>${good.length}</b> 處，共 ${rows.length} 處`}`, good.length && S.from?.times && `從${S.from.key === 'here' ? '目前位置' : S.from.key}出發，車程 2 小時內 <b>${good.filter((x) => !x.p.hike && driveMin(x.p.id) && driveMin(x.p.id) <= 120).length}</b> 處`,
+  return items(`<b>${date} ${week}</b> ${some.length < MANY ? `只剩${some.map((g) => g[1]).join('、')}，湊不到 ${MANY} 項` : `符合 ${MANY} 項以上的導覽點 <b>${good.length}</b> 處，共 ${rows.length} 處`}`, good.length && S.from?.times && `從${startName()}出發，車程 2 小時內 <b>${good.filter((x) => !x.p.hike && driveMin(x.p.id) && driveMin(x.p.id) <= 120).length}</b> 處`,
     GO.map(([k, name, kind]) => met[k] && `<button type="button" class="wx-go" data-go="${k}" aria-label="${name} ${count(k)} 處，看這天的圖">${icon(kind)}${name} <b>${count(k)}</b></button>`).filter(Boolean).join(''), met.star && moonNote(middle(on)),
     ...GO.map(([k, name]) => !met[k] && data.maps[k] && (on > dayOf(now) ? `${name}還沒有預報` : k !== 'days' && `今天${name === '浪小' ? '白天' : name}已過`)), `${hm(data.issued)} 發布`, data.missing.length && `${data.missing.join('、')}暫時讀不到`);
 }
@@ -1254,13 +1228,13 @@ function seaClick(box) {
 }
 
 // ---------------------------------------------------------------- 行程沿途天氣
-const trip = { stops: null, legs: null, token: 0, clock: null }; // clock：自訂的出發時刻（當日秒數），換日比較時沿用
+const trip = { stops: null, legs: null, round: false, token: 0, clock: null }; // clock：自訂的出發時刻（當日秒數），換日比較時沿用
 const localInput = (sec) => new Date((sec + TPE) * 1000).toISOString().slice(0, 16); // datetime-local 一律當作臺灣時間
 const departAt = () => {
   const v = $('tripDepart').value, now = Math.floor(Date.now() / 1000), t = v ? Date.parse(`${v}:00+08:00`) / 1000 : now;
   return Number.isFinite(t) && t > now ? t : now;
 };
-// 各站抵達時刻；停留時間只算中途站
+// 各站抵達時刻；停留時間只算中途站，出發地與最後一站不算
 function arrivals(from) {
   const stay = +$('tripStay').value * 60, out = [from];
   trip.legs.forEach((s, i) => out.push(out[i] + (i ? stay : 0) + s));
@@ -1283,30 +1257,33 @@ function bindTrip() {
   });
 }
 
-export function renderTrip(stops, legs) {
-  trip.stops = stops;
-  trip.legs = legs;
+// round：最後一段是回到出發地
+export function renderTrip(stops, legs, round) {
+  Object.assign(trip, { stops, legs, round });
   const now = Date.now() / 1000;
   $('tripDepart').min = localInput(now);
   $('tripDepart').max = localInput(now + 6 * DAY_S);
   return drawTrip();
 }
 
+const nearestSpot = (p) => C.SPOTS.reduce((a, s) => (C.distanceKm([p.lon, p.lat], [s.lon, s.lat]) < C.distanceKm([p.lon, p.lat], [a.lon, a.lat]) ? s : a));
 async function drawTrip() {
   if (!trip.stops) return;
   const token = ++trip.token, from = departAt(), now = Math.floor(Date.now() / 1000), today = dayOf(now), clock = trip.clock ?? (now + TPE) % DAY_S;
+  const times = arrivals(from), when = (t, day) => `${dayOf(t) === day ? '' : `${relDay(dayOf(t))} `}${hm(t)}`, stay = $('tripStay');
+  $('tripHome').hidden = !trip.round;
+  if (trip.round) $('tripHome').innerHTML = `${when(from, today)} 出發，${+stay.value ? `每站停留 ${stay.selectedOptions[0].text}` : '不停留'}，約<b>${when(times.at(-1), dayOf(from))}</b>回到${C.esc(trip.stops[0].short)}`;
   if (!$('tripSky').childElementCount) $('tripSkyNote').textContent = '讀取沿途預報中…';
   try {
-    const points = await Promise.all(trip.stops.map((s) => forecastPoint({ ...s, elev: Math.max(0, s.elev) })));
+    const points = await Promise.all(trip.stops.map(async (s) => forecastPoint({ ...s, town: s.town || nearestSpot(s).town, elev: Math.max(0, s.elev ?? await C.elevationAt(s.lon, s.lat, 11)) })));
     const at = (start) => Promise.all(arrivals(start).map((t, i) => points[i] && forecastAt(points[i], t)));
     // 未來七天同一時刻出發。今天那個時刻已過就用現在
     const starts = [...Array(7)].map((_, i) => (i ? (today + i) * DAY_S - TPE + clock : Math.max(now, today * DAY_S - TPE + clock)));
     const [list, ...week] = await Promise.all([at(from), ...starts.map(at)]);
     if (token !== trip.token) return;
-    const times = arrivals(from);
     $('tripSky').innerHTML = trip.stops.map((s, i) => {
       const f = list[i], t = times[i], day = dayOf(t) === dayOf(from) ? '' : `${relDay(dayOf(t))} `;
-      return `<li${rough(f) ? ' class="rough"' : ''}><time>${day}${hm(t)}</time><span><b>${C.esc(s.short)}</b><small>${i ? '抵達' : '出發'}${f ? ` · ${C.esc(f.text)}${f.bf === null ? '' : ` · 風 ${f.bf} 級`}${f.hours > 12 ? ' · 全日預報' : f.hours > 3 ? ' · 半日預報' : ''}` : ''}</small></span>`
+      return `<li${rough(f) ? ' class="rough"' : ''}><time>${day}${hm(t)}</time><span><b>${C.esc(s.short)}</b><small>${!i ? '出發' : trip.round && i === trip.legs.length ? '回到出發地' : '抵達'}${f ? ` · ${C.esc(f.text)}${f.bf === null ? '' : ` · 風 ${f.bf} 級`}${f.hours > 12 ? ' · 全日預報' : f.hours > 3 ? ' · 半日預報' : ''}` : ''}</small></span>`
         + (f ? `${skyIcon(f.text)}<span class="sky-t">${range(f.lo, f.hi)}<small>降雨 ${rainText(f.pop)}</small></span>` : `<small>${points[i] ? '超出預報範圍' : '沒有預報點'}</small>`) + '</li>';
     }).join('');
     $('tripDays').innerHTML = week.map((w, i) => {

@@ -1,4 +1,4 @@
-// 2.25.0：此刻天氣（氣溫、雷達、雨量、風圖層與介紹卡現況）；2.26.0：一週預報與行程沿途天氣；2.27.0：預報圖、開場與手機抽屜；2.28.0：氣溫場；2.29.0：日出時段；2.30.0：日出圖；2.31.0：日落圖；2.32.0：觀星圖；2.33.0：海況圖；2.34.0：這天去哪；2.35.0：從哪裡出發。氣象資料全部用固定樣本，不依賴當天天氣與網路
+// 2.25.0：此刻天氣（氣溫、雷達、雨量、風圖層與介紹卡現況）；2.26.0：一週預報與行程沿途天氣；2.27.0：預報圖、開場與手機抽屜；2.28.0：氣溫場；2.29.0：日出時段；2.30.0：日出圖；2.31.0：日落圖；2.32.0：觀星圖；2.33.0：海況圖；2.34.0：這天去哪；2.35.0：從哪裡出發；2.36.0：行程從出發地算起。氣象資料全部用固定樣本，不依賴當天天氣與網路
 // 由 scripts/qa-taiwan-3d.mjs 執行；BASE 為子站網址，OUT 為截圖目錄，ok(name, pass, detail) 記錄結果
 import { countyWarnings, forecastPoints, stationRain, stationWeather, swellAlerts, tidePoints, wavePoints } from '../路況服務.mjs';
 
@@ -88,11 +88,11 @@ const PIXEL = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQ
 // 車程樣本：直線距離每公里 1 分鐘；龍磐公園離道路 5 公里
 const kmOf = (a, b) => Math.hypot((a[0] - b[0]) * 101.6, (a[1] - b[1]) * 110.8), LONGPAN = [120.842, 21.93];
 
-// net：service、cwa、tides 可在測試中途切換，模擬服務失聯、署方檔案讀不到、只有潮汐讀不到；route 為 false 是車程讀不到，slow 是下一次車程晚多少毫秒才回
+// net：service、cwa、tides 可在測試中途切換，模擬服務失聯、署方檔案讀不到、只有潮汐讀不到；route 為 false 是車程讀不到，slow 是下一次車程晚多少毫秒才回，leg(a, b, 點數) 可指定各段道路
 async function open(browser, hash, { mobile = false, viewport, geo, net = { service: true, cwa: true } } = {}) {
   const ctx = await browser.newContext({ viewport: viewport || (mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 }), isMobile: mobile, hasTouch: mobile, ...(geo && { geolocation: geo, permissions: ['geolocation'] }) });
   await ctx.addInitScript(() => { Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (t) => { window.__copied = t; } } }); });
-  const page = await ctx.newPage(), errors = [], hits = { service: 0, cwa: [], forecast: [], table: [] };
+  const page = await ctx.newPage(), errors = [], hits = { service: 0, cwa: [], forecast: [], table: [], route: [] };
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (m) => { if (m.type() === 'warning' && m.text().includes('[map]')) errors.push(m.text()); });
   const json = (d) => ({ contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' }, body: JSON.stringify(d) });
@@ -108,17 +108,19 @@ async function open(browser, hash, { mobile = false, viewport, geo, net = { serv
     hits.forecast.push(kind);
     return net.service && net[kind] !== false ? r.fulfill(json(seaService(kind))) : r.fulfill({ status: 502, body: '' });
   });
-  // 道路服務：每段 1.5 小時、2 小時
+  // 道路服務：每段 1.5 小時、2 小時。車程表照指定的出發列回
   await page.route('https://routing.openstreetmap.de/**', async (r) => {
-    const { pathname } = new URL(r.request().url()), at = pathname.split('/').pop().split(';').map((c) => c.split(',').map(Number));
+    const { pathname, searchParams } = new URL(r.request().url()), at = pathname.split('/').pop().split(';').map((c) => c.split(',').map(Number));
     if (pathname.includes('/table/')) {
       hits.table.push(at);
       if (net.route === false) return r.fulfill({ status: 502, body: '' });
       const wait = net.slow; net.slow = 0;
       if (wait) await new Promise((f) => setTimeout(f, wait));
-      return r.fulfill(json({ code: 'Ok', durations: [at.map((p) => kmOf(at[0], p) * 60)], sources: [{ distance: 20 }], destinations: at.map((p) => ({ distance: kmOf(p, LONGPAN) < 0.5 ? 5000 : 20 })) })).catch(() => {});
+      return r.fulfill(json({ code: 'Ok', durations: (searchParams.get('sources')?.split(';') || at.map((_, i) => i)).map((i) => at.map((p) => kmOf(at[i], p) * 60)), destinations: at.map((p) => ({ distance: kmOf(p, LONGPAN) < 0.5 ? 5000 : 20 })) })).catch(() => {});
     }
-    const legs = at.slice(1).map((_, i) => ({ distance: 60000, duration: 5400 + i * 1800, steps: [], summary: '' }));
+    hits.route.push(at);
+    if (net.route === false) return r.fulfill({ status: 502, body: '' });
+    const legs = at.slice(1).map((p, i) => ({ distance: 60000, duration: 5400 + i * 1800, steps: [], summary: '', ...net.leg?.(at[i], p, at.length) }));
     return r.fulfill(json({ code: 'Ok', waypoints: at.map((location) => ({ location, distance: 5 })), routes: [{ distance: 60000 * legs.length, duration: legs.reduce((n, l) => n + l.duration, 0), geometry: { type: 'LineString', coordinates: at }, legs }] }));
   });
   await page.route('https://cwaopendata.s3.ap-northeast-1.amazonaws.com/**', (r) => {
@@ -757,12 +759,13 @@ export default async function run(browser, opts) {
 ?.group === ROADLESS && kh.rows.find((x) => x.id === 'yushan')?.group === HIKES, JSON.stringify(kh.rows.map((x) => [x.id, x.group])));
     if (OUT) await page.screenshot({ path: `${OUT}/weather-from.png` });
     const up = await page.evaluate(async () => {
-      const { uphill } = await import(new URL(`即時天氣.js?v=${document.querySelector('meta[name=app-version]').content}`, document.baseURI).href), min = (o) => new Map(Object.entries(o).map(([k, v]) => [k, v === null ? null : v * 60]));
-      const west = min({ hehuanshan_snow: 109, wuling_salmon: 186, taipingshan_cueifeng: null, 埔里: 43, 太魯閣: 190, 棲蘭: 176 }), east = min({ hehuanshan_snow: 110, 埔里: 200, 太魯閣: 28 }), near = min({ hehuanshan_snow: 20, 埔里: 25, 太魯閣: 100 });
-      const hwy8 = [west, east, near].map((m) => [...uphill(m)].join());
-      return [west.get('hehuanshan_snow') / 60, west.get('wuling_salmon') / 60, west.get('taipingshan_cueifeng'), east.get('hehuanshan_snow') / 60, near.get('hehuanshan_snow') / 60, hwy8];
+      const { climbed } = await import(new URL(`車程.js?v=${document.querySelector('meta[name=app-version]').content}`, document.baseURI).href);
+      const cost = (o) => { const f = climbed((a, b) => (a === b ? 0 : (o[`${a}>${b}`] ?? Infinity) * 60)); return (a, b) => { const [s, feet] = f(a, b); return [Math.round(s / 60), feet.join()]; }; };
+      const west = cost({ 'a>hehuanshan_snow': 109, 'a>武嶺': 109, 'a>埔里': 43, 'a>太魯閣': 190, 'a>棲蘭': 176, 'a>wuling_salmon': 186, 'a>b': 219, '武嶺>b': 110, '埔里>b': 176, '太魯閣>b': 28, '武嶺>c': 200, 'a>c': 150 });
+      const near = cost({ 'a>hehuanshan_snow': 20, 'a>埔里': 25 }), back = cost({ 'wuling_salmon>a': 186, '棲蘭>a': 176 });
+      return [west('a', 'hehuanshan_snow'), west('a', 'wuling_salmon'), west('a', 'b'), west('a', 'c'), west('a', 'taipingshan_cueifeng')[0], near('a', 'hehuanshan_snow'), back('wuling_salmon', 'a')];
     });
-    ok('26 山路：到山腳的估算加公布的時間，在山上取兩倍，走台 8 線才註明', JSON.stringify(up) === JSON.stringify([143, 291, null, 178, 40, ['', 'hehuanshan_snow,hehuanshan_submm', '']]), JSON.stringify(up));
+    ok('26 山路：到山腳的估算加公布的時間，在山上取兩倍，下山相同；翻過武嶺的拆成兩段，不翻山的不動', JSON.stringify(up) === JSON.stringify([[143, '埔里'], [291, '棲蘭'], [321, '埔里,太魯閣'], [150, ''], null, [40, ''], [291, '棲蘭']]), JSON.stringify(up));
 
     // 換一天不重查；讀不到時退回地區分組，可以重試
     const today = Math.floor((Date.now() + TPE) / 864e5);
@@ -830,6 +833,98 @@ export default async function run(browser, opts) {
     ok('26 小手機：名單不蓋過抽屜、不左右溢出，捲得到最後一個加號，選單點了不放大', box.font >= 16 && box.foot >= 0 && box.last && box.tap[0] >= 28 && box.tap[1] >= 28 && box.over <= 0 && box.side <= 0, JSON.stringify(box));
     if (OUT) await p.screenshot({ path: `${OUT}/weather-from-mobile.png` });
     ok('26 手機無 JS 錯誤', phone.errors.length === 0, phone.errors.slice(0, 3).join(' | '));
+    await phone.ctx.close();
+  });
+
+  // 27. 行程從出發地算起：一站來回與回到家的時刻、山路換算與改走另一個山腳、排序含回程、失敗重試、不外流、手機
+  part('27', async () => {
+    const { ctx, page, errors, hits, net } = await open(browser, '#trip=hehuanshan_snow');
+    const TC = [120.6869, 24.1373], KH = [120.3029, 22.6395], tomorrow = tpe(Date.now() + 864e5).slice(0, 10);
+    const look = (p = page) => p.evaluate(() => { const t = (id) => document.getElementById(id).innerText.replace(/\s+/g, ' ').trim(), shown = !document.getElementById('driveResult').hidden; return { msg: t('driveMessage'), off: document.getElementById('driveRoute').disabled, noSort: document.getElementById('driveSort').disabled, total: shown ? t('driveTotal') : '', home: shown && !document.getElementById('tripHome').hidden ? t('tripHome') : '', legs: shown ? [...document.querySelectorAll('#driveLegs li > span')].map((e) => e.innerText.replace(/\s+/g, ' ')) : [] }; });
+    const run = async (id, p = page) => { await p.click(id); await waitFor(p, () => !document.getElementById('driveRoute').disabled && !/正在|定位中/.test(document.getElementById('driveMessage').textContent)); return look(p); };
+    const from = (name) => page.selectOption('#tripFrom', name);
+    await waitFor(page, () => document.getElementById('trip').open);
+    await page.evaluate(() => { document.getElementById('drive').open = true; });
+    const none = await look();
+    ok('27 一站、沒選出發地：不能估，說明可選出發地', none.off && /選出發地，或加入第二站/.test(none.msg) && await page.evaluate(() => document.getElementById('tripReturnRow').hidden && /起點一律固定/.test(document.getElementById('lockText').textContent)), JSON.stringify(none));
+
+    await from('臺中車站');
+    await run('#driveRoute');
+    await page.fill('#tripDepart', `${tomorrow}T08:00`);
+    await waitFor(page, () => /08:00 出發/.test(document.getElementById('tripHome').innerText));
+    const one = await look();
+    await waitFor(page, () => document.querySelectorAll('#tripSky li').length === 3);
+    const sky = await page.evaluate(() => [...document.querySelectorAll('#tripSky li')].map((e) => e.innerText.replace(/\s+/g, ' ')));
+    ok('27 一站來回：從車站出發再回到車站，算出回到家的時刻', hits.route.length === 1 && hits.route[0].length === 3 && [0, 2].every((i) => hits.route[0][i].join() === TC.join()) && one.total === '120.0 公里 · 約 3 小時 30 分，含回程' && one.home === '明天 08:00 出發，每站停留 1 小時，約12:30回到臺中車站' && one.legs[0].startsWith('臺中車站 → 合歡山武嶺') && one.legs[1].startsWith('合歡山武嶺 → 臺中車站') && !hits.table.length, JSON.stringify([hits.route, one]));
+    ok('27 沿途天氣從出發地列到回程', /^08:00 臺中車站 出發/.test(sky[0]) && /^09:30 合歡山武嶺 抵達/.test(sky[1]) && /^12:30 臺中車站 回到出發地/.test(sky[2]), JSON.stringify(sky));
+    await page.selectOption('#tripStay', '0');
+    const quick = (await look()).home;
+    await page.click('#tripShare');
+    const kept = await page.evaluate(() => [window.__copied, localStorage.getItem('tw3d-from-v1'), localStorage.getItem('tw3d-trip-v1'), location.hash].join('｜'));
+    ok('27 改停留時間：回到家的時刻跟著改；分享連結不帶出發地，車站只記名稱', quick === '明天 08:00 出發，不停留，約11:30回到臺中車站' && /#trip=hehuanshan_snow｜臺中車站｜/.test(kept) && !kept.includes('120.6'), JSON.stringify([quick, kept]));
+    await page.click('#driveMap');
+    await waitFor(page, () => window.__tw3d.map.getLayer('trip-path'));
+    ok('27 道路預覽：一站也畫出道路，標出起點', await page.evaluate(() => [...document.querySelectorAll('.trip-pin')].map((e) => e.textContent).join()) === '1,起');
+    await page.click('#tripBack');
+    await page.uncheck('#tripReturn');
+    const gone = await look(), oneWay = await run('#driveRoute');
+    ok('27 不算回程：先前的結果收起，重算後只有一段', gone.total === '' && hits.route.at(-1).length === 2 && oneWay.total === '60.0 公里 · 約 1 小時 30 分' && oneWay.home === '', JSON.stringify([gone, oneWay]));
+    await page.check('#tripReturn');
+
+    // 山路：兩段各走 150 公里台 7 甲線（5 小時），從埔里上去比較快，第二次查詢改經過埔里
+    net.leg = (a, b, n) => (n === 3 ? { distance: 150000, duration: 9000, steps: [{ name: '', ref: '7甲', distance: 150000, duration: 9000, geometry: { coordinates: [a, b] } }] } : { duration: 3600, steps: [{ name: '國道8號', ref: '8', distance: 60000, duration: 1800, geometry: { coordinates: [[121.4, 24.2]] } }, { name: '', ref: '8', distance: 34000, duration: 1800, geometry: { coordinates: [[121.4, 24.2]] } }] });
+    await from('高雄車站');
+    const before = hits.table.length, hill = await run('#driveRoute'), via = hits.route.at(-1);
+    ok('27 山路放慢後另一個山腳比較快：改走埔里，各段仍以站點計；台 8 線註明放行，國道 8 號不算山路', hits.table.length === before + 1 && via.length === 5 && via[0].join() === KH.join() && via[1].join() === '120.9645,23.9664' && via[3].join() === via[1].join() && hill.legs.length === 2 && hill.total === '240.0 公里 · 約 6 小時 0 分，含回程' && /比路網多算 2 小時 0 分/.test(hill.msg) && /台 8 線.*放行時段/.test(hill.msg), JSON.stringify([via, hill]));
+
+    // 讀不到時說明並可重試；換出發地後以新的為準
+    net.route = false;
+    await from('嘉義車站');
+    const lost = await run('#driveRoute');
+    net.route = true; net.leg = null;
+    const again = await run('#driveRoute');
+    ok('27 道路服務讀不到：說明原因，再按一次就恢復', /暫時無法回應/.test(lost.msg) && !lost.off && lost.total === '' && again.legs[0].startsWith('嘉義車站 →'), JSON.stringify([lost, again]));
+    await from('here');
+    const deny = await run('#driveRoute');
+    ok('27 不給位置權限：說明原因', /無法定位/.test(deny.msg) && deny.total === '' && await page.evaluate(() => localStorage.getItem('tw3d-from-v1')) === null, JSON.stringify(deny));
+    await ctx.close();
+
+    // 排序：第一站也一起排，含回程；樣本照直線距離，與逐一比對的最短相同
+    const s = await open(browser, '#trip=taipingshan_leo_gateway,caoling_geopark,sunmoonlake,dulishan_spiral'), q = s.page;
+    s.net.leg = (a, b) => ({ duration: kmOf(a, b) * 60 });
+    await waitFor(q, () => document.getElementById('trip').open);
+    await q.click('#tripMerge');
+    await q.evaluate(() => { document.getElementById('drive').open = true; });
+    await q.selectOption('#tripFrom', '臺中車站');
+    const at = await q.evaluate(() => Object.fromEntries(window.__tw3d.SPOTS.map((x) => [x.id, [x.lon, x.lat]]))), ids = ['taipingshan_leo_gateway', 'caoling_geopark', 'sunmoonlake', 'dulishan_spiral'];
+    const perms = (l) => (l.length < 2 ? [l] : l.flatMap((x, i) => perms([...l.slice(0, i), ...l.slice(i + 1)]).map((r) => [x, ...r]))), tour = (l) => [TC, ...l.map((x) => at[x]), TC].reduce((n, p, i, all) => n + (i ? kmOf(all[i - 1], p) : 0), 0);
+    const best = Math.min(...perms(ids).map(tour)), saved = () => q.evaluate(() => JSON.parse(localStorage.getItem('tw3d-trip-v1')));
+    const sorted = await run('#driveSort', q);
+    const offered = await q.evaluate(() => !document.getElementById('driveApply').hidden);
+    await q.click('#driveApply');
+    await waitFor(q, () => !document.getElementById('driveResult').hidden && !document.getElementById('driveRoute').disabled);
+    const order = await saved(), done = await look(q), hm = (min) => `${min >= 60 ? `${Math.floor(Math.ceil(min) / 60)} 小時 ` : ''}${Math.ceil(min) % 60} 分`;
+    ok('27 排序含回程：與逐一比對的最短相同，套用後的車程就是建議的數字', offered && Math.abs(tour(order) - best) < 0.1 && sorted.msg.includes(`${hm(tour(ids))} → ${hm(best)}`) && done.total.includes(`約 ${hm(best)}，含回程`) && s.hits.table.length === 1, JSON.stringify([order, sorted.msg, done.total, best]));
+    await q.check('#lockEnd');
+    const last = order.at(-1);
+    await run('#driveSort', q);
+    ok('27 固定最後一站：建議不動最後一站', (await saved()).at(-1) === last && await q.evaluate(() => document.getElementById('lockText').textContent) === '固定最後一站');
+    await q.reload({ waitUntil: 'load' });
+    await waitFor(q, () => document.getElementById('trip').open);
+    ok('27 重新載入：行程視窗記得車站', await q.evaluate(() => document.getElementById('tripFrom').value === '臺中車站' && !document.getElementById('driveRoute').disabled));
+    ok('27 無 JS 錯誤', errors.length + s.errors.length === 0, [...errors, ...s.errors].slice(0, 3).join(' | '));
+    await s.ctx.close();
+
+    // 小手機用我的位置
+    const phone = await open(browser, '#trip=sunmoonlake', { mobile: true, viewport: { width: 320, height: 640 }, geo: { longitude: 120.64781, latitude: 24.17862 } }), p = phone.page;
+    await waitFor(p, () => document.getElementById('trip').open);
+    await p.evaluate(() => { document.getElementById('drive').open = true; });
+    await p.selectOption('#tripFrom', 'here');
+    const near = await run('#driveRoute', p);
+    const box = await p.evaluate(() => { const d = document.getElementById('trip'), a = document.querySelectorAll('#driveLegs a'); return { side: d.scrollWidth - d.clientWidth, font: parseFloat(getComputedStyle(document.getElementById('tripFrom')).fontSize), links: [...a].map((e) => new URL(e.href).searchParams.get('origin')), kept: [localStorage.getItem('tw3d-from-v1'), location.href].join() }; });
+    ok('27 小手機用我的位置：只送出約 1 公里精度，不儲存也不進網址，不左右溢出', phone.hits.route[0][0].join() === '120.65,24.18' && near.legs[0].startsWith('目前位置 → 日月潭') && /回到目前位置$/.test(near.home) && box.side <= 0 && box.font >= 16 && box.links[0] === null && !box.kept.includes('120.6'), JSON.stringify([phone.hits.route[0], near, box]));
+    if (OUT) { await p.evaluate(() => document.getElementById('driveTotal').scrollIntoView()); await p.screenshot({ path: `${OUT}/weather-trip-home-mobile.png` }); }
+    ok('27 手機無 JS 錯誤', phone.errors.length === 0, phone.errors.slice(0, 3).join(' | '));
     await phone.ctx.close();
   });
 

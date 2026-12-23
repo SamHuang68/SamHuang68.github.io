@@ -474,7 +474,7 @@ export function dispatchEvents(data,towns,now=Date.now(),source='') {
   return {events,count:events.length};
 }
 
-const boundaries=()=>import('./全臺鄉鎮界.js?v=2.35.0').then(m=>m.default);
+const boundaries=()=>import('./全臺鄉鎮界.js?v=2.36.0').then(m=>m.default);
 const clean=value=>String(value||'').normalize('NFKC').replace(/\s/g,'').replaceAll('台','臺').replace(/[－–—]/g,'-');
 const roadCode=value=>clean(value).replace(/^(?:縣道|鄉道|區道|市道)/,'').replace(/(?:縣道|市道|線)$/,'');
 function streetMatch(road,name) {
@@ -525,7 +525,7 @@ export function taipeiWorks(data,now=Date.now(),ntpc=false) {
   return {events,count:events.length};
 }
 
-const cityRoads=()=>import('./市區路網.js?v=2.35.0');
+const cityRoads=()=>import('./市區路網.js?v=2.36.0');
 export function cityFlow(rows,streets,now=Date.now()) {
   const speeds=new Map(),grid=new Map();
   let time=0;
@@ -869,7 +869,7 @@ async function localSource(key) {
   if (key==='fire-kaohsiung') {
     // 高雄允許跨來源讀取。與轉送端共用同一解析器，不儲存完整清單。
     try {
-      const {kaohsiungCases}=await import('../scripts/路況服務.mjs?v=2.35.0');
+      const {kaohsiungCases}=await import('../scripts/路況服務.mjs?v=2.36.0');
       const data=await kaohsiungCases();
       return {fetched:Date.now(),direct:true,...dispatchEvents(data,data.rows.length?await boundaries():{})};
     } catch { /* 由原有消防清單轉送端點接手 */ }
@@ -899,7 +899,7 @@ async function localSource(key) {
   }
   if (key==='taipei') {
     try {
-      const {taipeiObservation}=await import('../scripts/路況服務.mjs?v=2.35.0');
+      const {taipeiObservation}=await import('../scripts/路況服務.mjs?v=2.36.0');
       return {...taipeiFlow(await taipeiObservation()),direct:true};
     } catch { return taipeiFlow(await content('/taipei-speed')); }
   }
@@ -1017,7 +1017,7 @@ export function withDeviceSpeed(live,a,b,now=Date.now()) {
 let cameras;
 async function cameraGrid() {
   if (cameras) return cameras;
-  const {default:rows}=await import('./固定測速.js?v=2.35.0');
+  const {default:rows}=await import('./固定測速.js?v=2.36.0');
   cameras=new Map();
   for (const [area,address,lon,lat,direction,limit] of rows) {
     const [x,y]=xy([lon,lat]);
@@ -1046,9 +1046,9 @@ export async function nearbyCameras(parts) {
 }
 
 export async function compare(ids,points,live,sort,getRoutes,active,progress) {
-  const wanted=[];
+  const wanted=[],last=ids.length-1,round=ids[last]===ids[0]; // 最後回到出發地時，只問各站到出發地
   for (let i=0;i<ids.length;i++) for (let j=1;j<ids.length;j++) {
-    if (i!==j && (sort || j===i+1)) wanted.push([i,j]);
+    if (i!==j && (sort ? !round || i!==last && (i || j!==last) : j===i+1)) wanted.push([i,j]);
   }
   const costs=ids.map((_,i)=>ids.map((_,j)=>i===j?0:Infinity));
   const legs=[],warnings=new Set();
@@ -1068,7 +1068,7 @@ export async function compare(ids,points,live,sort,getRoutes,active,progress) {
         if (!Number.isFinite(w.distance) || w.distance>1000) throw Error('有景點離道路超過一公里，請另選入口。');
       });
       pair={created:Date.now(),snaps:data.waypoints,raw:data.routes};
-      if (pairs.size>=24) pairs.delete(pairs.keys().next().value);
+      if (pairs.size>=48) pairs.delete(pairs.keys().next().value);
       pairs.set(key,pair);
     }
     if (!pair.routes || pair.grid!==live.roads || pair.epoch!==live.local?.epoch) {
@@ -1076,7 +1076,7 @@ export async function compare(ids,points,live,sort,getRoutes,active,progress) {
       pair.grid=live.roads;
       pair.epoch=live.local?.epoch;
     }
-    pair.snaps.forEach((p,index)=>{if (p.distance>=100) warnings.add(index?j:i);});
+    pair.snaps.forEach((p,index)=>{const k=index?j:i;if (p.distance>=100 && ids[k][0]!=='@') warnings.add(k+Number(ids[0][0]!=='@'));});
     const candidates=pair.routes.map(route=>score(route,live.speeds,live.events));
     excluded+=candidates.filter(r=>r.blocked).length;
     const best=candidates.reduce((a,b)=>a.duration<=b.duration?a:b);
@@ -1167,7 +1167,7 @@ export async function compare(ids,points,live,sort,getRoutes,active,progress) {
   if (reports.length) messages.push('地方來源 '+available.length+'/'+reports.length);
   if (excluded) messages.push('疑似封路，排除 '+excluded+' 條候選');
   if (changed) messages.push(changed+' 段改採替代道路');
-  if (warnings.size) messages.push('第 '+[...warnings].map(i=>i+1).join('、')+' 站離道路超過百公尺');
+  if (warnings.size) messages.push('第 '+[...warnings].join('、')+' 站離道路超過百公尺');
   const blocked=legs.length!==ids.length-1 || legs.some(l=>!Number.isFinite(l.duration));
   const total=key=>legs.reduce((sum,l)=>sum+l[key],0);
   if (!blocked) {
