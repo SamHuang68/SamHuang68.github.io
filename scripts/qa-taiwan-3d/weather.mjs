@@ -1,7 +1,7 @@
-// 2.25.0：此刻天氣（氣溫、雷達、雨量、風圖層與介紹卡現況）；2.26.0：一週預報與行程沿途天氣；2.27.0：預報圖、開場與手機抽屜；2.28.0：氣溫場；2.29.0：日出時段；2.30.0：日出圖；2.31.0：日落圖；2.32.0：觀星圖；2.33.0：海況圖；2.34.0：這天去哪；2.35.0：從哪裡出發；2.36.0：行程從出發地算起；2.37.0：趕日出日落幾點出發。氣象資料全部用固定樣本，不依賴當天天氣與網路
+// 2.25.0：此刻天氣（氣溫、雷達、雨量、風圖層與介紹卡現況）；2.26.0：一週預報與行程沿途天氣；2.27.0：預報圖、開場與手機抽屜；2.28.0：氣溫場；2.29.0：日出時段；2.30.0：日出圖；2.31.0：日落圖；2.32.0：觀星圖；2.33.0：海況圖；2.34.0：這天去哪；2.35.0：從哪裡出發；2.36.0：行程從出發地算起；2.37.0：趕日出日落幾點出發；2.38.0：分天過夜。氣象資料全部用固定樣本，不依賴當天天氣與網路
 // 由 scripts/qa-taiwan-3d.mjs 執行；BASE 為子站網址，OUT 為截圖目錄，ok(name, pass, detail) 記錄結果
 import { countyWarnings, forecastPoints, stationRain, stationWeather, swellAlerts, tidePoints, wavePoints } from '../路況服務.mjs';
-import { GATES } from '../../taiwan-3d-map/車程.js';
+import { GATES, leave, plan } from '../../taiwan-3d-map/車程.js';
 
 let BASE, OUT, ok;
 const waitFor = (page, fn, arg, ms = 90000) => page.waitForFunction(fn, arg, { timeout: ms, polling: 200 });
@@ -380,8 +380,8 @@ export default async function run(browser, opts) {
     const { ctx, page, errors } = await open(browser, '#cam=121.1,23.9,8.6,0,30&wx=days');
     await waitFor(page, () => [7, 8].includes(document.querySelectorAll('#wxDays button').length)); // 晚上六點後跨八個日期
     const data = () => page.evaluate(() => ({ on: [...document.querySelectorAll('#wxDays button')].findIndex((b) => b.getAttribute('aria-pressed') === 'true'), days: [...document.querySelectorAll('#wxDays button')].map((b) => b.getAttribute('aria-label')), text: document.getElementById('wxText').innerText.replace(/\s+/g, ' '), bar: document.getElementById('wxBar').offsetHeight }));
-    const a = await data();
-    ok('15 預報圖：七天可選，預設明天，說明列有各種天氣的處數與高低溫', a.on === 1 && a.bar === 0 && /晴或多雲 \d+ 處、陰或有霧 \d+ 處、有雨雪 \d+ 處/.test(a.text) && /1[67] 個縣市暫時讀不到/.test(a.text) && /最低 −4°C 雪山主峰/.test(a.text) && a.days.every((d) => /\d+ 處晴或多雲$/.test(d)), JSON.stringify(a));
+    const a = await data(), tomorrow = tpe(Date.now() + 864e5); // 半夜到清晨換報前，第一顆是昨天夜間
+    ok('15 預報圖：七天可選，預設明天，說明列有各種天氣的處數與高低溫', a.days[a.on].startsWith(`${+tomorrow.slice(5, 7)}/${+tomorrow.slice(8, 10)} `) && a.bar === 0 && /晴或多雲 \d+ 處、陰或有霧 \d+ 處、有雨雪 \d+ 處/.test(a.text) && /1[67] 個縣市暫時讀不到/.test(a.text) && /最低 −4°C 雪山主峰/.test(a.text) && a.days.every((d) => /\d+ 處晴或多雲$/.test(d)), JSON.stringify(a));
     await waitFor(page, () => window.__tw3d.map.getLayer('wx-days') && window.__tw3d.map.queryRenderedFeatures({ layers: ['wx-days'] }).length > 2);
     const shown = await page.evaluate(() => window.__tw3d.map.queryRenderedFeatures({ layers: ['wx-days'] }).map((f) => `${f.properties.kind}|${f.properties.l.replace('\n', ' ')}`));
     ok('15 圖示與氣溫畫在地點上；測站圖層不畫預報點', shown.includes('cloud|日月潭 12–22°C') && shown.includes('part|阿里山雲海 5–13°C') && await page.evaluate(() => !window.__tw3d.map.queryRenderedFeatures({ layers: ['wx-dot', 'wx-label'] }).length), shown.slice(0, 6).join('、'));
@@ -1031,6 +1031,131 @@ export default async function run(browser, opts) {
     ok('28 小手機趕日落：不左右溢出，選單點了不放大', / 出發，/.test(small.note) && /日落/.test(small.note) && box.side <= 0 && box.font >= 16 && box.tall >= 40, JSON.stringify([small, box]));
     if (OUT) { await p.evaluate(() => document.getElementById('tripAimRow').scrollIntoView()); await p.screenshot({ path: `${OUT}/weather-trip-aim-mobile.png` }); }
     ok('28 手機無 JS 錯誤', phone.errors.length === 0, phone.errors.slice(0, 3).join(' | '));
+    await phone.ctx.close();
+  });
+
+  // 29. 分天過夜：每段車程由樣本指定（小時），天氣用固定樣本。沒列到的路給 10 小時，免得改走別條
+  part('29', async () => {
+    const HOPS = ['臺中車站', 'sunmoonlake', 'hehuanshan_snow', 'taroko_gorge'], hours = { 1: 4, 2: 4, 3: 4, 0: 4 }, roads = {};
+    const { ctx, page, errors, net } = await open(browser, `#trip=${HOPS.slice(1).join()}`);
+    const ends = await page.evaluate((ids) => ids.map((id) => { const s = window.__tw3d.SPOTS.find((x) => x.id === id); return [s.lon, s.lat]; }), HOPS.slice(1));
+    const near = ([x, y]) => 1 + ends.findIndex(([lon, lat]) => Math.hypot(lon - x, lat - y) < 0.02), leg = (a, b) => { const k = near(b); return !near(a) && !k ? { duration: 36000 } : { duration: hours[k] * 3600, ...(roads[k] && { steps: roads[k] }) }; };
+    net.leg = leg;
+    const at = (sec) => tpe(sec * 1000).slice(0, 16), hm = (sec) => at(sec).slice(11), now = Date.now() / 1000, five = (sec) => Math.floor(sec / 300) * 300, today = Date.parse(`${tpe(now * 1000).slice(0, 10)}T08:00:00+08:00`) / 1000, eight = today > now ? today : today + 86400;
+    const run = async (p = page) => { await p.click('#driveRoute'); await waitFor(p, () => !document.getElementById('driveRoute').disabled && !/正在|定位中/.test(document.getElementById('driveMessage').textContent)); };
+    const look = (p = page) => p.evaluate(() => {
+      const t = (id) => { const e = document.getElementById(id); return e.hidden ? '' : e.innerText.replace(/\s+/g, ' ').trim(); }, f = document.activeElement;
+      return { depart: document.getElementById('tripDepart').value, last: document.getElementById('tripLast').value, aim: document.getElementById('tripAim').value, home: t('tripHome'), long: t('tripLong'), gate: t('tripGate'), note: t('tripAimNote'), sky: t('tripSkyNote'), focus: f.id || Object.entries(f.dataset || {}).map((x) => x.join('=')).join(),
+        heads: [...document.querySelectorAll('#tripSky .day h4')].map((e) => e.innerText.replace(/\s+/g, ' ')), nights: [...document.querySelectorAll('#tripSky .night select')].map((e) => e.selectedOptions[0].text),
+        rows: [...document.querySelectorAll('#tripSky li:not(.day,.night)')].map((e) => e.innerText.replace(/\s+/g, ' ')) };
+    });
+    // 等到摘要換成新的，沿途最後一列的時刻、天數也跟摘要一致
+    const until = async (home, p = page) => {
+      await waitFor(p, (h) => { const t = document.getElementById('tripHome').innerText, end = [...document.querySelectorAll('#tripSky time')].at(-1)?.innerText.slice(-5); return t.includes(h) && !/讀取/.test(document.getElementById('tripSkyNote').innerText) && end && t.includes(end) && document.querySelectorAll('#tripSky .day').length === +(t.match(/^分 (\d+) 天/)?.[1] || 0); }, home);
+      return look(p);
+    };
+    const pick = async (sel, value, home, p = page) => { await p.selectOption(sel, String(value)); return until(home, p); };
+    await waitFor(page, () => document.getElementById('trip').open);
+    await page.evaluate(() => { document.getElementById('drive').open = true; });
+    await page.selectOption('#tripFrom', HOPS[0]);
+    await run();
+    await waitFor(page, () => document.getElementById('tripLong').innerText);
+    // 每段 4 小時、每站停 1 小時，全程 19 小時：12:00 日月潭、17:00 合歡山、22:00 太魯閣、隔天 03:00 回到臺中
+    const ask = await look();
+    ok('29 沒填出發時間：從早上 8 點算，一天走不完就問要不要分天', ask.long === '全程約 19 小時，一天走不完。 改成分天過夜' && ask.last === '0' && !ask.heads.length && !ask.nights.length, JSON.stringify(ask));
+    await page.click('#tripLong button');
+    const two = await until('分 2 天');
+    ok('29 按一下就分天：從下一個早上 8 點出發，焦點移到分天的選單', two.depart === at(eight) && two.last === '20' && two.focus === 'tripLast' && two.long === '', JSON.stringify([at(eight), two]));
+    ok('29 晚上 8 點前到不了的，前一站過夜，隔天 8 點出發', two.nights.join() === '合歡山武嶺' && two.heads.length === 2 && two.heads.every((h) => /開車約 8 小時$/.test(h)) && two.rows.map((r) => r.match(/\d\d:\d\d/)[0]).join() === '08:00,12:00,17:00,08:00,12:00,17:00' && /合歡山武嶺 出發/.test(two.rows[3]) && /17:00回到臺中車站$/.test(two.home), JSON.stringify(two));
+    ok('29 隔天的站用隔天的天氣，並提醒沒有查住宿', /太魯閣峽谷 抵達 · 短暫陣雨或雷雨/.test(two.rows[4]) && /°C/.test(two.rows[4]) && /沒有查各站附近有沒有住宿/.test(two.sky), JSON.stringify(two));
+    const moved = await pick('[data-night="0"]', 1, '分 3 天');
+    ok('29 改住前一站：後面重新排，焦點留在同一個選單', moved.nights.join() === '日月潭,太魯閣峽谷' && moved.focus.startsWith('night=0') && /12:00回到臺中車站$/.test(moved.home), JSON.stringify(moved));
+    const on = await pick('[data-night="1"]', 0, '分 2 天');
+    ok('29 選不住：繼續開，比設定的時間晚就寫出來', on.nights.join() === '日月潭' && on.long === '第 2 天 22:00 才到臺中車站，比 20:00 晚。 恢復自動安排過夜', JSON.stringify(on));
+    const early = await pick('[data-wake="2"]', 6 * 3600, '20:00');
+    ok('29 改第二天的出發時間：當天各站跟著改，焦點留著', early.focus === 'wake=2' && early.long === '恢復自動安排過夜' && early.rows[2].startsWith('06:00') && /20:00回到臺中車站$/.test(early.home), JSON.stringify(early));
+    await page.click('#tripLong button');
+    const auto = await until('15:00');
+    ok('29 恢復自動安排過夜：改過的住處不留，出發時間留著', auto.nights.join() === '合歡山武嶺' && auto.long === '' && auto.last === '20' && auto.rows[3].startsWith('06:00'), JSON.stringify(auto));
+    const tonight = await pick('#tripLast', 22, '分 2 天');
+    ok('29 改每天最晚幾點：住哪裡重新排', tonight.nights.join() === '太魯閣峽谷' && /10:00回到臺中車站$/.test(tonight.home), JSON.stringify(tonight));
+    await pick('#tripLast', 0, '03:00');
+    const whole = await look();
+    ok('29 改回不分天：照原本一路開完，天黑後才到的註明', !whole.heads.length && !whole.nights.length && /一路開完要到.+ 03:00。/.test(whole.long) && /太魯閣峽谷 抵達 · 天黑後/.test(whole.rows[3]) && !/天黑後/.test(whole.rows[1]) && !/住宿/.test(whole.sky), JSON.stringify(whole));
+
+    // 台 8 線晚上封閉：10:00 日月潭、15:00 合歡山，16:00 出發的話 18:00 以後還在封閉路段，19:54 才到
+    const step = (ref, h, xs) => ({ name: '', ref, distance: h * 34e3, duration: h * 3600, geometry: { coordinates: xs.map((x) => [x, 24.2]) } });
+    Object.assign(hours, { 1: 2, 2: 4, 3: 3.9 });
+    roads[3] = [step('14', 1.9, [121.3]), step('8', 2, [121.4, 121.45, 121.55, 121.59])];
+    await page.uncheck('#tripReturn');
+    await run();
+    const calm = [2, 3, 4, 5, 6].map((d) => tpe(Date.now() + d * 864e5).slice(0, 10)).find((d) => !GATES[8].free.includes(d));
+    await page.fill('#tripDepart', `${calm}T08:00`);
+    const shutOff = await until('19:54');
+    ok('29 晚上碰到封閉的山路也問要不要分天', /^會碰到封閉的台 8 線。/.test(shutOff.long) && /每晚 18:30 到隔天 06:30 封閉/.test(shutOff.gate), JSON.stringify(shutOff));
+    const clear = await pick('#tripLast', 20, '分 2 天');
+    ok('29 分天避開封閉的山路：雖然趕得上 8 點，也先過夜', clear.nights.join() === '合歡山武嶺' && clear.depart === `${calm}T08:00` && /11:54到太魯閣峽谷$/.test(clear.home) && !/封閉/.test(clear.gate), JSON.stringify(clear));
+    ok('29 白天經過台 8 線施工路段：寫出整點才放行', /白天有施工路段，整點才放行/.test(clear.gate) === calm < GATES[8].works, clear.gate);
+    // 週六清晨上合歡山。算過的路會留著，換路要換出發地
+    const sat = [1, 2, 3, 4, 5, 6].map((d) => tpe(Date.now() + d * 864e5).slice(0, 10)).find((d) => new Date(`${d}T00:00Z`).getUTCDay() === 6) || calm;
+    roads[2] = [step('14甲', 4, [121.1, 121.21, 121.25, 121.27])];
+    await page.selectOption('#tripFrom', '屏東車站');
+    await run();
+    const crowd = async (t) => { await page.fill('#tripDepart', `${sat}T${t}`); await waitFor(page, (v) => document.querySelector('#tripSky time')?.innerText === v, t); return (await look()).gate; };
+    const [three, any] = sat === calm ? ['3 人以上的小客車', ''] : [await crowd('01:00'), await crowd('08:00')];
+    ok('29 週六清晨上合歡山：提醒只讓 3 人以上的小客車進去，白天不提', /3 人以上的小客車/.test(three) && !/3 人以上/.test(any), JSON.stringify([sat, three, any]));
+
+    // 一起趕日出：前一天先到、住下來等
+    const V = 'dawn hehuanshan_snow', sun = (d) => page.evaluate(async (k) => { const T = window.__tw3d, s = T.SPOTS.find((x) => x.id === 'hehuanshan_snow'), a = await T.dawnLight(s.lat, s.lon, s.elev, new Date(Date.now() + k * 864e5), 60), min = (x) => Math.round(x / 60000) * 60; return min(min(a.date) - min(a.sea.date) < 180 ? a.sea.date : a.date); }, d);
+    delete roads[2]; delete roads[3];
+    await page.selectOption('#tripLast', '0');
+    await page.fill('#tripDepart', '');
+    await page.selectOption('#tripFrom', '花蓮車站');
+    await run();
+    await page.selectOption('#tripAim', V);
+    await waitFor(page, () => /時預報|日預報/.test(document.getElementById('tripAimNote').innerText));
+    const far = await look();
+    await page.click('#tripLong button');
+    const dawn = await until('分 2 天'), rise = (await Promise.all([0, 1, 2].map(sun))).find((s) => at(s).slice(0, 10) > dawn.depart.slice(0, 10));
+    ok('29 趕日出太早出門也問；分天後前一天早上出發，住下來等', /改成分天過夜$/.test(far.long) && dawn.aim === V && dawn.depart.endsWith('T08:00') && /15:00 到合歡山武嶺，住下來等/.test(dawn.note) && dawn.nights.join() === '合歡山武嶺' && dawn.rows[3].startsWith(hm(rise)) && dawn.rows[3].includes(`看日出，${hm(rise + 3600)} 離開`), JSON.stringify([far, hm(rise), dawn]));
+    await page.fill('#tripDepart', `${tpe(Date.now() + 2 * 864e5).slice(0, 10)}T10:00`);
+    const kept = await until('10:00 出發');
+    ok('29 分天時改出發時間：仍趕得上就繼續趕', kept.aim === V && /17:00 到合歡山武嶺，住下來等/.test(kept.note) && /看日出/.test(kept.rows[3]), JSON.stringify(kept));
+    // 17:00 出門當晚只到得了日月潭：隔天清晨再上山，仍看得到
+    await page.fill('#tripDepart', `${tpe(Date.now() + 5 * 864e5).slice(0, 10)}T17:00`);
+    const night = await until('17:00 出發'), last = await sun(6);
+    ok('29 晚一點出門：住在前一站，隔天清晨再上山，仍看得到日出', night.aim === V && night.nights.join() === '日月潭' && night.rows[2].startsWith(hm(five(last - 1800 - 14400))) && night.rows[3].includes('合歡山武嶺') && night.note.includes(hm(last)), JSON.stringify([hm(last), night]));
+    const beds = await page.evaluate(() => [...document.querySelector('[data-night="0"]').options].map((o) => o.text));
+    ok('29 過夜的選單只列排得成的：不能改住到日出那一站後面', beds.join() === '日月潭,不住，繼續開', beds.join());
+    await page.fill('#tripDepart', `${tpe(Date.now() + 6 * 864e5).slice(0, 10)}T17:00`);
+    await waitFor(page, () => !document.getElementById('tripAim').value);
+    const gone = await until('17:00 出發');
+    ok('29 七天內趕不上了：不再趕日出，照填的時間排', gone.note === '' && gone.depart.endsWith('T17:00') && gone.nights[0] === '日月潭', JSON.stringify(gone));
+    ok('29 無 JS 錯誤', errors.length === 0, errors.slice(0, 3).join(' | '));
+    await ctx.close();
+
+    // 往回推：不為了湊時間半夜出門、只住一小時；今天過了早上 8 點就現在出門
+    const legs = [3.1, 2.95, 4.9].map((h) => ({ s: h * 3600, gates: [] })), T = (t) => Date.parse(`${t}:00+08:00`) / 1000, opt = { stay: 3600, last: 72000, sun: { i: 2, sec: T('2026-12-26T07:19'), dawn: true } }, from = leave(legs, opt), soon = leave(legs, opt, T('2026-12-25T10:02'));
+    ok('29 分天趕日出：前一天早上 8 點出發，當晚就在那一站；過了 8 點就現在出門', at(from) === '2026-12-25T08:00' && plan(legs, { ...opt, from }).nights.map((n) => n.i).join() === '2' && at(soon) === '2026-12-25T10:05', JSON.stringify([at(from), at(soon)]));
+    const dusk = { stay: 3600, last: 64800, sun: { i: 2, sec: T('2027-06-20T18:47'), dawn: false } }, noon = leave(legs, dusk);
+    ok('29 夏天日落比每天最晚的時刻晚：當天去，不多住一晚', at(noon) === '2027-06-20T11:10' && !plan(legs, { ...dusk, from: noon }).nights.some((n) => n.i < 2), at(noon));
+
+    // 小手機，一開始預報全讀不到
+    const phone = await open(browser, `#trip=${HOPS.slice(1).join()}`, { mobile: true, viewport: { width: 320, height: 640 }, net: { service: false, cwa: false, leg: () => ({ duration: 14400 }) } }), p = phone.page;
+    await waitFor(p, () => document.getElementById('trip').open);
+    await p.evaluate(() => { document.getElementById('drive').open = true; });
+    await p.selectOption('#tripFrom', HOPS[0]);
+    await run(p);
+    await waitFor(p, () => document.getElementById('tripSkyRetry'));
+    const none = await look(p), bare = await pick('#tripLast', 20, '分 2 天', p);
+    ok('29 預報讀不到：不分天時照舊清空，分天仍列出每天的時刻', !none.rows.length && bare.rows.length === 6 && bare.nights.join() === '合歡山武嶺' && /預報暫時讀不到/.test(bare.sky), JSON.stringify([none, bare]));
+    Object.assign(phone.net, { service: true, cwa: true });
+    await p.click('#tripSkyRetry');
+    await waitFor(p, () => document.querySelector('#tripSky .sky-t'));
+    const box = await p.evaluate(() => { const d = document.getElementById('trip'), all = [...document.querySelectorAll('#tripLast, #tripSky select')]; return { side: d.scrollWidth - d.clientWidth, n: all.length, font: Math.min(...all.map((s) => parseFloat(getComputedStyle(s).fontSize))), tall: Math.min(...[...all, ...document.querySelectorAll('#tripSky .night a')].map((s) => s.getBoundingClientRect().height)) }; });
+    ok('29 小手機：重試後補上天氣，不左右溢出，選單點了不放大', box.side <= 0 && box.n === 3 && box.font >= 16 && box.tall >= 40, JSON.stringify(box));
+    if (OUT) { await p.evaluate(() => document.querySelector('#tripSky .night').scrollIntoView({ block: 'center' })); await p.screenshot({ path: `${OUT}/weather-trip-days-mobile.png` }); }
+    ok('29 手機無 JS 錯誤', phone.errors.length === 0, phone.errors.slice(0, 3).join(' | '));
     await phone.ctx.close();
   });
 

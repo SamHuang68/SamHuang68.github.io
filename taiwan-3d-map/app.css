@@ -985,6 +985,7 @@ body:not(.panel-collapsed) .maplibregl-ctrl-bottom-right { left: calc(var(--inse
 #trip #tripHome { color:var(--text); font-size:14px; margin:2px 0 8px }
 #tripHome b { margin:0 4px; color:#90e2c0; font-size:16px }
 #trip #tripGate { margin:2px 0 8px; color:#ffc46b; font-size:13.5px; white-space:pre-line }
+#trip #tripLong { margin:2px 0 8px; color:var(--text); font-size:14px }
 #driveLegs li { font-size:14px; justify-content:space-between }
 #driveLegs span { min-width:0; overflow-wrap:anywhere }
 #driveLegs .btn { flex:0 0 auto; font-size:13px }
@@ -1007,7 +1008,7 @@ body:not(.panel-collapsed) .maplibregl-ctrl-bottom-right { left: calc(var(--inse
 #drive .trip-when label { margin: 0; font-size: 13px; color: var(--text-dim); }
 #drive .trip-when input, #drive .trip-when select { display: block; width: 100%; min-width: 0; height: 40px; margin-top: 4px; padding: 0 8px; font-size: 16px; color: var(--text); background: var(--ink); border: 1px solid var(--line-strong); border-radius: 8px; color-scheme: dark; }
 @media (max-width: 460px) { .trip-when { grid-template-columns: 1fr; } }
-#tripAimRow { grid-column: 1 / -1; }
+#tripAimRow, #tripLastRow { grid-column: 1 / -1; }
 #trip #tripAimNote { margin: 10px 0 0; color: #ffd88a; font-size: 14px; line-height: 1.55; font-variant-numeric: tabular-nums; }
 #trip #tripAimNote.dusk { color: #ffb48a; }
 #trip #tripAimNote > b:first-child { font-size: 17px; }
@@ -1023,6 +1024,15 @@ body:not(.panel-collapsed) .maplibregl-ctrl-bottom-right { left: calc(var(--inse
 #tripSky time { min-width: 44px; font: 600 14px var(--mono); }
 #tripSky .sky-t { text-align: right; font-weight: 600; }
 #tripSky li.rough { background: linear-gradient(90deg, transparent, rgba(255, 171, 74, .13)); }
+/* 分天：每天一個標題，晚上住哪裡自成一列 */
+#trip #tripSky li.day { grid-template-columns: minmax(0, 1fr) auto; min-height: 48px; padding: 6px 4px 4px; }
+#trip #tripSky li.day:not(:first-child) { margin-top: 12px; }
+#tripSky h4 { margin: 0; font: 700 15px/1.45 var(--sans); color: #90e2c0; }
+#trip #tripSky h4 small { display: inline-block; margin: 0 4px 0 0; font: 400 13px/1.45 var(--sans); }
+#trip #tripSky li.night { display: flex; flex-wrap: wrap; gap: 4px 8px; padding: 6px 4px; border: 0; border-radius: 9px; background: rgba(195, 207, 255, .09); }
+#drive #tripSky label { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 14px; }
+#drive #tripSky select { width: auto; min-width: 0; max-width: 170px; height: 40px; padding: 0 6px; }
+#tripSky li.night a { margin-left: auto; padding: 10px 4px; font-size: 14px; white-space: nowrap; }
 
 /* 行程中的道路比較與地圖里程尺 */
 #driveLegs li:has(.leg-choices) { flex-wrap:wrap }
