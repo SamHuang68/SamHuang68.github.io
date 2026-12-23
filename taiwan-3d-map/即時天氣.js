@@ -31,7 +31,7 @@ function rampColor(ramp, v) {
   return ramp.at(-1)[1];
 }
 
-const num = (v, d = 1) => v.toFixed(d).replace('-', '−');
+const num = (v, d = 1) => v.toFixed(d).replace(/^-(?=0(\.0+)?$)/, '').replace('-', '−'); // 四捨五入成零時不帶負號
 const clock = new Intl.DateTimeFormat('zh-TW', { timeZone: 'Asia/Taipei', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 const hm = (sec) => clock.format(sec * 1000);
 // 蒲福風級的下限（公尺／秒）
@@ -78,7 +78,7 @@ async function read(kind) {
     data = await r.json();
   } catch (err) {
     if (alone) throw err;
-    const m = await import('../scripts/路況服務.mjs?v=2.33.0');
+    const m = await import('../scripts/路況服務.mjs?v=2.33.1');
     const signal = AbortSignal.timeout(20000);
     data = await (isForecast(kind) ? m.forecast(`/${kind}`, signal) : m[kind === 'weather' ? 'currentWeather' : 'currentRain'](signal));
   }
@@ -763,7 +763,7 @@ const STAR_HUE = '#b9c8ff';
 
 let glowJob = null;
 const loadGlow = () => glowJob ||= (async () => {
-  const r = await fetch('./sky.png?v=2.33.0', { signal: AbortSignal.timeout(12000) });
+  const r = await fetch('./sky.png?v=2.33.1', { signal: AbortSignal.timeout(12000) });
   if (!r.ok) throw Error(`sky.png ${r.status}`);
   const img = await createImageBitmap(await r.blob(), { colorSpaceConversion: 'none' }), { width: w, height: h } = img;
   const cv = Object.assign(document.createElement('canvas'), { width: w, height: h }), g = cv.getContext('2d', { willReadFrequently: true });
@@ -1030,7 +1030,7 @@ function seaChart(p, day) {
   const cm = tides.map((e) => e[CM]), mid = (Math.max(...cm) + Math.min(...cm)) / 2, half = Math.max(50, (Math.max(...cm) - Math.min(...cm)) / 2), y = (v) => +(38 - ((v - mid) / half) * 20).toFixed(1); // 潮差小的地方曲線畫得平
   const curve = tides.length ? [...Array(97)].flatMap((_, i) => { const v = tideAt(p.tide, start + i * 900); return v ? [`${x(start + i * 900)} ${y(v.cm)}`] : []; }) : [];
   const live = dayOf(now) === day && tides.length && tideAt(p.tide, now);
-  const label = (e) => { const px = x(e[0]), side = px < L + 30 ? 'start' : px > L + W - 30 ? 'end' : 'middle'; return `<circle cx="${px}" cy="${y(e[CM])}" r="3.5"/><text class="v" text-anchor="${side}" x="${side === 'middle' ? px : side === 'start' ? Math.max(L, px - 4) : Math.min(L + W, px + 4)}" y="${y(e[CM]) + (e[HIGH_TIDE] ? -8 : 16)}">${hm(e[0])} <tspan>${e[CM] > 0 ? '+' : ''}${num(e[CM] / 100)}</tspan></text>`; };
+  const label = (e) => { const px = x(e[0]), side = px < L + 30 ? 'start' : px > L + W - 30 ? 'end' : 'middle'; return `<circle cx="${px}" cy="${y(e[CM])}" r="3.5"/><text class="v" text-anchor="${side}" x="${side === 'middle' ? px : side === 'start' ? Math.max(L, px - 4) : Math.min(L + W, px + 4)}" y="${y(e[CM]) + (e[HIGH_TIDE] ? -8 : 16)}">${hm(e[0])} <tspan>${Math.round(e[CM] / 10) > 0 ? '+' : ''}${num(e[CM] / 100)}</tspan></text>`; };
   const words = [tides.length && `潮位：${tides.map((e) => `${hm(e[0])} ${e[HIGH_TIDE] ? '滿潮' : '乾潮'} ${num(e[CM] / 100)} 公尺`).join('、')}`, waves.length && `浪高：${waves.map((s) => `${+hm(s[0]).slice(0, 2)} 時 ${num(s[HEIGHT])} 公尺`).join('、')}`].filter(Boolean).join('；');
   const top = curve.length ? 0 : 74;
   return `<svg class="sea-chart" viewBox="0 ${top} 326 ${(waves.length ? 108 : 92) - top}" role="img" aria-label="${words}">`

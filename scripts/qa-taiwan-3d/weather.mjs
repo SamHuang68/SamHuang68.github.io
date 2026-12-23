@@ -63,7 +63,7 @@ const feedId = (kind) => (kind === 'mountains' ? 'F-B0053-031' : kind === 'mount
 const day0 = floorTo(24), dayText = (i) => tpe(day0 + i * 24 * 3600e3).slice(0, 10);
 const tide = (LocationId, LocationName, lon, lat, range, list) => ({ Location: { LocationId, LocationName, Latitude: String(lat), Longitude: String(lon), TimePeriods: { Daily: [...Array(10)].map((_, i) => ({
   Date: dayText(i), TideRange: range, Time: list.map(([t, kind, cm]) => ({ DateTime: `${dayText(i)}T${t}:00+08:00`, Tide: kind, TideHeights: { AboveTWVD: 'null', AboveLocalMSL: String(cm), AboveChartDatum: '9' } })) })) } } });
-const WEST_TIDE = [['04:30', '乾潮', -300], ['11:00', '滿潮', 200], ['17:00', '乾潮', -180], ['23:00', '滿潮', 220]], SOUTH_TIDE = [['01:00', '乾潮', -80], ['07:00', '滿潮', -10], ['10:00', '乾潮', -30], ['17:30', '滿潮', 80]];
+const WEST_TIDE = [['04:30', '乾潮', -300], ['11:00', '滿潮', 200], ['17:00', '乾潮', -180], ['23:00', '滿潮', 220]], SOUTH_TIDE = [['01:00', '乾潮', -80], ['07:00', '滿潮', 4], ['10:00', '乾潮', -3], ['17:30', '滿潮', 80]];
 const TIDES = [
   tide('B01500', '海釣梧棲港', 120.5207, 24.2925, '大', WEST_TIDE), tide('B02100', '海釣臺中港北防坡堤', 120.4947, 24.2964, '大', WEST_TIDE), tide('I04300', '漁港梧棲', 120.519, 24.292, '大', WEST_TIDE), tide('A02200', '海水浴場大安', 120.5841, 24.3839, '大', WEST_TIDE),
   tide('A00400', '海水浴場南灣', 120.7615, 21.9576, '中', SOUTH_TIDE), tide('A00500', '海水浴場小灣', 120.8002, 21.9425, '中', SOUTH_TIDE), tide('N01400', '潛點小灣', 120.804, 21.94, '中', SOUTH_TIDE), tide('O00900', '衝浪風吹砂', 120.842, 21.949, '中', SOUTH_TIDE),
@@ -600,7 +600,7 @@ export default async function run(browser, opts) {
     await waitFor(page, () => document.querySelector('.maplibregl-popup-content svg.sea-chart'));
     const b = await pick();
     ok('24 點名單：彈窗寫乾滿潮、白天浪高、來向、週期與長浪提醒', b.pop.startsWith(`風吹砂 · 衝浪點 ${date}`) && /乾潮 01:00、10:00，滿潮 07:00、17:30，潮差 1\.6 m（中潮）/.test(b.pop) && /白天浪高 1\.8–2\.4 m（中浪） · 東南東來浪 · 週期 9 秒/.test(b.pop) && b.pop.includes('有長浪') && b.pop.includes('下水前看現場警示'), b.pop);
-    ok('24 潮位曲線附文字說明：乾滿潮高度與每 3 小時浪高', /潮位：01:00 乾潮 −0\.8 公尺、07:00 滿潮 −0\.1 公尺/.test(b.chart) && /12 時 2\.4 公尺/.test(b.chart), b.chart);
+    ok('24 潮位曲線附文字說明：乾滿潮高度與每 3 小時浪高，零不帶正負號', /潮位：01:00 乾潮 −0\.8 公尺、07:00 滿潮 0\.0 公尺、10:00 乾潮 0\.0 公尺/.test(b.chart) && /17:30 \+0\.8/.test(b.pop) && !/[−+]0\.0/.test(b.pop) && /12 時 2\.4 公尺/.test(b.chart), b.chart);
     if (OUT) await page.screenshot({ path: `${OUT}/weather-sea.png` });
     await page.click(`#wxDays button[data-day="${today + 2}"]`);
     await waitFor(page, (d) => { const t = document.querySelector('.maplibregl-popup-content')?.innerText; return t && !t.includes(d); }, date);
