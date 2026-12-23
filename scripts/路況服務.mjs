@@ -49,6 +49,8 @@ const feeds = new Map([
   ['/rain', [weatherData+'Observation/O-A0002-001.json', 300, '']],
   ['/mountains', [weatherData+'Forecast/F-B0053-031.json', 1800, '']],
   ['/mountain-hours', [weatherData+'Forecast/F-B0053-035.json', 1800, '']],
+  ['/tides', [weatherData+'Forecast/F-A0021-001.json', 10800, '']],
+  ['/waves', [weatherData+'Model/M-B0078-001.json', 900, '']],
 ]);
 // 鄉鎮預報每縣市兩檔，編號依署方順序：未來三天逐 3 小時（001、005…085）與一週逐 12 小時（003、007…087）
 for (let n=1;n<=85;n+=4) for (const [kind,k] of [['hours',n],['week',n+2]]) {
@@ -129,7 +131,57 @@ export function forecastPoints(dataset) {
   });
 }
 
+// 潮汐每點：[地名, 經度, 緯度, 乾滿潮, 編號]；乾滿潮為 [時刻秒, 相對當地平均海平面的公分數, 滿潮 1 乾潮 0, 潮差 0 小 1 中 2 大]。
+// 原檔有一個月、10 MB，每天更新一次，只取前六天。
+export function tidePoints(list) {
+  return list.map(({Location:l})=>[l.LocationName,+(+l.Longitude).toFixed(4),+(+l.Latitude).toFixed(4),
+    l.TimePeriods.Daily.slice(0,6).flatMap(d=>[].concat(d.Time||[]).map(t=>
+      [seconds(t.DateTime),reading(t.TideHeights.AboveLocalMSL,-2000),t.Tide==='滿潮'?1:0,'小中大'.indexOf(d.TideRange)])).filter(t=>t[1]!==null),l.LocationId])
+    .filter(r=>r[3].length>1);
+}
+
+// 波浪每點：[地名, 經度, 緯度, 逐 3 小時預報, 編號]；每筆為 [時刻秒, 示性波高公尺, 週期秒, 來向]。
+export function wavePoints(list) {
+  const rows=new Map();
+  for (const x of list) {
+    const height=reading(x.SignificantWaveHeight);
+    if (height===null) continue;
+    if (!rows.has(x.LocationCode)) rows.set(x.LocationCode,[x.LocationName,+x.Longitude,+x.Latitude,[],x.LocationCode]);
+    rows.get(x.LocationCode)[3].push([seconds(x.DateTime),height,reading(x.WavePeriod),x.WaveDirectionForecast.replace(/\(.*/,'')]);
+  }
+  return [...rows.values()];
+}
+
+// 長浪監測：達到警戒的浮標 [站名, 狀態, 最大浪高公尺]。
+export const swellAlerts=list=>list.map(({Location:l})=>[l.StationName,l.StationObsTimes.StationObsTime.WeatherElements])
+  .filter(([,w])=>/^(長浪|巨浪)警戒/.test(w.WarningStatus)).map(([name,w])=>[name,w.WarningStatus,reading(w.MaximumWaveHeight)]);
+
+async function seaForecast(path,signal) {
+  const get=async f=>{
+    const r=await fetch(weatherData+f,{signal});
+    if (!r.ok) throw Error('海象資料無回應');
+    return (await r.json()).cwaopendata;
+  };
+  if (path==='/tides') {
+    const data=await get('Forecast/F-A0021-001.json'),rows=tidePoints(data.Resources.Resource.Data.TideForecasts);
+    if (!rows.length) throw Error('沒有可用潮汐');
+    return {issued:seconds(data.Sent),rows};
+  }
+  const [model,swell]=await Promise.allSettled(['Model/M-B0078-001.json','Observation/O-B0070-001.json'].map(get));
+  if (model.status==='rejected') throw model.reason;
+  const {datasetInfo,location}=model.value.dataset,rows=wavePoints(location);
+  if (!rows.length) throw Error('沒有可用波浪預報');
+  let alerts=null,seen=null; // null 表示長浪監測讀不到，不當成沒有長浪
+  try {
+    const {Metadata,Data}=swell.value.Resources.Resource;
+    alerts=swellAlerts(Data.SeaSurfaceObs);
+    seen=seconds(Metadata.Temporal.EndTime);
+  } catch { /* 保留 null */ }
+  return {issued:seconds(datasetInfo.IssueTime),rows,alerts,seen};
+}
+
 export async function forecast(path,signal) {
+  if (path==='/tides' || path==='/waves') return seaForecast(path,signal);
   const r=await fetch(feeds.get(path)[0],{signal});
   if (!r.ok) throw Error('預報無回應');
   const dataset=(await r.json()).cwaopendata.Dataset,rows=forecastPoints(dataset);

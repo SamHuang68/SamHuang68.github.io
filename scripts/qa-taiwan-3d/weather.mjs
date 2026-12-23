@@ -1,6 +1,6 @@
-// 2.25.0：此刻天氣（氣溫、雷達、雨量、風圖層與介紹卡現況）；2.26.0：一週預報與行程沿途天氣；2.27.0：預報圖、開場與手機抽屜；2.28.0：氣溫場；2.29.0：日出時段；2.30.0：日出圖；2.31.0：日落圖；2.32.0：觀星圖。氣象資料全部用固定樣本，不依賴當天天氣與網路
+// 2.25.0：此刻天氣（氣溫、雷達、雨量、風圖層與介紹卡現況）；2.26.0：一週預報與行程沿途天氣；2.27.0：預報圖、開場與手機抽屜；2.28.0：氣溫場；2.29.0：日出時段；2.30.0：日出圖；2.31.0：日落圖；2.32.0：觀星圖；2.33.0：海況圖。氣象資料全部用固定樣本，不依賴當天天氣與網路
 // 由 scripts/qa-taiwan-3d.mjs 執行；BASE 為子站網址，OUT 為截圖目錄，ok(name, pass, detail) 記錄結果
-import { countyWarnings, forecastPoints, stationRain, stationWeather } from '../路況服務.mjs';
+import { countyWarnings, forecastPoints, stationRain, stationWeather, swellAlerts, tidePoints, wavePoints } from '../路況服務.mjs';
 
 let BASE, OUT, ok;
 const waitFor = (page, fn, arg, ms = 90000) => page.waitForFunction(fn, arg, { timeout: ms, polling: 200 });
@@ -59,9 +59,33 @@ const FORECASTS = {
 };
 const dataset = (id) => ({ DatasetInfo: { Update: tpe(Date.now() - 3600e3) }, Locations: { Location: FORECASTS[id] } });
 const feedId = (kind) => (kind === 'mountains' ? 'F-B0053-031' : kind === 'mountain-hours' ? 'F-B0053-035' : `F-D0047-${kind.split('-')[1]}`);
+// 海象樣本用署方原始格式。乾滿潮每天同一時刻；浪高 at(時, 天) 給 [浪高, 週期, 來向]
+const day0 = floorTo(24), dayText = (i) => tpe(day0 + i * 24 * 3600e3).slice(0, 10);
+const tide = (LocationId, LocationName, lon, lat, range, list) => ({ Location: { LocationId, LocationName, Latitude: String(lat), Longitude: String(lon), TimePeriods: { Daily: [...Array(10)].map((_, i) => ({
+  Date: dayText(i), TideRange: range, Time: list.map(([t, kind, cm]) => ({ DateTime: `${dayText(i)}T${t}:00+08:00`, Tide: kind, TideHeights: { AboveTWVD: 'null', AboveLocalMSL: String(cm), AboveChartDatum: '9' } })) })) } } });
+const WEST_TIDE = [['04:30', '乾潮', -300], ['11:00', '滿潮', 200], ['17:00', '乾潮', -180], ['23:00', '滿潮', 220]], SOUTH_TIDE = [['01:00', '乾潮', -80], ['07:00', '滿潮', -10], ['10:00', '乾潮', -30], ['17:30', '滿潮', 80]];
+const TIDES = [
+  tide('B01500', '海釣梧棲港', 120.5207, 24.2925, '大', WEST_TIDE), tide('B02100', '海釣臺中港北防坡堤', 120.4947, 24.2964, '大', WEST_TIDE), tide('I04300', '漁港梧棲', 120.519, 24.292, '大', WEST_TIDE), tide('A02200', '海水浴場大安', 120.5841, 24.3839, '大', WEST_TIDE),
+  tide('A00400', '海水浴場南灣', 120.7615, 21.9576, '中', SOUTH_TIDE), tide('A00500', '海水浴場小灣', 120.8002, 21.9425, '中', SOUTH_TIDE), tide('N01400', '潛點小灣', 120.804, 21.94, '中', SOUTH_TIDE), tide('O00900', '衝浪風吹砂', 120.842, 21.949, '中', SOUTH_TIDE),
+  tide('66000120', '臺中市清水區', 120.5418, 24.3331, '大', WEST_TIDE), tide('10013040', '屏東縣恆春鎮', 120.75, 21.95, '中', SOUTH_TIDE), tide('10014160', '臺東縣蘭嶼鄉', 121.5, 22.05, '小', SOUTH_TIDE)];
+const wave = (LocationCode, LocationName, lon, lat, at) => [...Array(32)].map((_, i) => {
+  const ms = floorTo(3) + (i + 1) * 3 * 3600e3, text = tpe(ms), [h, period, from] = at(+text.slice(11, 13), Math.round((Date.parse(`${text.slice(0, 10)}T00:00:00+08:00`) - day0) / 864e5));
+  return { LocationCode, LocationName, Longitude: String(lon), Latitude: String(lat), DateTime: text, SignificantWaveHeight: String(h), WaveDirectionForecast: from, WavePeriod: String(period) };
+});
+const WAVES = [
+  ...wave('A00400', '南灣', 120.75, 21.92, () => [0.5, 6, '東(E)']), ...wave('A00500', '小灣', 120.8, 21.92, () => [0.7, 6, '東(E)']), ...wave('N01400', '小灣', 120.804, 21.94, () => [0.7, 6, '東(E)']),
+  // 明天中午前後最大，且是長浪；後天平靜
+  ...wave('O00900', '風吹砂', 120.842, 21.949, (h, d) => (d > 1 ? [1.2, 7, '東南東(ESE)'] : [h === 12 ? 2.4 : 1.8, 8.5, '東南東(ESE)'])),
+  ...wave('A02200', '大安', 120.57, 24.4, () => [1.6, 5.4, '北(N)']), ...wave('B01500', '梧棲港', 120.5, 24.3, () => [1.9, 5.6, '北北西(NNW)']), ...wave('B02100', '臺中港北防坡堤', 120.4947, 24.2964, () => [1.9, 5.6, '北北西(NNW)']),
+  ...wave('I04300', '梧棲', 120.5, 24.3, () => [1.9, 5.6, '北北西(NNW)']), ...wave('H00300', '臺中港', 120.52, 24.25, () => [6.5, 5, '西(w)'])];
+const buoy = (StationName, WarningStatus, MaximumWaveHeight) => ({ Location: { StationName, StationObsTimes: { StationObsTime: { WeatherElements: { WarningStatus, MaximumWaveHeight } } } } });
+const SWELL = [buoy('蘇澳浮標', '長浪警戒', '2.10'), buoy('花蓮浮標', '低於警戒', '1.30'), buoy('故障浮標', 'None', 'None')];
+const seaFile = (f) => (f === 'M-B0078-001.json' ? { dataset: { datasetInfo: { IssueTime: tpe(Date.now() - 3600e3) }, location: WAVES } }
+  : { Resources: { Resource: { Metadata: { Temporal: { EndTime: iso(-0.5) } }, Data: { SeaSurfaceObs: SWELL } } } });
+const seaService = (kind) => ({ issued: Date.now() / 1000 - 3600, ...(kind === 'tides' ? { rows: tidePoints(TIDES) } : { rows: wavePoints(WAVES), alerts: swellAlerts(SWELL), seen: Date.now() / 1000 - 1800 }) });
 const PIXEL = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPj/HwADBwIAMCbHYQAAAABJRU5ErkJggg==', 'base64');
 
-// net：service、cwa 可在測試中途切換，模擬服務失聯、署方檔案讀不到
+// net：service、cwa、tides 可在測試中途切換，模擬服務失聯、署方檔案讀不到、只有潮汐讀不到
 async function open(browser, hash, { mobile = false, viewport, net = { service: true, cwa: true } } = {}) {
   const ctx = await browser.newContext({ viewport: viewport || (mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 }), isMobile: mobile, hasTouch: mobile });
   await ctx.addInitScript(() => { Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (t) => { window.__copied = t; } } }); });
@@ -76,6 +100,11 @@ async function open(browser, hash, { mobile = false, viewport, net = { service: 
     hits.forecast.push(kind);
     return net.service && FORECASTS[id] ? r.fulfill(json({ issued: Date.now() / 1000 - 3600, rows: forecastPoints(dataset(id)) })) : r.fulfill({ status: 502, body: '' });
   });
+  await page.route(/\/(tides|waves)$/, (r) => {
+    const kind = r.request().url().split('/').pop();
+    hits.forecast.push(kind);
+    return net.service && net[kind] !== false ? r.fulfill(json(seaService(kind))) : r.fulfill({ status: 502, body: '' });
+  });
   // 道路服務：每段 1.5 小時、2 小時
   await page.route('https://routing.openstreetmap.de/**', (r) => {
     const at = new URL(r.request().url()).pathname.split('/').pop().split(';').map((c) => c.split(',').map(Number)), legs = at.slice(1).map((_, i) => ({ distance: 60000, duration: 5400 + i * 1800, steps: [], summary: '' }));
@@ -85,6 +114,7 @@ async function open(browser, hash, { mobile = false, viewport, net = { service: 
     const f = r.request().url().split('/').pop();
     hits.cwa.push(f);
     if (!net.cwa) return r.fulfill({ status: 503, body: '' });
+    if (['M-B0078-001.json', 'O-B0070-001.json'].includes(f)) return r.fulfill(json({ cwaopendata: seaFile(f) }));
     const set = (d) => r.fulfill(json({ cwaopendata: { dataset: d } })), id = f.replace('.json', '');
     if (/^F-/.test(f)) return FORECASTS[id] ? r.fulfill(json({ cwaopendata: { Dataset: dataset(id) } })) : r.fulfill({ status: 404, body: '' });
     if (f === 'O-A0058-005.json') return set({ DateTime: iso(-0.1), datasetInfo: { parameterSet: { LongitudeRange: '115.00-126.50', LatitudeRange: '17.75-29.25' } } });
@@ -521,7 +551,7 @@ export default async function run(browser, opts) {
     const star = () => line(page, 'cardStar'), order = () => page.evaluate(() => [...document.querySelectorAll('.card-dawn')].map((e) => e.id).join());
     await page.click('#wxPickList button[data-spot=yushan]');
     const c = await star(), date = b.text.match(/^\d+\/\d+/)[0];
-    ok('23 點名單開介紹卡：寫的是選的那晚，觀星排最前面', c.startsWith(date) && c.includes(`觀星 ${calc.want.yushan}`) && /光害少 晴 −?\d+.*降雨 10%/.test(c) && await order() === 'cardStar,cardDawn,cardDusk', c);
+    ok('23 點名單開介紹卡：寫的是選的那晚，觀星排最前面', c.startsWith(date) && c.includes(`觀星 ${calc.want.yushan}`) && /光害少 晴 −?\d+.*降雨 10%/.test(c) && await order() === 'cardStar,cardDawn,cardDusk,cardSea', c);
     await page.click('#wxDays button:nth-child(3)');
     await waitFor(page, (d) => !document.getElementById('cardStar').innerText.startsWith(d), date);
     await page.click('#cardClose');
@@ -530,7 +560,7 @@ export default async function run(browser, opts) {
     ok('23 換到氣溫：光害底色、來源與名單收起', await page.evaluate(() => window.__tw3d.map.getLayoutProperty('wx-sky', 'visibility') === 'none' && !document.getElementById('wxPick').offsetHeight));
     await go(page, '玉山主峰');
     const plain = await star();
-    ok('23 沒開觀星圖：光害少的地方照寫，排在日出、日落之後', /觀星 \d\d:\d\d–\d\d:\d\d/.test(plain) && await order() === 'cardDawn,cardDusk,cardStar', plain);
+    ok('23 沒開觀星圖：光害少的地方照寫，排在日出、日落之後', /觀星 \d\d:\d\d–\d\d:\d\d/.test(plain) && await order() === 'cardDawn,cardDusk,cardStar,cardSea', plain);
     await go(page, '日月潭');
     await dusk(page);
     ok('23 沒開觀星圖：光害中等以上的地方不寫', await page.evaluate(() => document.getElementById('cardTitle').textContent.includes('日月潭') && document.getElementById('cardStar').hidden));
@@ -549,6 +579,77 @@ export default async function run(browser, opts) {
     const legend = await p.evaluate(() => { const r = [...document.querySelectorAll('#wxBar span')].map((e) => e.getBoundingClientRect()); return { tall: Math.max(...r.map((x) => x.height)), gap: Math.min(...r.slice(1).map((x, i) => x.left - r[i].right)), over: document.documentElement.scrollWidth - innerWidth, unit: document.querySelector('#wxBar em').getBoundingClientRect().left - r.at(-1).right }; });
     ok('23 手機：圖例不折行、不重疊，不撐寬畫面', legend.tall <= 16 && legend.gap > 0 && legend.over <= 0, JSON.stringify(legend));
     ok('23 手機無 JS 錯誤', phone.errors.length === 0, phone.errors.slice(0, 3).join(' | '));
+    await phone.ctx.close();
+  });
+
+  // 24. 海況圖：浪高、乾滿潮、長浪與潮位曲線；潮汐讀不到時照畫浪高，浪高讀不到時可重試
+  part('24', async () => {
+    const { ctx, page, errors, hits, net } = await open(browser, '#cam=120.8,23.2,7.4,0,0&wx=sea');
+    await waitFor(page, () => document.querySelectorAll('#wxDays button').length >= 3);
+    const pick = () => page.evaluate(() => { const t = (e) => e?.innerText.replace(/\s+/g, ' ') ?? ''; return { seg: document.querySelector('#wxSeg [aria-checked=true]').dataset.wx, pane: document.querySelector('#wxPaneSeg [aria-checked=true]').dataset.wx, text: t(document.getElementById('wxText')), pop: t(document.querySelector('.maplibregl-popup-content')), chart: document.querySelector('.maplibregl-popup-content svg.sea-chart')?.getAttribute('aria-label') ?? '',
+      days: [...document.querySelectorAll('#wxDays button')].map((b) => [+b.dataset.day, b.getAttribute('aria-pressed') === 'true', b.querySelector('small').textContent]), list: [...document.querySelectorAll('#wxPickList button')].map((b) => [b.textContent.replace(/\s+/g, ' ').trim(), b.dataset.spot ?? '']) }; });
+    const today = Math.floor((Date.now() + TPE) / 864e5), tomorrow = async () => page.click(`#wxDays button[data-day="${today + 1}"]`);
+    await tomorrow();
+    const a = await pick(), date = a.text.match(/^\d+\/\d+/)[0], calm = a.list.filter(([t]) => +t.match(/([\d.]+) m$/)[1] < 1.5).length;
+    ok('24 海況圖：說明列有浪小的處數、最大浪、潮差、長浪與浮標警戒', a.seg === 'sea' && a.pane === 'sea' && a.days.length <= 4 && a.text.includes(`浪高不到 1.5 m 的海邊地點 ${calm} 處，共 ${a.list.length} 處`) && a.days.find((d) => d[1])[2] === `${calm} 處` && /浪最大 2\.4 m /.test(a.text) && /潮差最大 5\.2 m/.test(a.text) && /有長浪 \d 處/.test(a.text) && /長浪監測（\d\d:\d\d 前）：蘇澳浮標 長浪警戒 2\.1 m/.test(a.text) && !/花蓮浮標|故障浮標/.test(a.text), JSON.stringify([a.days, a.text]));
+    const names = a.list.map(([t]) => t.replace(/ ?(乾潮|[\d.]+ m).*$/, '')), of = (n) => a.list.find(([t]) => t.startsWith(n))?.[0];
+    ok('24 名單：導覽點與海水浴場、衝浪點、潛點，同名同地併成一處，不含漁港與商港', of('南灣') === '南灣 乾潮 10:000.5 m' && names.filter((n) => n === '小灣').length === 1 && a.list.some(([, id]) => id === 'gaomei_wind') && names.includes('風吹砂') && !names.some((n) => /梧棲|臺中港/.test(n)), JSON.stringify(a.list));
+    const marks = await page.evaluate(() => { const { map } = window.__tw3d; return { all: map.getLayoutProperty('wx-wind', 'icon-allow-overlap'), list: Object.fromEntries((map.getSource('wx')._data?.geojson ?? map.getSource('wx').serialize().data).features.map((f) => [f.properties.l.split('\n')[0], f.properties])) }; }), m = marks.list;
+    ok('24 地圖：箭頭指向浪前進的方向，顏色依浪高；只有潮汐的鄉鎮畫圓點；署方錯字改正', marks.all && m['南灣']?.rot === 270 && m['大安']?.rot === 180 && m['大安'].c !== m['南灣'].c && m['南灣'].l === '南灣\n0.5 m · 乾潮 10:00' && m['梧棲漁港'] && m['臺中港北防波堤'] && m['蘭嶼鄉'] && m['蘭嶼鄉'].rot === undefined && m['蘭嶼鄉'].l === '蘭嶼鄉\n乾潮 10:00' && !m['清水區'] && !m['臺中港'], JSON.stringify([m['南灣'], m['大安'], m['蘭嶼鄉'], Object.keys(m).length]));
+    await page.click('#wxPickList button:has-text("風吹砂")');
+    await waitFor(page, () => document.querySelector('.maplibregl-popup-content svg.sea-chart'));
+    const b = await pick();
+    ok('24 點名單：彈窗寫乾滿潮、白天浪高、來向、週期與長浪提醒', b.pop.startsWith(`風吹砂 · 衝浪點 ${date}`) && /乾潮 01:00、10:00，滿潮 07:00、17:30，潮差 1\.6 m（中潮）/.test(b.pop) && /白天浪高 1\.8–2\.4 m（中浪） · 東南東來浪 · 週期 9 秒/.test(b.pop) && b.pop.includes('有長浪') && b.pop.includes('下水前看現場警示'), b.pop);
+    ok('24 潮位曲線附文字說明：乾滿潮高度與每 3 小時浪高', /潮位：01:00 乾潮 −0\.8 公尺、07:00 滿潮 −0\.1 公尺/.test(b.chart) && /12 時 2\.4 公尺/.test(b.chart), b.chart);
+    if (OUT) await page.screenshot({ path: `${OUT}/weather-sea.png` });
+    await page.click(`#wxDays button[data-day="${today + 2}"]`);
+    await waitFor(page, (d) => { const t = document.querySelector('.maplibregl-popup-content')?.innerText; return t && !t.includes(d); }, date);
+    const c = await pick();
+    ok('24 換日：彈窗留在同一處並換成那天，長浪提醒跟著消失', c.pop.startsWith('風吹砂') && /白天浪高 1\.2 m（小浪）/.test(c.pop) && !c.pop.includes('有長浪'), c.pop);
+    await tomorrow();
+    const sea = () => line(page, 'cardSea'), order = () => page.evaluate(() => [...document.querySelectorAll('.card-dawn')].map((e) => e.id).join());
+    await page.click('#wxPickList button[data-spot=gaomei_wind]');
+    const d = await sea();
+    ok('24 導覽點介紹卡：寫選的那天，海況排最前面，附曲線與取用的測點，彈窗收起', d.startsWith(`${date} `) && /乾潮 04:30、17:00，滿潮 11:00、23:00，潮差 5\.2 m（大潮）/.test(d) && /白天浪高 1\.9 m（中浪）/.test(d) && /潮汐取梧棲港（1\.\d km）/.test(d) && await order() === 'cardSea,cardDawn,cardDusk,cardStar' && await page.evaluate(() => !!document.querySelector('#cardSea svg.sea-chart') && !document.querySelector('.maplibregl-popup')), d);
+    const mid = await page.evaluate(async () => { const { tideAt } = await import(new URL(`即時天氣.js?v=${document.querySelector('meta[name=app-version]').content}`, document.baseURI).href), e = [[0, -300, 0], [21600, 200, 1]]; return [tideAt(e, 0).cm, tideAt(e, 7200).cm, tideAt(e, 10800).cm, tideAt(e, 10800).rising, tideAt(e, 21600)]; });
+    ok('24 潮位內插：乾潮、三分之一、中點與範圍外', mid[0] === -300 && Math.abs(mid[1] + 175) < 1e-6 && Math.abs(mid[2] + 50) < 1e-6 && mid[3] === true && mid[4] === null, JSON.stringify(mid));
+    await page.click('#cardClose');
+    await page.click('#wxSeg [data-wx=wind]');
+    await waitFor(page, () => /平均風最強/.test(document.getElementById('wxText').innerText));
+    ok('24 換到風：箭頭與文字恢復原本的避讓', await page.evaluate(() => { const { map } = window.__tw3d; return map.getLayoutProperty('wx-wind', 'icon-allow-overlap') === false && map.getLayoutProperty('wx-label', 'text-offset')[1] === 0.55 && document.getElementById('wxPick').hidden; }));
+    await go(page, '高美濕地');
+    const plain = await sea();
+    ok('24 沒開海況圖：海邊的導覽點寫一行，不畫曲線，排在最後', /乾潮 04:30、17:00/.test(plain) && await order() === 'cardDawn,cardDusk,cardStar,cardSea' && await page.evaluate(() => !document.querySelector('#cardSea svg.sea-chart')), `${await order()} ${plain}`);
+    await go(page, '日月潭');
+    await dusk(page);
+    ok('24 不靠海的導覽點不寫海況', await page.evaluate(() => document.getElementById('cardTitle').textContent.includes('日月潭') && document.getElementById('cardSea').hidden));
+    ok('24 無 JS 錯誤', errors.length === 0, errors.slice(0, 3).join(' | '));
+    await ctx.close();
+
+    // 服務失聯：浪高改讀署方檔案，10 MB 的潮汐檔不在瀏覽器讀
+    const alone = await open(browser, '#cam=120.8,23.2,7.4,0,0&wx=sea', { net: { service: false, cwa: true } });
+    await waitFor(alone.page, () => document.querySelectorAll('#wxPickList button').length);
+    const half = await alone.page.evaluate(() => [document.getElementById('wxText').innerText, document.getElementById('wxPickList').innerText]);
+    ok('24 服務失聯：浪高改讀署方檔案，寫明潮汐讀不到，不下載 10 MB 的潮汐檔', /潮汐暫時讀不到/.test(half[0]) && /浪最大/.test(half[0]) && /南灣/.test(half[1]) && !/乾潮/.test(half[1]) && alone.hits.cwa.includes('M-B0078-001.json') && !alone.hits.cwa.includes('F-A0021-001.json'), half[0]);
+    ok('24 服務失聯時無 JS 錯誤', alone.errors.length === 0, alone.errors.slice(0, 3).join(' | '));
+    await alone.ctx.close();
+
+    const phone = await open(browser, '#cam=121,23.7,7,0,0', { mobile: true, viewport: { width: 360, height: 740 }, net: { service: true, cwa: false, waves: false } }), p = phone.page;
+    await p.evaluate(() => document.querySelector('#wxSeg [data-wx=sea]').click());
+    await waitFor(p, () => document.getElementById('wxRetry'));
+    const fail = await p.evaluate(() => document.getElementById('wxText').innerText);
+    phone.net.waves = true;
+    await p.tap('#wxRetry');
+    await waitFor(p, () => document.querySelectorAll('#wxPickList button').length);
+    ok('24 浪高讀不到：寫明是浪高預報，重試後恢復', /浪高預報暫時讀不到/.test(fail), fail);
+    await p.tap('#wxPick summary');
+    await p.tap('#wxPickList button:has-text("南灣")');
+    await waitFor(p, () => document.querySelector('.maplibregl-popup-content') && !window.__tw3d.map.isMoving());
+    await p.waitForTimeout(600);
+    const box = await p.evaluate(() => { const r = (s) => document.querySelector(s).getBoundingClientRect(), q = r('.maplibregl-popup-content'), seg = document.getElementById('wxSeg'); return { top: q.top - r('#wx').bottom, foot: r('#panel').top - q.bottom, left: q.left, right: innerWidth - q.right, closed: !document.getElementById('wxPick').open, over: document.documentElement.scrollWidth - innerWidth, seg: seg.scrollWidth - seg.clientWidth }; });
+    ok('24 手機點名單：名單收起，彈窗在說明列與抽屜之間、不超出畫面', box.closed && box.top >= 0 && box.foot >= 0 && box.left >= 0 && box.right >= 0 && box.over <= 0 && box.seg <= 0, JSON.stringify(box));
+    if (OUT) await p.screenshot({ path: `${OUT}/weather-sea-mobile.png` });
+    ok('24 手機無 JS 錯誤', phone.errors.length === 0, phone.errors.slice(0, 3).join(' | '));
     await phone.ctx.close();
   });
 

@@ -17,7 +17,7 @@
   --blur: saturate(140%) blur(18px);
   --sans: "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", "Heiti TC", system-ui, sans-serif;
   --serif: "Noto Serif TC", "Songti TC", "PMingLiU", serif;
-  --mono: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, monospace;
+  --mono: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, "Microsoft JhengHei", monospace; /* 繁中頁面的 monospace 會落到細明體，中文先指定正黑體 */
   --g-mountain: #f2c46d;
   --g-landscape: #7fd1ae;
   --g-ecology: #5ec2e6;
@@ -360,6 +360,7 @@ body.panel-collapsed .panel-toggle { left: var(--gap); }
 .wx-head { display: flex; gap: 4px; align-items: center; }
 .wx-head .segmented { flex: 1; }
 .wx-head .segmented button, #wxPaneSeg button { padding-inline: 2px; white-space: nowrap; }
+#wxPaneSeg { grid-auto-flow: row; grid-template-columns: repeat(5, 1fr); } /* 十格排成兩列 */
 .wx-head .icon-btn { flex: none; }
 .wx p { margin: 5px 6px 0; font-size: 12.5px; line-height: 1.55; color: var(--text-dim); font-variant-numeric: tabular-nums; text-wrap: pretty; }
 .wx #wxText { display: flex; flex-wrap: wrap; gap: 0 14px; }
@@ -385,6 +386,8 @@ body.panel-collapsed .panel-toggle { left: var(--gap); }
 #wxPickList div > b { padding-top: 6px; font-weight: 600; color: var(--text-dim); }
 #wxPickList div > span { display: flex; flex-wrap: wrap; gap: 0 2px; }
 #wxPickList button { display: inline-flex; align-items: center; gap: 4px; min-height: 30px; padding: 0 7px; border: 0; border-radius: 7px; background: none; color: var(--text); font-size: 12.5px; }
+#wxPickList button { text-align: left; }
+#wxPickList button i { flex: none; white-space: nowrap; }
 #wxPickList button:hover { background: rgba(255, 255, 255, .08); }
 #wxPickList i { font-style: normal; color: var(--sun); font-variant-numeric: tabular-nums; }
 #wxPickList i b { font-weight: 400; }
@@ -466,6 +469,22 @@ body:has(#tWeather[aria-pressed="true"]) #cardNowMap { display: none; }
 .card-dawn { margin: 8px 0 0; font-size: 13px; line-height: 1.55; color: #ffd88a; font-variant-numeric: tabular-nums; }
 .card-dawn.dusk { color: #ffb48a; }
 .card-dawn.star { color: #b9c8ff; }
+.card-dawn.sea { color: #8fdcff; }
+.card-dawn.sea span, .card-dawn.sea small { display: block; margin: 2px 0 0; }
+.card-dawn em, .sea-pop em, #wxText em { font-style: normal; color: #ffc46b; }
+.card-dawn em, .sea-pop em, .sea-pop > span { display: block; }
+.sea-pop { margin: 4px 0 6px; font-variant-numeric: tabular-nums; }
+.wx-dot { width: 10px; height: 10px; flex: none; margin-right: 5px; }
+/* 潮位曲線與逐 3 小時浪高 */
+.sea-chart { display: block; width: 100%; margin: 6px 0 2px; font: 10.5px var(--mono); }
+.sea-chart .day { fill: rgba(255, 255, 255, .06); }
+.sea-chart .fill { fill: rgba(94, 194, 230, .16); }
+.sea-chart .line { fill: none; stroke: #6fd0f2; stroke-width: 2; stroke-linejoin: round; }
+.sea-chart .now { stroke: rgba(255, 255, 255, .55); stroke-dasharray: 2 3; }
+.sea-chart circle { fill: #6fd0f2; stroke: #10151c; stroke-width: 1.5; }
+.sea-chart text { fill: var(--text); }
+.sea-chart .v { paint-order: stroke; stroke: #10151c; stroke-width: 3px; stroke-linejoin: round; }
+.sea-chart tspan, .sea-chart .t { fill: var(--text-dim); }
 .card-dawn span { display: flex; flex-wrap: wrap; align-items: center; gap: 0 5px; color: var(--text); }
 .card-dawn small { margin-left: 5px; font-size: 11.5px; color: var(--text-dim); }
 .card-horizon { margin: 4px 0 0; font-size: 12px; color: #9be15d; font-variant-numeric: tabular-nums; }
@@ -851,7 +870,7 @@ body:not(.panel-collapsed) .maplibregl-ctrl-bottom-right { left: calc(var(--inse
   body.profile-vs .profile, body.profile-sm .profile, body.profile-bs .profile { overflow-y: auto; overscroll-behavior: contain; }
   body.profile-vs .profile-chart, body.profile-sm .profile-chart, body.profile-bs .profile-chart { min-height: 140px; }
   .hud { display: none; }
-  .maplibregl-ctrl-bottom-left { left: 8px; bottom: calc(var(--peek) + 4px + var(--safe-b)); }
+  .maplibregl-ctrl-bottom-left { left: 8px; bottom: calc(var(--peek) + 4px + var(--safe-b)); z-index: 0; /* 彈窗蓋過比例尺 */ }
   .maplibregl-ctrl-bottom-right { left: auto !important; right: 0; bottom: calc(var(--peek) + var(--safe-b)); }
   body.profile-open .maplibregl-ctrl-bottom-right { bottom: calc(var(--peek) + 8px + var(--profile-h) + 6px + var(--safe-b)); }
   /* 卡片看得到時才收起比例尺與來源說明 ⓘ；卡片被結果面板藏起來時 ⓘ 回到面板上方 */

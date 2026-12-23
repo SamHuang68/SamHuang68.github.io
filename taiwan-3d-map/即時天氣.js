@@ -1,4 +1,4 @@
-// 天氣：雷達回波、測站氣溫、雨量、風、一週預報與日出、日落、觀星地點貼在 3D 地形上；介紹卡顯示最近測站的現況與一週預報；行程顯示各站抵達時的預報。
+// 天氣：雷達回波、測站氣溫、雨量、風、一週預報，日出、日落、觀星地點與海況貼在 3D 地形上；介紹卡顯示最近測站的現況與一週預報；行程顯示各站抵達時的預報。
 // app.js 第一次用到時才以 import() 載入。資料是中央氣象署開放資料（AWS 公開資料集 cwaopendata，免金鑰、允許跨來源讀取）。
 // 兩份測站檔合計約 2 MB，先取交通服務瘦身後的 /weather、/rain（各約 27 KB）；服務失聯時在瀏覽器用同一個函式直接讀署方檔案。
 const CWA = 'https://cwaopendata.s3.ap-northeast-1.amazonaws.com/';
@@ -8,7 +8,7 @@ const MAX_AGE = 3 * 3600; // 觀測超過 3 小時的測站不顯示
 const RAD = Math.PI / 180;
 
 let C, map, $;
-const S = { mode: null, token: 0, timer: 0, radar: null, points: [], popup: null, day: null, sun: {}, field: null, fieldId: 0 }; // day、sun.dawn、sun.dusk、sun.star：預報圖、日出圖、日落圖與觀星圖選的日子（臺灣時間的日序）
+const S = { mode: null, token: 0, timer: 0, radar: null, points: [], popup: null, day: null, sun: {}, field: null, fieldId: 0 }; // day、sun.dawn、sun.dusk、sun.star、sun.sea：預報圖、日出圖、日落圖、觀星圖與海況圖選的日子（臺灣時間的日序）
 
 // 色階：[值, 顏色]。雷達色標由署方圖檔與同時刻的數值網格（O-A0059-001）逐格比對得出
 const RADAR_RAMP = [[0, '#00ffff'], [7, '#007fff'], [14, '#0000ff'], [15, '#00ff00'], [25, '#009600'], [30, '#ffff00'], [35, '#ffc800'], [40, '#ff7800'], [45, '#ff0000'], [55, '#b40000'], [60, '#ff00ff'], [65, '#9600ff']];
@@ -18,6 +18,9 @@ const WIND_RAMP = [[0, '#a9bccb'], [3.4, '#7fe0c0'], [8, '#ffe06a'], [10.8, '#ff
 const RAIN_RAMP = [[0.5, '#a9ecff'], [10, '#5cb6ff'], [40, '#5be08a'], [80, '#ffe04f'], [200, '#ff8a3d'], [350, '#ff4a4a'], [500, '#d24bff']];
 // 光害：全天人造光與自然夜空亮度比值的對數（以 10 為底）
 const GLOW_RAMP = [[-0.5, '#050916'], [0, '#0b1a40'], [0.6, '#2f4fa8'], [1, '#a8477f'], [1.5, '#ff9447'], [2, '#ffe7a3']];
+
+// 浪高：示性波高，公尺。0.6、1.5、2.5 是署方波浪統計小浪、中浪、大浪的界線
+const WAVE_RAMP = [[0, '#a9d8ff'], [0.6, '#6fdcc4'], [1.5, '#ffe06a'], [2.5, '#ff9a3d'], [4, '#ff4f45'], [6, '#d24bff']];
 
 const mix = (a, b, t) => `#${[1, 3, 5].map((i) => Math.round(parseInt(a.slice(i, i + 2), 16) * (1 - t) + parseInt(b.slice(i, i + 2), 16) * t).toString(16).padStart(2, '0')).join('')}`;
 function rampColor(ramp, v) {
@@ -68,14 +71,14 @@ const isForecast = (kind) => !['weather', 'rain'].includes(kind);
 
 async function read(kind) {
   let data;
-  const alone = kind === 'mountain-hours'; // 原檔 12 MB，不在瀏覽器直接讀，所以等久一點；仍讀不到就退回登山逐日預報
+  const alone = ['mountain-hours', 'tides'].includes(kind); // 原檔 10 MB 以上，不在瀏覽器直接讀，所以等久一點；仍讀不到時，高山退回逐日預報，海況圖只畫浪高
   try {
     const r = await fetch(`${SERVICE}/${kind}`, { signal: AbortSignal.timeout(alone ? 20000 : 9000) });
     if (!r.ok) throw Error('天氣服務沒有回應');
     data = await r.json();
   } catch (err) {
     if (alone) throw err;
-    const m = await import('../scripts/路況服務.mjs?v=2.32.0');
+    const m = await import('../scripts/路況服務.mjs?v=2.33.0');
     const signal = AbortSignal.timeout(20000);
     data = await (isForecast(kind) ? m.forecast(`/${kind}`, signal) : m[kind === 'weather' ? 'currentWeather' : 'currentRain'](signal));
   }
@@ -92,7 +95,7 @@ function load(kind) {
   if (c.data && Date.now() - c.tried < (isForecast(kind) ? 6 : 1) * REFRESH - 5000) return Promise.resolve(c.data);
   return c.pending ||= read(kind).then((d) => { c.data = d; c.failed = false; return d; }, (err) => {
     const now = Date.now() / 1000;
-    const rows = c.data?.rows.filter((r) => (isForecast(kind) ? r[3].at(-1)[1] > now : now - r[AT] < MAX_AGE));
+    const rows = c.data?.rows.filter((r) => (isForecast(kind) ? r[3].at(-1)[0] > now : now - r[AT] < MAX_AGE));
     if (!rows?.length) { c.data = null; throw err; }
     c.failed = true;
     return (c.data = { ...c.data, rows });
@@ -276,6 +279,7 @@ const LEGEND = {
   temp: { ramp: TEMP_RAMP, ticks: [0, 10, 20, 30], unit: '°C' },
   rain: { ramp: RAIN_RAMP, ticks: [10, 80, 200, 350, 500], unit: 'mm／24 小時', steps: true },
   wind: { ramp: WIND_RAMP, ticks: [0, 8, 17.2, 28], unit: 'm/s' },
+  sea: { ramp: WAVE_RAMP, ticks: [[0.6, '0.6'], [1.5, '1.5'], [2.5, '2.5'], [4, '4']], unit: '浪高 m', steps: true },
   star: { ramp: GLOW_RAMP, ticks: [[0.05, '銀河清楚'], [0.8, '偏淡'], [1.5, '看不到銀河']], unit: '光害' },
 };
 function drawLegend(mode) {
@@ -306,6 +310,7 @@ function freezingLevel(rows) {
 const items = (...a) => a.filter(Boolean).map((x) => `<span>${x}</span>`).join(' ');
 function describe(mode, data) {
   if (mode === 'star') return describeStar(data);
+  if (mode === 'sea') return describeSea(data);
   if (SUN[mode]) {
     const K = SUN[mode], on = S.sun[mode], { week, date } = dayName(on), good = goodTimes(data, on), ts = data.points.flatMap((p) => p.times.filter((m) => m.day === on).map((m) => m.sea));
     const spots = good.filter((x) => !x.p.official), peaks = good.length - spots.length, ocean = spots.filter((x) => x.m.ocean).length;
@@ -351,8 +356,8 @@ function showWarnings(data) {
 
 // ---------------------------------------------------------------- 開關
 export const mode = () => S.mode;
-const SHOW = { days: showDays, dawn: showSun, dusk: showSun, star: showStar };
-const isPicker = (m) => !!SHOW[m]; // 選日子的四張圖
+const SHOW = { days: showDays, dawn: showSun, dusk: showSun, star: showStar, sea: showSea };
+const isPicker = (m) => !!SHOW[m]; // 選日子的五張圖
 
 function paint() {
   $('tWeather').setAttribute('aria-pressed', String(!!S.mode));
@@ -364,7 +369,7 @@ function paint() {
   $('wx').hidden = !S.mode;
   $('wxBar').hidden = !LEGEND[S.mode];
   $('wxDays').hidden = !isPicker(S.mode);
-  $('wxPick').hidden = true; // 日出、日落與觀星圖的名單，算好才顯示
+  $('wxPick').hidden = true; // 日出、日落、觀星與海況圖的名單，算好才顯示
 }
 
 export function setMode(m) {
@@ -377,6 +382,9 @@ export function setMode(m) {
   for (const id of ['wx-radar', 'wx-field', 'wx-sky']) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', 'none');
   // 關掉時連圖層一起隱藏，地圖右下角的資料來源才會跟著收起
   for (const id of ['wx-dot', 'wx-wind', 'wx-label']) map.setLayoutProperty(id, 'visibility', m ? 'visible' : 'none');
+  // 海邊的點不多：箭頭一律畫出來，文字往下讓開
+  map.setLayoutProperty('wx-wind', 'icon-allow-overlap', m === 'sea');
+  map.setLayoutProperty('wx-label', 'text-offset', [0, m === 'sea' ? 0.95 : 0.55]);
   map.getSource('wx').setData(EMPTY);
   if (map.getLayer('wx-days')) map.setLayoutProperty('wx-days', 'visibility', isPicker(m) ? 'visible' : 'none');
   if (!m) { S.token++; C.relayout(); return; }
@@ -392,7 +400,7 @@ async function refresh() {
   const token = ++S.token, m = S.mode;
   load('weather').then((d) => { if (token === S.token) showWarnings(d); }, () => { if (token === S.token) showWarnings({ warnings: null }); });
   try {
-    const data = m === 'radar' ? await loadRadar() : m === 'days' ? await loadDays() : m === 'star' ? await loadStar() : SUN[m] ? await loadSun(m) : await load(m === 'rain' ? 'rain' : 'weather');
+    const data = m === 'radar' ? await loadRadar() : m === 'days' ? await loadDays() : m === 'star' ? await loadStar() : m === 'sea' ? await loadSea() : SUN[m] ? await loadSun(m) : await load(m === 'rain' ? 'rain' : 'weather');
     if (token !== S.token) return;
     if (m === 'radar') showRadar(data);
     else if (isPicker(m)) SHOW[m](data);
@@ -415,6 +423,7 @@ async function refresh() {
 
 // 點測站：完整讀數。回傳 true 表示已處理這次點擊
 export function mapClick(box) {
+  if (S.mode === 'sea') return seaClick(box);
   if (isPicker(S.mode)) return daysClick(box);
   if (!S.mode || S.mode === 'radar' || !map.getLayer('wx-dot')) return false;
   const f = map.queryRenderedFeatures(box, { layers: ['wx-label', 'wx-wind', 'wx-dot'] })[0];
@@ -570,6 +579,8 @@ function bindDays() {
   $('wxPick').addEventListener('click', (e) => {
     const b = e.target.closest('button');
     if (!b) return;
+    if (b.dataset.sea) { openSea(+b.dataset.sea, true); return; }
+    S.popup?.remove();
     C.selectSpot(b.dataset.spot);
     if (!$('wxPick').offsetHeight) $('cardClose').focus({ preventScroll: true }); // 名單讓給卡片，鍵盤焦點跟過去
   });
@@ -578,10 +589,12 @@ function bindDays() {
     const b = e.target.closest('button');
     if (!b || !S.data) return;
     if (S.mode === 'days') S.day = +b.dataset.day; else S.sun[S.mode] = +b.dataset.day;
+    const open = S.mode === 'sea' && S.popup?.isOpen() ? S.popup.sea : undefined;
     S.popup?.remove();
     SHOW[S.mode](S.data);
     $('wxText').innerHTML = describe(S.mode, S.data);
     $('wxDays').querySelector('[aria-pressed=true]').focus();
+    if (open !== undefined) openSea(open); // 比較不同天時，同一處的彈窗跟著換日
     redrawCard();
   });
 }
@@ -636,9 +649,10 @@ const SUN = {
 };
 // 介紹卡：下一次日出或日落那個時段的預報。百岳卡片已有日出時刻與日照窗，只寫天氣；導覽點另寫時刻，有山稜時加寫見到太陽（或太陽隱入山後）的時刻。
 // 寫日期不寫「明天」，卡片開著過了午夜也不會錯。日出圖或日落圖開著時寫圖上選的那天
-export const CARD = { dawn: 'cardDawn', dusk: 'cardDusk', star: 'cardStar' };
+export const CARD = { dawn: 'cardDawn', dusk: 'cardDusk', star: 'cardStar', sea: 'cardSea' };
 export async function cardSunTime(side, lon, lat, elev, place = {}) {
   if (side === 'star') return cardStar(lon, lat, elev, place);
+  if (side === 'sea') return cardSea(lon, lat, elev, place);
   S.card = [lon, lat, elev, place];
   const K = SUN[side], h = Math.max(0, elev), on = S.mode === side && S.sun[side], now = new Date(Math.max(Date.now(), on ? (on * DAY_S - TPE) * 1000 : 0)), sea = K.next(lat, lon, h, now);
   const lost = (err) => { console.warn('[weather]', err); }; // 讀不到為 undefined，附近沒有預報點為 null
@@ -714,7 +728,7 @@ function pickDays(mode, spots) {
 function drawPick(sorted, hue, row) {
   const html = REGIONS.map(([name, counties]) => {
     const list = sorted.filter((x) => counties.includes(x.p.town.slice(0, 3)));
-    return list.length ? `<div><b>${name}</b><span>${list.map((x) => { const r = row(x); return `<button type="button" data-spot="${x.p.id}" aria-label="${C.esc(x.p.name)}，${C.esc(r.words)}">${r.icon}${C.esc(x.p.name)} <i>${r.tag ? `<small>${r.tag}</small>` : ''}<b>${r.time}</b></i></button>`; }).join('')}</span></div>` : '';
+    return list.length ? `<div><b>${name}</b><span>${list.map((x) => { const r = row(x); return `<button type="button" ${x.p.id ? `data-spot="${x.p.id}"` : `data-sea="${x.p.i}"`} aria-label="${C.esc(x.p.name)}，${C.esc(r.words)}">${r.icon}${C.esc(x.p.name)} <i>${r.tag ? `<small>${r.tag}</small>` : ''}<b>${r.time}</b></i></button>`; }).join('')}</span></div>` : '';
   }).join('');
   if (S.pick !== html) $('wxPickList').innerHTML = S.pick = html; // 定時更新而內容沒變時不重畫，捲動位置與焦點留著
   $('wxPick').style.setProperty('--sun', hue);
@@ -749,7 +763,7 @@ const STAR_HUE = '#b9c8ff';
 
 let glowJob = null;
 const loadGlow = () => glowJob ||= (async () => {
-  const r = await fetch('./sky.png?v=2.32.0', { signal: AbortSignal.timeout(12000) });
+  const r = await fetch('./sky.png?v=2.33.0', { signal: AbortSignal.timeout(12000) });
   if (!r.ok) throw Error(`sky.png ${r.status}`);
   const img = await createImageBitmap(await r.blob(), { colorSpaceConversion: 'none' }), { width: w, height: h } = img;
   const cv = Object.assign(document.createElement('canvas'), { width: w, height: h }), g = cv.getContext('2d', { willReadFrequently: true });
@@ -912,6 +926,161 @@ async function cardStar(lon, lat, elev, place) {
   if (!m) return when;
   const { f } = m, one = m.segs.length === 1;
   return `${when}<span>${m.segs.map((s) => `${icon(clear(s.text) ? 'star' : skyKind(s.text))}${one ? '' : `${spanText([s.from, s.to])} `}${C.esc(s.text)}`).join(' ')} <b>${range(f.lo, f.hi)}</b> · 降雨 ${rainText(f.pop)}${f.bf === null ? '' : ` · 風 ${f.bf} 級`}</span>`;
+}
+
+// ---------------------------------------------------------------- 海況圖：選一天，看海邊哪裡浪小、幾點乾潮
+// 浪高是署方海水浴場、衝浪、潛水、海釣與漁港的逐 3 小時模式預報（約三天），潮汐是同一批地點與沿海鄉鎮的乾滿潮預報。
+// 週期 8 秒以上且浪高 1.5 公尺以上寫成長浪，同署方長浪監測的警戒條件
+const HEIGHT = 1, PERIOD = 2, COMING = 3, ID = 4; // 波浪時段的欄位；ID 是地點列的署方編號
+const CM = 1, HIGH_TIDE = 2, TIDE_SIZE = 3; // 乾滿潮的欄位
+const MODERATE = 1.5, SEA_HUE = '#8fdcff';
+const SEA_KIND = { A: '海水浴場', O: '衝浪點', N: '潛點', B: '海釣點', I: '漁港' }; // 署方編號的第一個字母；同名又相距不到 3 km 的併成一處
+// 看得到海、踩得到水或在海上的導覽點，介紹卡會寫海況
+const COAST = new Set(['kl_island', 'gaomei_wind', 'dadu_estuary', 'qigu_oyster', 'qigu_blackfaced_spoonbill', 'taijiang_wetland', 'donggang_cage', 'liuqiu_canyon', 'eluanbi_light', 'kenting_southern_cross',
+  'lanyu_green', 'hoover_wreck', 'baxiandong_caves', 'suhua_qingshui', 'guishan_milky', 'kueishan_vent', 'penghu_basalt', 'penghu_cage', 'jiangjun_wreck', 'matsu_blue_tears']);
+const waveWord = (h) => (h < 0.6 ? '' : h < MODERATE ? '小浪' : h < 2.5 ? '中浪' : h <= 6 ? '大浪' : '巨浪');
+const between = (lo, hi, d = 1) => (num(lo, d) === num(hi, d) ? num(hi, d) : `${num(lo, d)}–${num(hi, d)}`);
+const seaName = (name) => name.replace(/^(海水浴場|衝浪|潛點|海釣|漁港)/, '').replace('防坡堤', '防波堤'); // 署方檔案的筆誤
+
+function nearestRow(rows, lon, lat, max) {
+  let best = null;
+  for (const row of rows) { const d = C.distanceKm([lon, lat], [row[LON], row[LAT]]); if (d <= max && !(best?.d <= d)) best = { row, d }; }
+  return best;
+}
+// 導覽點取 12 km 內最近的潮汐點與波浪點
+const seaRows = (waves) => waves.rows.filter((r) => SEA_KIND[r[ID][0]]);
+function coastPoint(lon, lat, tides, waves) {
+  const t = tides && nearestRow(tides.rows, lon, lat, 12), w = waves && nearestRow(seaRows(waves), lon, lat, 12);
+  const from = (x) => `${seaName(x.row[NAME])}（${x.d.toFixed(1)} km）`;
+  return { tide: t?.row[3], wave: w?.row[3], from: [t && `潮汐取${from(t)}`, w && `浪高取${from(w)}`].filter(Boolean).join('、') };
+}
+
+async function loadSea() {
+  const missing = [], tideJob = load('tides').catch((err) => { console.warn('[weather]', err); missing.push('潮汐'); return null; });
+  const waves = await load('waves').catch((cause) => { throw Object.assign(Error('波浪預報沒有回應', { cause }), { what: '浪高預報' }); });
+  const tides = await tideJob, byId = new Map(tides?.rows.map((r) => [r[ID], r])), towns = (tides?.rows || []).filter((r) => !SEA_KIND[r[ID][0]]);
+  const places = towns.length ? towns : C.SPOTS.map((s) => [s.town, s.lon, s.lat]), townOf = (lon, lat) => nearestRow(places, lon, lat, Infinity).row[NAME];
+  const points = C.SPOTS.filter((s) => COAST.has(s.id)).map((s) => ({ id: s.id, name: s.short, lon: s.lon, lat: s.lat, town: s.town, rank: C.FEATURED.has(s.id) ? 0 : 1, ...coastPoint(s.lon, s.lat, tides, waves) }));
+  const seen = [];
+  Object.entries(SEA_KIND).forEach(([letter, kind], k) => {
+    for (const w of waves.rows) {
+      if (w[ID][0] !== letter) continue;
+      const t = byId.get(w[ID]), [title, lon, lat] = t || w, name = seaName(title), same = seen.find((p) => p.base === name && C.distanceKm([p.lon, p.lat], [lon, lat]) < 3);
+      if (same) { same.kinds.push(kind); continue; }
+      seen.push({ base: name, name: letter === 'I' && !name.endsWith('漁港') ? `${name}漁港` : name, kinds: [kind], lon, lat, town: townOf(lon, lat), rank: k + 1, tide: t?.[3], wave: w[3] });
+    }
+  });
+  // 附近 6 km 沒有上面這些地點的沿海鄉鎮（蘭嶼、東引等）只有潮汐
+  const far = towns.filter((t) => !seen.some((p) => C.distanceKm([p.lon, p.lat], [t[LON], t[LAT]]) < 6)).map((t) => ({ name: t[NAME].slice(3), kinds: ['沿海鄉鎮'], lon: t[LON], lat: t[LAT], town: t[NAME], rank: 6, tide: t[3] }));
+  return { points: [...points, ...seen, ...far].map((p, i) => Object.assign(p, { i })), missing, issued: waves.issued, alerts: waves.alerts, seen: waves.seen };
+}
+
+// 一處一天：白天（6 到 18 時）還沒過的浪高，與當天的乾滿潮
+const daylight = (sec, day) => sec >= day * DAY_S - TPE + 21600 && sec <= day * DAY_S - TPE + 64800;
+function seaDay(p, day) {
+  const now = Date.now() / 1000, waves = (p.wave || []).filter((s) => daylight(s[0], day) && s[0] > now - 5400), hs = waves.map((s) => s[HEIGHT]);
+  const tides = (p.tide || []).filter((e) => dayOf(e[0]) === day), cm = tides.map((e) => e[CM]);
+  return { waves, lo: Math.min(...hs), hi: hs.length ? Math.max(...hs) : null, top: waves.find((s) => s[HEIGHT] === Math.max(...hs)), swell: waves.some((s) => s[HEIGHT] >= MODERATE && s[PERIOD] >= 8),
+    tides, span: tides.length > 1 ? (Math.max(...cm) - Math.min(...cm)) / 100 : null, low: tides.find((e) => !e[HIGH_TIDE] && daylight(e[0], day) && e[0] > now) };
+}
+// 波浪預報涵蓋到下午三點的日子才列
+const seaDays = (points) => [0, 1, 2, 3].map((k) => dayOf(Date.now() / 1000) + k).filter((d) => points.some((p) => p.wave?.at(-1)[0] >= d * DAY_S - TPE + 54000 && seaDay(p, d).waves.length));
+const onShore = (p) => p.wave && (p.id || p.kinds.some((k) => ['海水浴場', '衝浪點', '潛點'].includes(k))); // 名單與處數：導覽點、海水浴場、衝浪點與潛點
+const waveDot = (h) => `<svg class="wx-dot" viewBox="0 0 10 10" aria-hidden="true"><circle cx="5" cy="5" r="4.5" fill="${rampColor(WAVE_RAMP, h)}"/></svg>`;
+
+function showSea(data) {
+  const days = seaDays(data.points), list = data.points.filter(onShore);
+  if (!days.length) throw Object.assign(Error('波浪預報已過期'), { what: '浪高預報' });
+  if (!days.includes(S.sun.sea)) S.sun.sea = days[0];
+  const on = S.sun.sea;
+  dayButtons(data, days, on, list.length, (d) => list.filter((p) => seaDay(p, d).hi < MODERATE).length, '白天浪高不到 1.5 公尺');
+  $('wxDays').setAttribute('aria-label', '選一天看海況；數字是白天浪高不到 1.5 公尺的海邊地點');
+  drawPick(list.map((p) => ({ p, m: seaDay(p, on) })).sort((a, b) => a.m.hi - b.m.hi), SEA_HUE,
+    ({ m }) => ({ icon: waveDot(m.hi), tag: m.low && `乾潮 ${hm(m.low[0])}`, time: `${num(m.hi)} m`, words: `白天浪高最大 ${num(m.hi)} 公尺${m.low ? `，乾潮 ${hm(m.low[0])}` : ''}` }));
+  map.getSource('wx').setData({ type: 'FeatureCollection', features: data.points.flatMap((p) => {
+    const m = seaDay(p, on), low = m.low ? `乾潮 ${hm(m.low[0])}` : '', head = m.top && TOWARD[m.top[COMING]];
+    if (m.hi === null && !m.tides.length) return [];
+    const look = m.hi === null ? { c: '#a9bccb', r: 4.6, s: '' } : { c: rampColor(WAVE_RAMP, m.hi), s: num(m.hi), ...(head === undefined ? { r: 5 } : { rot: head, r: 0.5 + Math.min(m.hi, 4) / 6 }) };
+    return [{ type: 'Feature', properties: { i: p.i, k: p.rank, ...look, l: `${p.name}\n${[m.hi === null ? '' : `${num(m.hi)} m`, low].filter(Boolean).join(' · ')}` }, geometry: { type: 'Point', coordinates: [p.lon, p.lat] } }];
+  }) });
+}
+// 來向換成箭頭方向：浪往哪裡走
+const TOWARD = Object.fromEntries(['北', '北北東', '東北', '東北東', '東', '東南東', '東南', '南南東', '南', '南南西', '西南', '西南西', '西', '西北西', '西北', '北北西'].map((w, i) => [w, (i * 22.5 + 180) % 360]));
+
+const kindNote = (p) => (p.id || p.kinds[0] === '漁港' ? '' : `（${p.kinds[0]}）`);
+function describeSea(data) {
+  const on = S.sun.sea, { week, date } = dayName(on), all = data.points.map((p) => ({ p, m: seaDay(p, on) })), list = all.filter((x) => onShore(x.p));
+  const calm = list.filter((x) => x.m.hi < MODERATE).length, big = all.filter((x) => x.m.hi !== null).reduce((a, b) => (b.m.hi > a.m.hi ? b : a)), tide = all.reduce((a, b) => (b.m.span > (a?.m.span ?? 0) ? b : a), null), swell = all.filter((x) => x.m.swell).length;
+  return items(`<b>${date} ${week}</b> 白天浪高不到 1.5 m 的海邊地點 <b>${calm}</b> 處，共 ${list.length} 處`, `浪最大 <b>${num(big.m.hi)} m</b> ${C.esc(big.p.name)}${kindNote(big.p)}`, swell && `<em>有長浪 ${swell} 處</em>`,
+    tide && `潮差最大 <b>${num(tide.m.span)} m</b> ${C.esc(tide.p.name)}`, '箭頭是浪前進的方向', `${hm(data.issued)} 發布`,
+    data.alerts?.length && `<em>長浪監測（${hm(data.seen)} 前）：${data.alerts.map(([name, state, h]) => `${C.esc(name)} ${C.esc(state)}${h === null ? '' : ` ${num(h)} m`}`).join('、')}</em>`,
+    data.alerts === null && '長浪監測暫時讀不到', data.missing.length && `${data.missing.join('、')}暫時讀不到`);
+}
+
+// 一天的潮位曲線：乾滿潮之間以餘弦內插；淺色帶是白天（6 到 18 時）。下方是逐 3 小時的浪高
+export function tideAt(list, sec) {
+  const i = list.findIndex((e, k) => e[0] <= sec && list[k + 1]?.[0] > sec);
+  if (i < 0) return null;
+  const [a, b] = [list[i], list[i + 1]];
+  return { cm: (a[CM] + b[CM]) / 2 + ((a[CM] - b[CM]) / 2) * Math.cos((Math.PI * (sec - a[0])) / (b[0] - a[0])), rising: b[CM] > a[CM] };
+}
+function seaChart(p, day) {
+  const start = day * DAY_S - TPE, L = 34, W = 290, x = (sec) => +(L + ((sec - start) / DAY_S) * W).toFixed(1), { tides } = seaDay(p, day), now = Date.now() / 1000;
+  const waves = (p.wave || []).filter((s) => dayOf(s[0]) === day), at = (y, title, cells) => `<text class="t" x="0" y="${y}">${title}</text>${cells.join('')}`;
+  const cm = tides.map((e) => e[CM]), mid = (Math.max(...cm) + Math.min(...cm)) / 2, half = Math.max(50, (Math.max(...cm) - Math.min(...cm)) / 2), y = (v) => +(38 - ((v - mid) / half) * 20).toFixed(1); // 潮差小的地方曲線畫得平
+  const curve = tides.length ? [...Array(97)].flatMap((_, i) => { const v = tideAt(p.tide, start + i * 900); return v ? [`${x(start + i * 900)} ${y(v.cm)}`] : []; }) : [];
+  const live = dayOf(now) === day && tides.length && tideAt(p.tide, now);
+  const label = (e) => { const px = x(e[0]), side = px < L + 30 ? 'start' : px > L + W - 30 ? 'end' : 'middle'; return `<circle cx="${px}" cy="${y(e[CM])}" r="3.5"/><text class="v" text-anchor="${side}" x="${side === 'middle' ? px : side === 'start' ? Math.max(L, px - 4) : Math.min(L + W, px + 4)}" y="${y(e[CM]) + (e[HIGH_TIDE] ? -8 : 16)}">${hm(e[0])} <tspan>${e[CM] > 0 ? '+' : ''}${num(e[CM] / 100)}</tspan></text>`; };
+  const words = [tides.length && `潮位：${tides.map((e) => `${hm(e[0])} ${e[HIGH_TIDE] ? '滿潮' : '乾潮'} ${num(e[CM] / 100)} 公尺`).join('、')}`, waves.length && `浪高：${waves.map((s) => `${+hm(s[0]).slice(0, 2)} 時 ${num(s[HEIGHT])} 公尺`).join('、')}`].filter(Boolean).join('；');
+  const top = curve.length ? 0 : 74;
+  return `<svg class="sea-chart" viewBox="0 ${top} 326 ${(waves.length ? 108 : 92) - top}" role="img" aria-label="${words}">`
+    + (curve.length ? `<rect class="day" x="${x(start + 21600)}" y="4" width="${W / 2}" height="72" rx="3"/><path class="fill" d="M${curve[0].split(' ')[0]} 76L${curve.join('L')}L${curve.at(-1).split(' ')[0]} 76Z"/><path class="line" d="M${curve.join('L')}"/>${live ? `<path class="now" d="M${x(now)} 4V76"/>` : ''}${tides.map(label).join('')}` : '')
+    + at(88, '時', [0, 3, 6, 9, 12, 15, 18, 21].map((h) => `<text class="t" text-anchor="middle" x="${x(start + h * 3600) + (h ? 0 : 4)}" y="88">${h}</text>`))
+    + (waves.length ? at(103, '浪 m', waves.map((s) => `<text text-anchor="middle" x="${x(s[0]) + (s[0] === start ? 4 : 0)}" y="103">${num(s[HEIGHT])}</text>`)) : '') + '</svg>';
+}
+function seaBlock(p, day, chart) {
+  const m = seaDay(p, day), { week, date } = dayName(day), at = (k) => m.tides.filter((e) => e[HIGH_TIDE] === k).map((e) => `<b>${hm(e[0])}</b>`).join('、'), ts = m.waves.map((s) => s[PERIOD]).filter((v) => v !== null);
+  const low = at(0), high = at(1), live = dayOf(Date.now() / 1000) === day && p.tide && tideAt(p.tide, Date.now() / 1000), size = ['小', '中', '大'][m.tides[0]?.[TIDE_SIZE]];
+  return `${date} ${week}${low && ` 乾潮 ${low}`}${high && `${low ? '，' : ' '}滿潮 ${high}`}${m.span === null ? '' : `，潮差 ${num(m.span)} m${size ? `（${size}潮）` : ''}`}${live ? `，現在${live.rising ? '漲潮' : '退潮'}中` : ''}`
+    + (m.hi === null ? '' : `<span>${waveDot(m.hi)}白天浪高 <b>${between(m.lo, m.hi)} m</b>${waveWord(m.hi) && `（${waveWord(m.hi)}）`} · ${C.esc(m.top[COMING])}來浪${ts.length ? ` · 週期 ${between(Math.min(...ts), Math.max(...ts), 0)} 秒` : ''}</span>`)
+    + (m.swell ? '<em>有長浪：浪高 1.5 m 以上、週期 8 秒以上，岸邊可能突然捲上大浪</em>' : '')
+    + (chart ? seaChart(p, day) : '');
+}
+const SEA_NOTE = '署方模式預報，下水前看現場警示';
+
+// 介紹卡的海況：海邊的導覽點才寫；海況圖開著時附潮位曲線
+async function cardSea(lon, lat, elev, place) {
+  S.card = [lon, lat, elev, place];
+  if (!C.SPOTS.some((s) => s.lon === lon && s.lat === lat && COAST.has(s.id))) return null;
+  const lost = (err) => { console.warn('[weather]', err); return null; }, [tides, waves] = await Promise.all([load('tides').catch(lost), load('waves').catch(lost)]);
+  if (!tides && !waves) return '<small>海況暫時讀不到</small>';
+  const p = coastPoint(lon, lat, tides, waves), now = Date.now() / 1000, on = S.mode === 'sea' && S.sun.sea, today = dayOf(now);
+  const day = on || (daylight(now, today) || now < today * DAY_S - TPE + 21600 ? today : today + 1); // 傍晚六點後寫明天
+  return `${seaBlock(p, day, !!on)}<small>${C.esc(p.from)}${tides && waves ? '' : `；${tides ? '浪高' : '潮汐'}暫時讀不到`} · ${SEA_NOTE}</small>`;
+}
+
+function openSea(i, go) {
+  const p = S.points[i], phone = C.isMobile(), zoom = Math.max(map.getZoom(), go ? 9.6 : 0);
+  let width = 344;
+  S.popup?.remove();
+  if (phone) {
+    // 手機收起名單，把地點移到說明列正下方，彈窗才不會被下方抽屜遮住
+    $('wxPick').open = false;
+    const padding = C.viewPadding(), y = $('wx').getBoundingClientRect().bottom + 24;
+    map.easeTo({ center: [p.lon, p.lat], zoom, padding, offset: [0, y - (padding.top + innerHeight - padding.bottom) / 2], duration: 500 });
+    width = Math.min(324, innerWidth - padding.right - 8);
+  } else if (go) map.easeTo({ center: [p.lon, p.lat], zoom, duration: 700 });
+  const below = phone || go || map.project([p.lon, p.lat]).y < $('wx').getBoundingClientRect().bottom + 280;
+  S.popup = new C.maplibregl.Popup({ closeButton: false, offset: 12, maxWidth: `${width}px`, ...(below && { anchor: 'top' }) }).setLngLat([p.lon, p.lat])
+    .setHTML(`<b>${C.esc(p.name)}</b> · ${p.kinds.join('、')}<div class="sea-pop">${seaBlock(p, S.sun.sea, true)}</div>中央氣象署 ${hm(S.data.issued)} 發布 · ${SEA_NOTE}`).addTo(map);
+  S.popup.sea = i;
+}
+function seaClick(box) {
+  const f = map.getLayer('wx-dot') && map.queryRenderedFeatures(box, { layers: ['wx-label', 'wx-wind', 'wx-dot'] })[0];
+  if (!f) return false;
+  const p = S.points[f.properties.i];
+  if (p.id) { S.popup?.remove(); C.selectSpot(p.id); } else openSea(p.i);
+  return true;
 }
 
 // ---------------------------------------------------------------- 行程沿途天氣
