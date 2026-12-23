@@ -1,6 +1,7 @@
 // 2.25.0：此刻天氣（氣溫、雷達、雨量、風圖層與介紹卡現況）；2.26.0：一週預報與行程沿途天氣；2.27.0：預報圖、開場與手機抽屜；2.28.0：氣溫場；2.29.0：日出時段；2.30.0：日出圖；2.31.0：日落圖；2.32.0：觀星圖；2.33.0：海況圖；2.34.0：這天去哪；2.35.0：從哪裡出發；2.36.0：行程從出發地算起；2.37.0：趕日出日落幾點出發。氣象資料全部用固定樣本，不依賴當天天氣與網路
 // 由 scripts/qa-taiwan-3d.mjs 執行；BASE 為子站網址，OUT 為截圖目錄，ok(name, pass, detail) 記錄結果
 import { countyWarnings, forecastPoints, stationRain, stationWeather, swellAlerts, tidePoints, wavePoints } from '../路況服務.mjs';
+import { GATES } from '../../taiwan-3d-map/車程.js';
 
 let BASE, OUT, ok;
 const waitFor = (page, fn, arg, ms = 90000) => page.waitForFunction(fn, arg, { timeout: ms, polling: 200 });
@@ -877,6 +878,22 @@ export default async function run(browser, opts) {
     const before = hits.table.length, hill = await run('#driveRoute'), via = hits.route.at(-1);
     ok('27 山路放慢後另一個山腳比較快：改走埔里，各段仍以站點計；台 8 線註明放行，國道 8 號不算山路', hits.table.length === before + 1 && via.length === 5 && via[0].join() === KH.join() && via[1].join() === '120.9645,23.9664' && via[3].join() === via[1].join() && hill.legs.length === 2 && hill.total === '240.0 公里 · 約 6 小時 0 分，含回程' && /比路網多算 2 小時 0 分/.test(hill.msg) && /台 8 線.*放行時段/.test(hill.msg), JSON.stringify([via, hill]));
 
+    // 北橫大曼一天只開三次：樣本第一次查到的路會經過，改從三星繞，就算比較久也要改；繞不開時留在原路並提醒
+    const north = (a, b) => ({ distance: 98000, duration: 5400, steps: [{ name: '復興路九段', ref: '7', distance: 98000, duration: 5400, geometry: { coordinates: [a, [121.4064, 24.6737], b] } }] });
+    net.leg = (a, b, n) => (n === 3 ? north(a, b) : { duration: 4500, steps: [{ name: '國道5號', ref: '5', distance: 60000, duration: 4500, geometry: { coordinates: [a, b] } }] });
+    await page.evaluate(() => { location.hash = '#trip=taipingshan_leo_gateway'; });
+    await waitFor(page, () => /太平山/.test(document.getElementById('tripStops').innerText));
+    await page.evaluate(() => { document.getElementById('drive').open = true; });
+    await from('桃園車站');
+    const north1 = await run('#driveRoute'), detour = hits.route.at(-1), gateText = () => page.evaluate(() => (document.getElementById('tripGate').hidden ? '' : document.getElementById('tripGate').innerText));
+    ok('27 會經過北橫大曼：改從三星繞，比較久也改', detour.length === 5 && [1, 3].every((i) => detour[i].join() === '121.652,24.668') && north1.legs.length === 2 && north1.total === '240.0 公里 · 約 5 小時 0 分，含回程' && !/大曼/.test(await gateText()), JSON.stringify([detour, north1]));
+    net.leg = north;
+    await from('板橋車站');
+    const stuck = await run('#driveRoute');
+    await waitFor(page, () => /大曼/.test(document.getElementById('tripGate').innerText));
+    ok('27 繞不開北橫大曼：留在原路，寫出管制與替代道路', stuck.total === '120.0 公里 · 約 3 小時 0 分，含回程' && /一天只開 08:00、12:00、17:30/.test(await gateText()) && /國道 5 號/.test(await gateText()), JSON.stringify([stuck, await gateText()]));
+    net.leg = null;
+
     // 讀不到時說明並可重試；換出發地後以新的為準
     net.route = false;
     await from('嘉義車站');
@@ -988,10 +1005,20 @@ export default async function run(browser, opts) {
     net.leg = () => ({ duration: 14400, steps: [step('國道8號', '8', 3600, [121.4]), step('', '8', 7200, [121.3, 121.4, 121.5, 121.62]), step('', '9', 3600, [121.5])] });
     await page.selectOption('#tripFrom', '花蓮車站');
     await run();
-    const gate = async (t) => { await page.fill('#tripDepart', `${tomorrow}T${t}`); await waitFor(page, (v) => document.querySelector('#tripSky time')?.innerText === v, t); return (await look()).gate; };
-    const [day, edge, night] = [await gate('07:00'), await gate('16:00'), await gate('17:00')];
-    ok('28 晚上開到台 8 線：寫出封閉時段與經過的時間，白天不提醒', day === '' && /^台 8 線大禹嶺到太魯閣每晚 18:30 到隔天 06:30 封閉/.test(night) && /18:30–19:30/.test(night) && /23:30–00:30/.test(night) && /過不去/.test(night), JSON.stringify([day, night]));
-    ok('28 趕在封閉前開完的那一段不列', !/17:30/.test(edge) && /22:30–23:30/.test(edge), edge);
+    // 挑白天照常放行的日子（連假白天不管制）
+    const calm = [2, 3, 4, 5, 6].map((d) => tpe(Date.now() + d * 864e5).slice(0, 10)).find((d) => !GATES[8].free.includes(d));
+    const gate = async (t, date = calm) => { await page.fill('#tripDepart', `${date}T${t}`); await waitFor(page, (v) => document.querySelector('#tripSky time')?.innerText === v, t); return (await look()).gate; };
+    const [day, edge, night] = [await gate('07:00'), await gate('14:00'), await gate('17:00')];
+    ok('28 晚上開到台 8 線：寫出封閉時段與經過的時間', /^台 8 線大禹嶺到太魯閣每晚 18:30 到隔天 06:30 封閉/.test(night) && /18:30–19:30/.test(night) && /23:30–00:30/.test(night) && /過不去/.test(night), night);
+    ok('28 趕在封閉前開完的那一段不列', !/15:30–16:30/.test(edge) && /20:30–21:30/.test(edge), edge);
+    // 往東：09:00 到天祥，要等 10:00 那一次；第二段 14:00 到天祥，等 15:00
+    ok('28 白天走台 8 線：不寫封閉，寫出放行時刻與要等到幾點', !/封閉/.test(day) && /06:30–08:00、10:00–10:05、12:00–13:00、15:00–15:05、17:00–18:00 放行/.test(day) && /09:00 到天祥，要等到 10:00/.test(day) && /14:00 到天祥，要等到 15:00/.test(day), day);
+    const west = () => ({ duration: 14400, steps: [step('', '9', 3600, [121.7]), step('', '8', 7200, [121.62, 121.59, 121.5, 121.4]), step('', '14', 3600, [121.1])] });
+    net.leg = west;
+    await page.check('#tripReturn');
+    await run();
+    const [soon, tooLate] = [await gate('11:00'), await gate('14:00')];
+    ok('28 往西：在太魯閣口等放行，15:00 之後才到的算過不去', /12:30 到太魯閣口/.test(soon) && /最晚 15:00 過太魯閣口/.test(tooLate) && /15:30–17:00/.test(tooLate), JSON.stringify([soon, tooLate]));
     ok('28 無 JS 錯誤', errors.length === 0, errors.slice(0, 3).join(' | '));
     await ctx.close();
 

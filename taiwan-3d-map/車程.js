@@ -53,46 +53,74 @@ export function slowRoads(route) {
   return route;
 }
 
-// 晚上封閉的山路，2026-12-23 查證。open 是開放的鐘點，in 是封閉路段的範圍
-// 台 8 線關原到太魯閣口每晚 18:30 到隔天 06:30（公路局 12 月公告）；台 14 甲線翠峰到大禹嶺只在結冰或積雪時封閉，南投縣公告 17:00 到隔天 07:00，12 月 20、21 日兩晚封到 08:00
+// 定時開放的山路，2026-12-23 查證。in 是那一段的範圍，open 是開放的鐘點，沒有寫的一律不走
+// 台 7 線大曼（49.8K）11 月 9 日起一天只開三次，下雨或邊坡不穩就不開。台 14 甲線翠峰到大禹嶺只在結冰或積雪時封閉，南投縣公告 17:00 到隔天 07:00，12 月 20、21 日兩晚封到 08:00
+// 台 8 線關原到太魯閣口每晚 18:30 到隔天 06:30 封閉；release 是天祥到太魯閣口白天放行的時段，free 是白天不管制的日子（公路局 12 月公告，每月下旬公布下個月的）
 export const GATES = {
-  8: { open: [6.5, 18.5], in: ([x]) => x > 121.35 && x < 121.6, text: '台 8 線大禹嶺到太魯閣每晚 18:30 到隔天 06:30 封閉', then: '過不去，請改時間' },
+  7: { in: ([x, y]) => Math.hypot(x - 121.4065, y - 24.6736) < 0.01, text: '台 7 線（北橫）大曼路段一天只開 08:00、12:00、17:30 各半小時，下雨就不開', then: '請改走國道 5 號或台 9 線' },
+  8: { open: [6.5, 18.5], in: ([x]) => x > 121.35 && x < 121.6, release: [[6.5, 8], [10, 10 + 1 / 12], [12, 13], [15, 15 + 1 / 12], [17, 18]], free: ['2026-12-25', '2026-12-26', '2026-12-27'],
+    text: '台 8 線大禹嶺到太魯閣每晚 18:30 到隔天 06:30 封閉，往西最晚 15:00 過太魯閣口，往東最晚 17:00 到天祥', then: '過不去，請改時間' },
   '14甲': { open: [8, 17], in: ([x]) => x > 121.2, months: [12, 1, 2, 3], text: '台 14 甲線翠峰到大禹嶺結冰時，17:00 到隔天早上封閉', then: '出發前先查路況' },
 };
-// 一段路會經過哪些，各是出發後第幾秒開進去、開出來
+const TIANXIANG = 121.494; // 天祥的經度
+// 一段路會經過哪些：a、b 是出發後第幾秒開進去、開出來。台 8 線往東在天祥、往西在太魯閣口（at）等放行，c 是開到那裡的秒數，by 是最晚的鐘點
 export function gates({ steps = [], duration }) {
-  const total = steps.reduce((n, s) => n + s.duration, 0) || 1, found = {};
+  const total = steps.reduce((n, s) => n + s.duration, 0) || 1, met = {};
   let t = 0;
   for (const s of steps) {
-    const key = !/國道|高速公路/.test(s.name) && (s.ref || '').split(/;\s*/).find((k) => GATES[k]), at = key ? (s.geometry?.coordinates || []).map(GATES[key].in) : [];
-    if (at.includes(true)) (found[key] ||= [t + s.duration * at.indexOf(true) / at.length])[1] = t + s.duration * (at.lastIndexOf(true) + 1) / at.length;
+    const key = !/國道|高速公路/.test(s.name) && (s.ref || '').split(/;\s*/).find((k) => GATES[k]), line = key ? s.geometry?.coordinates || [] : [];
+    line.forEach((p, i) => { if (GATES[key].in(p)) (met[key] ||= []).push([p[0], ...[i, i + 1].map((n) => (t + s.duration * n / line.length) * duration / total)]); });
     t += s.duration;
   }
-  return Object.entries(found).map(([key, span]) => [key, ...span.map((v) => v * duration / total)]);
+  return Object.entries(met).map(([key, path]) => {
+    const [from, a] = path[0], [to, , b] = path.at(-1), gate = { key, a, b };
+    if (key !== '8') return gate;
+    const mid = path.find(([x]) => (x - TIANXIANG) * (from - TIANXIANG) <= 0)?.[1]; // 開到天祥
+    if (from < to) return mid === undefined ? gate : { ...gate, c: mid, by: 17, at: '天祥' };
+    if (from > 121.58) return { ...gate, c: a, by: mid === undefined ? 18 : 15, at: '太魯閣口' };
+    return { ...gate, c: mid, by: 16.5 }; // 從峽谷裡往西，16:30 後不能再進天祥以西
+  });
 }
+const TPE = 28800, hourAt = (t) => ((t + TPE) % 86400) / 3600;
+const free = (key, t) => GATES[key].free?.includes(new Date((t + TPE) * 1000).toISOString().slice(0, 10));
+// t 出發時，會在沒開的時候開到的那幾段
+export const shut = (list, t) => list.filter(({ key, a, b, c, by }) => {
+  const { open } = GATES[key], h = hourAt(t + a);
+  return !open || h < open[0] || h + (b - a) / 3600 > open[1] || hourAt(t + c) > by && !free(key, t);
+});
+// 開到管制口要等到幾點才放行，回傳 { at, t, until }；不必等時 until 是 0
+export function release({ key, c, at }, t) {
+  const h = hourAt(t + c), next = at && !free(key, t) && GATES[key].release.find(([, to]) => h <= to);
+  return next && { at, t: t + c, until: h < next[0] ? Math.round(t + c + (next[0] - h) * 3600) : 0 };
+}
+export const barred = (leg) => gates(leg).some(({ key }) => !GATES[key].open);
 
 // 只有車程表、不知道走哪條路時：上山用「到山腳的估算＋公布的車程」，人已經在山上時取估算的兩倍；翻過武嶺的拆成上山、下山兩段，
-// 再和繞東澳（蘇花）、金崙（南迴）比，取快的。前七個（ROWS）還要查從那裡出發的車程，順序不能動
-export const MARKS = [['武嶺', 121.275, 24.137], ['埔里', 120.9645, 23.9664], ['太魯閣', 121.6215, 24.1585], ['棲蘭', 121.5129, 24.597], ['東澳', 121.835812, 24.495606], ['金崙', 120.969288, 22.536757], ['石棹', 120.6975, 23.4745], ['內灣', 121.1812, 24.7053], ['太平山莊', 121.534, 24.494]].map(([id, lon, lat]) => ({ id, lon, lat }));
-export const ROWS = 7;
+// 再和繞東澳（蘇花）、金崙（南迴）比，取快的。會經過北橫大曼的，改估繞三星（雪山隧道）或坪林。前十個（ROWS）還要查從那裡出發的車程，順序不能動
+export const MARKS = [['武嶺', 121.275, 24.137], ['埔里', 120.9645, 23.9664], ['太魯閣', 121.6215, 24.1585], ['棲蘭', 121.5129, 24.597], ['東澳', 121.835812, 24.495606], ['金崙', 120.969288, 22.536757], ['大曼', 121.4065, 24.6736], ['三星', 121.652, 24.668], ['坪林', 121.712, 24.938], ['石棹', 120.6975, 23.4745], ['內灣', 121.1812, 24.7053], ['太平山莊', 121.534, 24.494]].map(([id, lon, lat]) => ({ id, lon, lat }));
+export const ROWS = 10;
 const HEHUAN = [['埔里', 100], ['太魯閣', 150], ['棲蘭', 221]], WULING = [['棲蘭', 115]]; // 棲蘭到合歡山沒有公布，用上面的車速換算；武陵由臺北出發的 210 分扣掉到棲蘭的估算
 const CLIMB = { 武嶺: HEHUAN, hehuanshan_snow: HEHUAN, hehuanshan_submm: HEHUAN, wuling_salmon: WULING, qijiawan_salmon: WULING, alishan_clouds: [['石棹', 60]], smangus_giant_cypress: [['內灣', 165]], taipingshan_cueifeng: [['太平山莊', 40]] };
 // t(a, b) 是兩地的估算秒數，到不了給 Infinity。回傳 (a, b) => [秒數, 經過的山腳或繞行點]
 export function climbed(t) {
-  const plain = (a, b) => [t(a, b), []];
-  const via = (a, b, base) => {
-    let best = [CLIMB[a] || CLIMB[b] ? 2 * t(a, b) : Infinity, []];
-    for (const [f, m] of CLIMB[a] || [[a, 0]]) for (const [g, n] of CLIMB[b] || [[b, 0]]) {
-      const [s, mid] = base(f, g), sum = s + (m + n) * 60;
-      if (sum < best[0]) best = [sum, [...m ? [f] : [], ...mid, ...n ? [g] : []]];
-    }
-    return best;
+  const over = (a, b, m) => t(a, m) + t(m, b) - t(a, b) < 120;
+  const best = (list) => list.reduce((x, y) => (y[0] < x[0] ? y : x));
+  const plain = (a, b) => {
+    const round = over(a, b, '大曼') ? ['三星', '坪林'].filter((c) => !over(a, c, '大曼') && !over(c, b, '大曼')).map((c) => [t(a, c) + t(c, b), [c]]) : [];
+    return round.length ? best(round) : [t(a, b), []];
   };
-  const over = (a, b) => t(a, '武嶺') + t('武嶺', b) - t(a, b) < 120;
+  const via = (a, b, base) => {
+    const ways = [[CLIMB[a] || CLIMB[b] ? 2 * t(a, b) : Infinity, []]];
+    for (const [f, m] of CLIMB[a] || [[a, 0]]) for (const [g, n] of CLIMB[b] || [[b, 0]]) {
+      const [s, mid] = base(f, g);
+      ways.push([s + (m + n) * 60, [...m ? [f] : [], ...mid, ...n ? [g] : []]]);
+    }
+    return best(ways);
+  };
   const low = (a, b) => {
-    if (!over(a, b)) return plain(a, b);
-    const [up, west] = via(a, '武嶺', plain), [down, east] = via('武嶺', b, plain);
-    return ['東澳', '金崙'].filter((c) => !over(a, c) && !over(c, b)).map((c) => [t(a, c) + t(c, b), [c]]).reduce((x, y) => (y[0] < x[0] ? y : x), [up + down, [...west, ...east]]);
+    if (!over(a, b, '武嶺')) return plain(a, b);
+    const join = ([s, m], mid, [u, n]) => [s + u, [...m, ...mid, ...n]];
+    return best([join(via(a, '武嶺', plain), [], via('武嶺', b, plain)), ...['東澳', '金崙'].filter((c) => !over(a, c, '武嶺') && !over(c, b, '武嶺')).map((c) => join(plain(a, c), [c], plain(c, b)))]);
   };
   return (a, b) => via(a, b, low);
 }

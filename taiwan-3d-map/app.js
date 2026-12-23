@@ -5,8 +5,8 @@
 // 地震目錄（USGS ComCat 快照＋即時補抓）與 PB2002 板塊邊界放在 quakes.json，開啟圖層時才載入。
 // 旅遊專項（自行車環島、步道、百岳、GPX、飛覽）的程式在 travel.js，資料在三份 JSON，都在第一次用到時才載入。
 import * as maplibregl from 'https://cdn.jsdelivr.net/npm/maplibre-gl@6.14.0/dist/maplibre-gl.mjs';
-import { SPOTS, TOURS } from './data.js?v=2.37.0';
-import { MARKS, ROWS, climbed, gates, setStart, slowRoads, start, startName, startOptions, startPlace } from './車程.js?v=2.37.0';
+import { SPOTS, TOURS } from './data.js?v=2.37.1';
+import { MARKS, ROWS, barred, climbed, gates, setStart, slowRoads, start, startName, startOptions, startPlace } from './車程.js?v=2.37.1';
 
 // ---------------------------------------------------------------- 常數
 const TERRARIUM = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png';
@@ -197,7 +197,7 @@ const demFixes = new Map(); // 除錯用：修正過的圖磚與像素數
 // 往上竄的壞值只出現在 zoom 8–12 的縮小圖磚：基隆港、清水斷崖外海、宜蘭與雲林沿海等處冒出數百到 2,587 m 的假尖峰，zoom 13 起沒有。
 // dem-fix.json 是逐格對照 zoom 13 真值的更正表（tools/scan-dem.mjs）：高過該處真實最高點 40 m 以上的格子改成真實高程。
 // 讀不到時照原樣顯示，不擋住地形
-const demFixTable = fetch('./dem-fix.json?v=2.37.0', { signal: AbortSignal.timeout(8000) }).then((r) => { if (!r.ok) throw Error(`dem-fix.json ${r.status}`); return r.json(); }).then((d) => d.tiles, (err) => { console.warn('[dem-fix]', err); return {}; });
+const demFixTable = fetch('./dem-fix.json?v=2.37.1', { signal: AbortSignal.timeout(8000) }).then((r) => { if (!r.ok) throw Error(`dem-fix.json ${r.status}`); return r.json(); }).then((d) => d.tiles, (err) => { console.warn('[dem-fix]', err); return {}; });
 
 async function fetchTerrarium(z, x, y, signal) {
   const bmp = await createImageBitmap(await fetchDemBlob(z, x, y, signal), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
@@ -2124,7 +2124,7 @@ async function ridgeAngle(lon, lat, hObs, az) {
 // 導覽點、百岳與登山預報點兩側的稜線已用細密取樣算到 260 km，東側存在 dawn.json、西側存在 dusk.json（tools/bake-dawn.mjs）。
 // 中央山脈在 100 km 外仍高出海平線 1° 以上，澎湖與西部沿海的日出會因此晚幾分鐘；檔案讀不到、沒有這個地點或方位在範圍外時，才即時取地形（到 70 km）
 const ridgeFiles = {};
-const ridgeFile = (side) => ridgeFiles[side] ||= fetch(`./${side}.json?v=2.37.0`, { signal: AbortSignal.timeout(12000) }).then((r) => { if (!r.ok) throw Error(`${side}.json ${r.status}`); return r.json(); })
+const ridgeFile = (side) => ridgeFiles[side] ||= fetch(`./${side}.json?v=2.37.1`, { signal: AbortSignal.timeout(12000) }).then((r) => { if (!r.ok) throw Error(`${side}.json ${r.status}`); return r.json(); })
   .catch((err) => { console.warn('[ridge]', err); ridgeFiles[side] = null; return null; });
 // ocean：這個方位看出去是海平線
 async function ridgeSite(lon, lat, side = 'dawn') {
@@ -2953,7 +2953,7 @@ const travelEarlyClicks = [];
 function useTravel() {
   if (!travelImport) {
     travelTries++;
-    travelImport = import(`./travel.js?v=2.37.0${travelTries > 1 ? `&retry=${travelTries}` : ''}`).then((m) => {
+    travelImport = import(`./travel.js?v=2.37.1${travelTries > 1 ? `&retry=${travelTries}` : ''}`).then((m) => {
       m.init({ maplibregl, map, $, travel, ride, profile, beacon, cardEl, esc, pathIndex, clamp, fmtInt, isMobile, withTimeout,
         mapReady, viewPadding, relayout, distanceKm, bearingTo, compassWord, nextSunrise, computeHorizonSunrise, alpinePhysics, renderAlpineAtmoHtml, renderPathGradeHtml, renderCardNow, clearSpot, closeCard, setPlayIcon, stopTour, stopOrbit,
         stopQuakes, closeProfile, profileForSpot, showPathProfile, setSheet, toast, announceCard, announce, GRADE_STOPS, DIF_COLORS, EMPTY });
@@ -2973,7 +2973,7 @@ let WX = null, wxImport = null, wxTries = 0;
 function useWeather() {
   if (!wxImport) {
     wxTries++;
-    wxImport = import(`./即時天氣.js?v=2.37.0${wxTries > 1 ? `&retry=${wxTries}` : ''}`).then(async (m) => {
+    wxImport = import(`./即時天氣.js?v=2.37.1${wxTries > 1 ? `&retry=${wxTries}` : ''}`).then(async (m) => {
       await mapReady;
       m.init({ maplibregl, map, $, esc, fmtInt, isMobile, distanceKm, compassWord, elevationAt, demTile, sunPosition, nextSunrise, nextSunset, dawnLight, duskLight, ridgeSite, SPOTS, FEATURED, relayout: settleLayout, viewPadding, selectSpot: (id) => { stopTour(); selectSpot(byId.get(id)); }, driveTimes,
         trip: { has: (id) => savedStops.includes(id), count: () => savedStops.length, open: () => openTrip(), toggle: toggleStop } });
@@ -3816,7 +3816,7 @@ $('deviceStart').onclick=async()=>{
       if (!first || point.time-first.time>20000) {first=point;return;}
       if (point.time-first.time<4000) return;
       try {
-        const api=await import('./即時交通.js?v=2.37.0');
+        const api=await import('./即時交通.js?v=2.37.1');
         if (run!==deviceRun) return;
         const base={local:{reports:[]},speeds:new Map()};
         const measured=api.withDeviceSpeed(base,first,point);
@@ -3922,26 +3922,31 @@ async function driveTimes(from, spots) {
   return {times,hwy8};
 }
 
-// 依站序的道路。路網以為山路快，可能挑了比較慢的那一條（臺北到合歡山繞宜蘭）；車程表看得出從另一個山腳上去、或不翻山改走蘇花或南迴快十分鐘以上時，改走那裡
-const askRoute = (ids, active) => remember('route' + ids.join(','), async () => {
-  const ask = path => askRoad('route/v1/driving/' + path.map(id => tripPoint(placeOf(id) || MARKS.find(m => m.id === id)).join(',')).join(';') + '?overview=full&geometries=geojson&steps=true&continue_straight=false',active);
-  const data = await ask(ids);
-  if (data.code !== 'Ok') return data;
+const askWay = (path, active) => askRoad('route/v1/driving/' + path.map(id => tripPoint(placeOf(id) || MARKS.find(m => m.id === id)).join(',')).join(';') + '?overview=full&geometries=geojson&steps=true&continue_straight=false',active);
+// feet[i] 是第 i 段要經過的山腳或繞行點。查完把各段併回原來的站
+async function wayBy(ids, feet, active) {
+  const data = await askWay(ids.flatMap((id,i) => [id,...feet[i] || []]),active);
+  if (data.code !== 'Ok') return null;
   const route = slowRoads(data.routes[0]);
-  if (!(route.extra > 600)) return data;
-  const table = await rideTable(ids,active).catch(() => null);
-  const feet = route.legs.map((leg,i) => { const [t,by] = table?.cost?.(ids[i],ids[i+1]) || [Infinity]; return t < leg.duration - 600 ? by : []; });
-  if (!feet.flat().length) return data;
-  const other = await ask(ids.flatMap((id,i) => [id,...feet[i] || []]));
-  if (other.code !== 'Ok') return data;
-  const better = slowRoads(other.routes[0]);
   let k = 0;
-  better.legs = feet.map(f => better.legs.slice(k,k += f.length + 1).reduce((a,b) => ({distance:a.distance + b.distance,duration:a.duration + b.duration,steps:[...a.steps,...b.steps]})));
-  return better.duration < route.duration ? {...data,routes:[better]} : data;
+  route.legs = feet.map(f => route.legs.slice(k,k += f.length + 1).reduce((a,b) => ({distance:a.distance + b.distance,duration:a.duration + b.duration,steps:[...a.steps,...b.steps]})));
+  return route;
+}
+// 依站序的道路。路網以為山路快，可能挑了比較慢的那一條（臺北到合歡山繞宜蘭）；車程表看得出從另一個山腳上去、或不翻山改走蘇花或南迴快十分鐘以上時，改走那裡。
+// 路網也不知道北橫大曼一天只開三次，經過那裡的一律改走車程表給的繞行點
+const askRoute = (ids, active) => remember('route' + ids.join(','), async () => {
+  const data = await askWay(ids,active);
+  if (data.code !== 'Ok') return data;
+  const route = slowRoads(data.routes[0]), shutLeg = route.legs.map(barred), stuck = shutLeg.includes(true);
+  if (!(route.extra > 600) && !stuck) return data;
+  const table = await rideTable(ids,active).catch(() => null);
+  const feet = route.legs.map((leg,i) => { const [t,by] = table?.cost?.(ids[i],ids[i+1]) || [Infinity,[]]; return shutLeg[i] || t < leg.duration - 600 ? by : []; });
+  const other = feet.flat().length ? await wayBy(ids,feet,active) : null;
+  return other && (stuck ? !other.legs.some(barred) : other.duration < route.duration) ? {...data,routes:[other]} : data;
 });
 const rideTable = (ids, active) => { const once = [...new Set(ids)]; return remember('table' + once.slice().sort().join(','),() => askTable(once.map(placeOf),true,active)); };
 
-async function fetchPair(points,token) {
+async function fetchPair(points,token,ids,i,j) {
   await new Promise(resolve=>setTimeout(resolve,Math.max(0,nextQuery-Date.now())));
   if (token!==requestId) throw Error('行程已變更');
   nextQuery=Date.now()+1200;
@@ -3952,8 +3957,16 @@ async function fetchPair(points,token) {
   if (r.status===429) nextQuery=Date.now()+30000;
   if (!r.ok && r.status!==400) throw Error('道路服務暫時無法使用。');
   const data=await r.json();
-  data.routes?.forEach(slowRoads);
-  return data;
+  if (data.code!=='Ok') return data;
+  data.routes.forEach(slowRoads);
+  // 經過北橫大曼的不列入。剩下的每條都要翻山時，和一般估時一樣再看有沒有別的走法，當成另一條候選
+  const open=data.routes.filter(r=>!r.legs.some(barred));
+  if (open.some(r=>r.extra<=600)) return {...data,routes:open};
+  const active=()=>token===requestId;
+  const [t,by]=(await rideTable(ids,active).catch(()=>null))?.cost?.(ids[i],ids[j]) || [Infinity,[]];
+  const other=by.length && t<Math.min(...open.map(r=>r.duration))-600 ? await wayBy([ids[i],ids[j]],[by],active).catch(()=>null) : null;
+  const routes=other ? [...open,other] : open;
+  return {...data,routes:routes.length ? routes : data.routes};
 }
 
 function updateLiveMap() {
@@ -3968,7 +3981,7 @@ function updateLiveMap() {
 }
 
 async function queryTraffic(ids,sort,force,token) {
-  const api=await import('./即時交通.js?v=2.37.0');
+  const api=await import('./即時交通.js?v=2.37.1');
   const round=ids.at(-1)===ids[0];
   let live=await api.traffic(force,ids.map(id=>tripPoint(placeOf(id))));
   if (token!==requestId) return;
@@ -3977,7 +3990,7 @@ async function queryTraffic(ids,sort,force,token) {
     samplePair=null;
   } else if (deviceWatch===null) $('deviceState').textContent='';
   const result=await api.compare(ids,ids.map(id=>tripPoint(placeOf(id))),live,sort,
-    points=>fetchPair(points,token),()=>token===requestId,
+    (points,i,j)=>fetchPair(points,token,ids,i,j),()=>token===requestId,
     (i,n)=>$('driveMessage').textContent='比對候選道路 '+i+' / '+n+'…');
   if (!result || token!==requestId) return;
   const status=$('driveMessage');
