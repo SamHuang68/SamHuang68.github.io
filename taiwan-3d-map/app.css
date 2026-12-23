@@ -515,8 +515,8 @@ body:has(#tWeather[aria-pressed="true"]) #cardNowMap { display: none; }
 .sea-chart text { fill: var(--text); }
 .sea-chart .v { paint-order: stroke; stroke: #10151c; stroke-width: 3px; stroke-linejoin: round; }
 .sea-chart tspan, .sea-chart .t { fill: var(--text-dim); }
-.card-dawn span { display: flex; flex-wrap: wrap; align-items: center; gap: 0 5px; color: var(--text); }
-.card-dawn small { margin-left: 5px; font-size: 11.5px; color: var(--text-dim); }
+.card-dawn span, #tripAimNote span { display: flex; flex-wrap: wrap; align-items: center; gap: 0 5px; color: var(--text); }
+.card-dawn small, #trip #tripAimNote small { margin-left: 5px; font-size: 11.5px; color: var(--text-dim); }
 .card-horizon { margin: 4px 0 0; font-size: 12px; color: #9be15d; font-variant-numeric: tabular-nums; }
 .card-desc { margin: 10px 0 0; font-size: 14px; line-height: 1.8; color: #d9d5ce; }
 .card-context {
@@ -984,6 +984,7 @@ body:not(.panel-collapsed) .maplibregl-ctrl-bottom-right { left: calc(var(--inse
 #driveTotal { display:block; color:#90e2c0; font-size:18px; margin-top:12px }
 #trip #tripHome { color:var(--text); font-size:14px; margin:2px 0 8px }
 #tripHome b { margin:0 4px; color:#90e2c0; font-size:16px }
+#trip #tripGate { margin:2px 0 8px; color:#ffc46b; font-size:13.5px; white-space:pre-line }
 #driveLegs li { font-size:14px; justify-content:space-between }
 #driveLegs span { min-width:0; overflow-wrap:anywhere }
 #driveLegs .btn { flex:0 0 auto; font-size:13px }
@@ -1006,6 +1007,10 @@ body:not(.panel-collapsed) .maplibregl-ctrl-bottom-right { left: calc(var(--inse
 #drive .trip-when label { margin: 0; font-size: 13px; color: var(--text-dim); }
 #drive .trip-when input, #drive .trip-when select { display: block; width: 100%; min-width: 0; height: 40px; margin-top: 4px; padding: 0 8px; font-size: 16px; color: var(--text); background: var(--ink); border: 1px solid var(--line-strong); border-radius: 8px; color-scheme: dark; }
 @media (max-width: 460px) { .trip-when { grid-template-columns: 1fr; } }
+#tripAimRow { grid-column: 1 / -1; }
+#trip #tripAimNote { margin: 10px 0 0; color: #ffd88a; font-size: 14px; line-height: 1.55; font-variant-numeric: tabular-nums; }
+#trip #tripAimNote.dusk { color: #ffb48a; }
+#trip #tripAimNote > b:first-child { font-size: 17px; }
 #trip #tripDepartHint, #trip #tripSkyNote { margin: 6px 0 0; font-size: 12px; color: var(--text-dim); }
 .day-row { display: flex; gap: 4px; margin: 10px 0 4px; }
 .day-row[hidden] { display: none; }

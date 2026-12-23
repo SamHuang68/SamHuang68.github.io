@@ -1,4 +1,4 @@
-// 2.25.0：此刻天氣（氣溫、雷達、雨量、風圖層與介紹卡現況）；2.26.0：一週預報與行程沿途天氣；2.27.0：預報圖、開場與手機抽屜；2.28.0：氣溫場；2.29.0：日出時段；2.30.0：日出圖；2.31.0：日落圖；2.32.0：觀星圖；2.33.0：海況圖；2.34.0：這天去哪；2.35.0：從哪裡出發；2.36.0：行程從出發地算起。氣象資料全部用固定樣本，不依賴當天天氣與網路
+// 2.25.0：此刻天氣（氣溫、雷達、雨量、風圖層與介紹卡現況）；2.26.0：一週預報與行程沿途天氣；2.27.0：預報圖、開場與手機抽屜；2.28.0：氣溫場；2.29.0：日出時段；2.30.0：日出圖；2.31.0：日落圖；2.32.0：觀星圖；2.33.0：海況圖；2.34.0：這天去哪；2.35.0：從哪裡出發；2.36.0：行程從出發地算起；2.37.0：趕日出日落幾點出發。氣象資料全部用固定樣本，不依賴當天天氣與網路
 // 由 scripts/qa-taiwan-3d.mjs 執行；BASE 為子站網址，OUT 為截圖目錄，ok(name, pass, detail) 記錄結果
 import { countyWarnings, forecastPoints, stationRain, stationWeather, swellAlerts, tidePoints, wavePoints } from '../路況服務.mjs';
 
@@ -927,6 +927,83 @@ export default async function run(browser, opts) {
     ok('27 小手機用我的位置：只送出約 1 公里精度，不儲存也不進網址，不左右溢出', phone.hits.route[0][0].join() === '120.65,24.18' && near.legs[0].startsWith('目前位置 → 日月潭') && /回到目前位置$/.test(near.home) && box.side <= 0 && box.font >= 16 && box.links[0] === null && !box.kept.includes('120.6'), JSON.stringify([phone.hits.route[0], near, box]));
     if (OUT) { await p.evaluate(() => document.getElementById('driveTotal').scrollIntoView()); await p.screenshot({ path: `${OUT}/weather-trip-home-mobile.png` }); }
     ok('27 手機無 JS 錯誤', phone.errors.length === 0, phone.errors.slice(0, 3).join(' | '));
+    await phone.ctx.close();
+  });
+
+  // 28. 趕日出或日落：往回推出發時間、比較七天、趕不上與山稜擋住、晚上封閉的山路、手機
+  part('28', async () => {
+    const { ctx, page, errors, net } = await open(browser, '#trip=hehuanshan_snow,taroko_gorge');
+    const V = 'dawn hehuanshan_snow', at = (sec) => tpe(sec * 1000).slice(0, 16), hm = (sec) => at(sec).slice(11), five = (sec) => Math.floor(sec / 300) * 300, tomorrow = tpe(Date.now() + 864e5).slice(0, 10);
+    const run = async (p = page) => { await p.click('#driveRoute'); await waitFor(p, () => !document.getElementById('driveRoute').disabled && !/正在|定位中/.test(document.getElementById('driveMessage').textContent)); await waitFor(p, () => document.querySelectorAll('#tripAim option').length > 1); };
+    const look = (p = page) => p.evaluate(() => { const t = (id) => (document.getElementById(id).hidden ? '' : document.getElementById(id).innerText.replace(/\s+/g, ' ').trim()); return { depart: document.getElementById('tripDepart').value, aim: document.getElementById('tripAim').value, note: t('tripAimNote'), home: t('tripHome'), gate: t('tripGate'), hint: t('tripDepartHint'), days: [...document.querySelectorAll('#tripDays button')].map((b) => [b.getAttribute('aria-pressed'), b.getAttribute('aria-label')]) }; });
+    const drawn = (p = page) => waitFor(p, () => /時預報|日預報/.test(document.getElementById('tripAimNote').innerText) && / 出發$/.test(document.querySelector('#tripDays button')?.getAttribute('aria-label')));
+    const aim = async (v, p = page) => { await p.selectOption('#tripAim', v); await drawn(p); return look(p); };
+    // 另外算一次接下來七天見到太陽的時刻；差日出不到 3 分鐘時以日出為準
+    const suns = await page.evaluate(async () => {
+      const T = window.__tw3d, min = (d) => Math.round(d / 60000) * 60, out = [];
+      const see = async (id, k) => { const s = T.SPOTS.find((x) => x.id === id), a = await T.dawnLight(s.lat, s.lon, s.elev, new Date(Date.now() + k * 864e5), 60); return a.date && min(min(a.date) - min(a.sea.date) < 180 ? a.sea.date : a.date); };
+      for (let k = 0; k < 7; k++) out.push(await see('hehuanshan_snow', k));
+      return { out: out.filter(Boolean), gorge: (await Promise.all([0, 1, 2, 3, 4, 5, 6].map((k) => see('taroko_gorge', k)))).some(Boolean) };
+    });
+    await waitFor(page, () => document.getElementById('trip').open);
+    await page.evaluate(() => { document.getElementById('drive').open = true; });
+
+    await run();
+    const opts = await page.evaluate(() => [...document.getElementById('tripAim').options].map((o) => o.textContent).join());
+    ok('28 沒選出發地：第一站不用趕，只列後面的站', opts === '不用,太魯閣峽谷日出,太魯閣峽谷日落', opts);
+    await page.selectOption('#tripAim', 'dawn taroko_gorge');
+    await waitFor(page, () => document.getElementById('tripAimNote').innerText);
+    const gorge = await look();
+    ok('28 山稜擋住的站：說明見不到太陽，不推時間', suns.gorge ? / 出發/.test(gorge.note) : gorge.note === '太魯閣峽谷：山稜擋住，日出後一小時內見不到太陽。' && gorge.depart === '', JSON.stringify(gorge));
+
+    await page.selectOption('#tripFrom', '臺中車站');
+    await run();
+    const now = Date.now() / 1000, plan = suns.out.map((t) => [t, five(t - 1800 - 5400)]).filter((x) => x[1] > now), [sun, go] = plan[0], first = await aim(V);
+    ok('28 趕日出：比見到太陽早半小時到，出發時間取到 5 分', first.depart === at(go) && first.note.includes(`${hm(go)} 出發，`) && first.note.includes(`${hm(go + 5400)} 到合歡山武嶺`) && first.note.includes(hm(sun)) && /早半小時到/.test(first.hint), JSON.stringify([at(go), at(sun), first]));
+    ok('28 那一站的停留從見到太陽算起', first.home.endsWith(`${hm(sun + 3600 + 7200 + 3600 + 9000)}回到臺中車站`), JSON.stringify([hm(sun + 23400), first.home]));
+    ok('28 每天看那一刻的天氣，選的那天與說明相同', first.days.length >= 5 && first.days.map((x) => x[0]).join() === first.days.map((_, i) => String(!i)).join() && first.days.every((x, i) => x[1].includes(` ${hm(plan[i][0])} `)) && first.note.includes(first.days[0][1].split('，')[1]), JSON.stringify(first));
+    await page.click('#tripDays button:nth-child(3)');
+    await waitFor(page, () => document.querySelectorAll('#tripDays button')[2]?.getAttribute('aria-pressed') === 'true');
+    await page.uncheck('#tripReturn');
+    await run();
+    await drawn();
+    const kept = await look();
+    ok('28 換一天再重算車程：仍趕選的那天', kept.depart === at(plan[2][1]) && kept.aim === V && kept.home === '' && kept.days[2][0] === 'true', JSON.stringify([at(plan[2][1]), kept]));
+    await page.fill('#tripDepart', `${tomorrow}T09:00`);
+    await waitFor(page, () => !document.getElementById('tripAim').value);
+    const own = await look();
+    ok('28 自己改出發時間：不再往回推', own.note === '' && own.depart === `${tomorrow}T09:00` && /^留空為現在出發/.test(own.hint), JSON.stringify(own));
+
+    // 車程拉長到下一次趕不上：改列後一天並說明
+    const k = suns.out.findIndex((t) => t > now + 900);
+    net.leg = () => ({ duration: Math.max(600, suns.out[k] - now - 1200) });
+    await page.fill('#tripDepart', '');
+    await page.selectOption('#tripFrom', '屏東車站');
+    await run();
+    const late = await aim(V);
+    ok('28 趕不上下一次：改列後一天並說明', /的日出趕不上/.test(late.note) && late.days[0][1].includes(` ${hm(suns.out[k + 1])} `) && late.note.includes(hm(suns.out[k + 1])), JSON.stringify([at(suns.out[k]), late]));
+
+    // 台 8 線晚上封閉。每段 4 小時：國道 8 號 1 小時、台 8 線 2 小時（時速 34 公里，中間一半在封閉路段）、台 9 線 1 小時
+    const step = (name, ref, duration, xs) => ({ name, ref, distance: duration * 34 / 3.6, duration, geometry: { coordinates: xs.map((x) => [x, 24.2]) } });
+    net.leg = () => ({ duration: 14400, steps: [step('國道8號', '8', 3600, [121.4]), step('', '8', 7200, [121.3, 121.4, 121.5, 121.62]), step('', '9', 3600, [121.5])] });
+    await page.selectOption('#tripFrom', '花蓮車站');
+    await run();
+    const gate = async (t) => { await page.fill('#tripDepart', `${tomorrow}T${t}`); await waitFor(page, (v) => document.querySelector('#tripSky time')?.innerText === v, t); return (await look()).gate; };
+    const [day, edge, night] = [await gate('07:00'), await gate('16:00'), await gate('17:00')];
+    ok('28 晚上開到台 8 線：寫出封閉時段與經過的時間，白天不提醒', day === '' && /^台 8 線大禹嶺到太魯閣每晚 18:30 到隔天 06:30 封閉/.test(night) && /18:30–19:30/.test(night) && /23:30–00:30/.test(night) && /過不去/.test(night), JSON.stringify([day, night]));
+    ok('28 趕在封閉前開完的那一段不列', !/17:30/.test(edge) && /22:30–23:30/.test(edge), edge);
+    ok('28 無 JS 錯誤', errors.length === 0, errors.slice(0, 3).join(' | '));
+    await ctx.close();
+
+    const phone = await open(browser, '#trip=alishan_clouds', { mobile: true, viewport: { width: 320, height: 640 } }), p = phone.page;
+    await waitFor(p, () => document.getElementById('trip').open);
+    await p.evaluate(() => { document.getElementById('drive').open = true; });
+    await p.selectOption('#tripFrom', '臺中車站');
+    await run(p);
+    const small = await aim('dusk alishan_clouds', p), box = await p.evaluate(() => { const d = document.getElementById('trip'), s = document.getElementById('tripAim'); return { side: d.scrollWidth - d.clientWidth, font: parseFloat(getComputedStyle(s).fontSize), tall: s.getBoundingClientRect().height }; });
+    ok('28 小手機趕日落：不左右溢出，選單點了不放大', / 出發，/.test(small.note) && /日落/.test(small.note) && box.side <= 0 && box.font >= 16 && box.tall >= 40, JSON.stringify([small, box]));
+    if (OUT) { await p.evaluate(() => document.getElementById('tripAimRow').scrollIntoView()); await p.screenshot({ path: `${OUT}/weather-trip-aim-mobile.png` }); }
+    ok('28 手機無 JS 錯誤', phone.errors.length === 0, phone.errors.slice(0, 3).join(' | '));
     await phone.ctx.close();
   });
 

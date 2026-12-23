@@ -1,7 +1,7 @@
 // 天氣：雷達回波、測站氣溫、雨量、風、一週預報，日出、日落、觀星地點、海況與「這天去哪」總覽貼在 3D 地形上；介紹卡顯示最近測站的現況與一週預報；行程顯示各站抵達時的預報。
 // app.js 第一次用到時才以 import() 載入。資料是中央氣象署開放資料（AWS 公開資料集 cwaopendata，免金鑰、允許跨來源讀取）。
 // 兩份測站檔合計約 2 MB，先取交通服務瘦身後的 /weather、/rain（各約 27 KB）；服務失聯時在瀏覽器用同一個函式直接讀署方檔案。
-import { setStart, start, startName, startOptions, startPlace } from './車程.js?v=2.36.1';
+import { GATES, setStart, start, startName, startOptions, startPlace } from './車程.js?v=2.37.0';
 
 const CWA = 'https://cwaopendata.s3.ap-northeast-1.amazonaws.com/';
 const SERVICE = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname) ? '/traffic' : 'https://taiwan-3d-traffic.samhuang68.workers.dev';
@@ -80,7 +80,7 @@ async function read(kind) {
     data = await r.json();
   } catch (err) {
     if (alone) throw err;
-    const m = await import('../scripts/路況服務.mjs?v=2.36.1');
+    const m = await import('../scripts/路況服務.mjs?v=2.37.0');
     const signal = AbortSignal.timeout(20000);
     data = await (isForecast(kind) ? m.forecast(`/${kind}`, signal) : m[kind === 'weather' ? 'currentWeather' : 'currentRain'](signal));
   }
@@ -672,9 +672,9 @@ async function forecastAt(point, sec) {
 // ---------------------------------------------------------------- 日出與日落時段
 // 日出與日落共用同一套算法，只差方向與用詞。limit：日出後或日落前幾分鐘內見得到太陽才列入；太陽離地平線愈高愈不像夕陽，日落取半小時（約 5°）
 const SUN = {
-  dawn: { name: '日出', part: '清晨', limit: 60, step: 1, seen: '又見得到太陽', ocean: '太陽從海面升起', tag: '海上', sea: '海上日出', ridge: '見光', hue: '#ffd88a', what: '晴或多雲又見得到日出',
+  dawn: { name: '日出', part: '清晨', limit: 60, step: 1, seen: '又見得到太陽', ocean: '太陽從海面升起', tag: '海上', sea: '海上日出', miss: '山稜擋住，日出後一小時內見不到太陽', care: '天亮前園區與山路可能沒開，出發前先查。', ridge: '見光', hue: '#ffd88a', what: '晴或多雲又見得到日出',
     next: (...a) => C.nextSunrise(...a), light: (...a) => C.dawnLight(...a), behind: (t) => `，隔著山稜約 <b>${t}</b> 見光`, never: '，山稜擋住，上午照不到太陽' },
-  dusk: { name: '日落', part: '傍晚', limit: 30, step: -1, seen: '日落前半小時還見得到太陽', ocean: '太陽落入海面', tag: '落海', sea: '落海', ridge: '隱入山後', hue: '#ffb48a', what: '晴或多雲又見得到夕陽',
+  dusk: { name: '日落', part: '傍晚', limit: 30, step: -1, seen: '日落前半小時還見得到太陽', ocean: '太陽落入海面', tag: '落海', sea: '落海', miss: '山稜擋住，日落前半小時就見不到太陽', care: '天黑後山路可能封閉，下山前先查。', ridge: '隱入山後', hue: '#ffb48a', what: '晴或多雲又見得到夕陽',
     next: (...a) => C.nextSunset(...a), light: (...a) => C.duskLight(...a), behind: (t) => `，約 <b>${t}</b> 隱入山後`, never: '，山稜擋住，下午照不到太陽' },
 };
 // 介紹卡：下一次日出或日落那個時段的預報。百岳卡片已有日出時刻與日照窗，只寫天氣；導覽點另寫時刻，有山稜時加寫見到太陽（或太陽隱入山後）的時刻。
@@ -684,7 +684,12 @@ export async function cardSunTime(side, lon, lat, elev, place = {}) {
   if (side === 'star') return cardStar(lon, lat, elev, place);
   if (side === 'sea') return cardSea(lon, lat, elev, place);
   S.card = [lon, lat, elev, place];
-  const K = SUN[side], h = Math.max(0, elev), on = picked(side), now = new Date(Math.max(Date.now(), on ? (on * DAY_S - TPE) * 1000 : 0)), sea = K.next(lat, lon, h, now);
+  const on = picked(side);
+  return sunLine(SUN[side], lon, lat, elev, place, new Date(Math.max(Date.now(), on ? (on * DAY_S - TPE) * 1000 : 0)));
+}
+// now 之後第一次日出或日落：時刻、方位、山稜與那時的預報。介紹卡與行程共用
+async function sunLine(K, lon, lat, elev, place, now) {
+  const h = Math.max(0, elev), sea = K.next(lat, lon, h, now);
   const lost = (err) => { console.warn('[weather]', err); }; // 讀不到為 undefined，附近沒有預報點為 null
   const [lit, point] = await Promise.all([place.peak ? null : K.light(lat, lon, h, now).catch(lost), forecastPoint({ lon, lat, elev: h, ...place }).catch(lost)]);
   const sec = minute(sea.date), off = lit?.delayMin ?? 0, { date, week } = dayName(dayOf(sec));
@@ -797,7 +802,7 @@ const STAR_HUE = '#b9c8ff';
 
 let glowJob = null;
 const loadGlow = () => glowJob ||= (async () => {
-  const r = await fetch('./sky.png?v=2.36.1', { signal: AbortSignal.timeout(12000) });
+  const r = await fetch('./sky.png?v=2.37.0', { signal: AbortSignal.timeout(12000) });
   if (!r.ok) throw Error(`sky.png ${r.status}`);
   const img = await createImageBitmap(await r.blob(), { colorSpaceConversion: 'none' }), { width: w, height: h } = img;
   const cv = Object.assign(document.createElement('canvas'), { width: w, height: h }), g = cv.getContext('2d', { willReadFrequently: true });
@@ -1228,22 +1233,53 @@ function seaClick(box) {
 }
 
 // ---------------------------------------------------------------- 行程沿途天氣
-const trip = { stops: null, legs: null, round: false, token: 0, clock: null }; // clock：自訂的出發時刻（當日秒數），換日比較時沿用
+// clock：自訂的出發時刻（當日秒數），換日比較時沿用。aim：要趕的「日出或日落 站點」；day：從哪一天起找；at、target：那一站的順序與那一刻
+const trip = { stops: null, legs: null, round: false, token: 0, clock: null, aim: '', day: null, at: -1, target: 0 };
+const EARLY = 1800; // 提早半小時到
 const localInput = (sec) => new Date((sec + TPE) * 1000).toISOString().slice(0, 16); // datetime-local 一律當作臺灣時間
 const departAt = () => {
   const v = $('tripDepart').value, now = Math.floor(Date.now() / 1000), t = v ? Date.parse(`${v}:00+08:00`) / 1000 : now;
   return Number.isFinite(t) && t > now ? t : now;
 };
-// 各站抵達時刻；停留時間只算中途站，出發地與最後一站不算
-function arrivals(from) {
-  const stay = +$('tripStay').value * 60, out = [from];
-  trip.legs.forEach((s, i) => out.push(out[i] + (i ? stay : 0) + s));
+// 各站抵達與離開的時刻；停留時間只算中途站，出發地與最後一站不算。趕日出、日落的那一站從那一刻起算停留
+function timetable(from) {
+  const stay = +$('tripStay').value * 60, at = [from], go = [];
+  trip.legs.forEach(({ s }, i) => {
+    go.push(i ? Math.max(at[i], i === trip.at ? trip.target : 0) + stay : from);
+    at.push(go[i] + s);
+  });
+  return { at, go };
+}
+const arrivals = (from) => timetable(from).at;
+// 接下來七天，那一站的日出或日落（有山稜時是見到太陽或太陽隱入山後）是幾點、要幾點出發才能提早到。一天都見不到時是空的
+async function aimTimes(K, i) {
+  const p = trip.stops[i], ride = arrivals(0)[i], out = [];
+  for (let k = 0; k < 7; k++) {
+    const { sea, date } = await K.light(p.lat, p.lon, Math.max(0, p.elev), new Date(Date.now() + k * DAY_S * 1000), K.limit);
+    if (!date) continue;
+    const flat = minute(sea.date), late = minute(date), sec = Math.abs(late - flat) < LATE ? flat : late;
+    out.push({ day: dayOf(sec), sec, word: sec === flat ? K.name : K.ridge, from: Math.floor((sec - EARLY - ride) / 300) * 300 });
+  }
   return out;
+}
+// 會在封閉時段開到的山路。months：只有這幾個月才需要提醒
+function gateNotes({ go }) {
+  const met = {}, today = dayOf(Date.now() / 1000);
+  trip.legs.forEach((leg, i) => {
+    for (const [key, a, b] of leg.gates) {
+      const { open, months } = GATES[key], t = go[i] + a, clock = (t + TPE) % DAY_S;
+      if (clock >= open[0] * 3600 && clock + b - a <= open[1] * 3600 || months && !months.includes(+dayName(dayOf(t)).date.split('/')[0])) continue;
+      (met[key] ||= []).push(`${dayOf(t) === today ? '' : relDay(dayOf(t)) + ' '}${hm(t)}–${hm(go[i] + b)}`);
+    }
+  });
+  return Object.entries(met).map(([key, list]) => `${GATES[key].text}。這趟經過的時間：${list.join('、')}，${GATES[key].then}。`);
 }
 const rough = (f) => f && ((f.pop ?? 0) >= 60 || /雷|雪|大雨|豪雨/.test(f.text) || (f.bf ?? 0) >= 6);
 
 function bindTrip() {
+  $('tripAim').addEventListener('change', () => { trip.aim = $('tripAim').value; trip.day = null; drawTrip(); });
   $('tripDepart').addEventListener('change', () => {
+    trip.aim = $('tripAim').value = ''; // 自己填了出發時間，就不再往回推
     const v = $('tripDepart').value.slice(11, 16).split(':').map(Number);
     trip.clock = v.length === 2 ? v[0] * 3600 + v[1] * 60 : null;
     drawTrip();
@@ -1252,7 +1288,8 @@ function bindTrip() {
   $('tripDays').addEventListener('click', (e) => {
     const b = e.target.closest('button');
     if (!b) return;
-    $('tripDepart').value = b.dataset.at ? localInput(+b.dataset.at) : '';
+    if (b.dataset.day) trip.day = +b.dataset.day;
+    else $('tripDepart').value = b.dataset.at ? localInput(+b.dataset.at) : '';
     drawTrip().then(() => $('tripDays').querySelector('[aria-pressed=true]')?.focus());
   });
 }
@@ -1263,14 +1300,44 @@ export function renderTrip(stops, legs, round) {
   const now = Date.now() / 1000;
   $('tripDepart').min = localInput(now);
   $('tripDepart').max = localInput(now + 6 * DAY_S);
+  // 行程從第一站（或出發地）開始，那裡不用趕
+  const views = stops.slice(1, round ? -1 : undefined).filter((s) => isView(s) && !HIKE.has(s.id));
+  $('tripAim').innerHTML = `<option value="">不用</option>${views.flatMap((s) => Object.entries(SUN).map(([side, K]) => `<option value="${side} ${s.id}">${C.esc(s.short)}${K.name}</option>`)).join('')}`;
+  $('tripAimRow').hidden = !views.length;
+  $('tripAim').value = trip.aim;
+  if ($('tripAim').selectedIndex < 0) trip.aim = $('tripAim').value = '';
   return drawTrip();
 }
 
 const nearestSpot = (p) => C.SPOTS.reduce((a, s) => (C.distanceKm([p.lon, p.lat], [s.lon, s.lat]) < C.distanceKm([p.lon, p.lat], [a.lon, a.lat]) ? s : a));
 async function drawTrip() {
   if (!trip.stops) return;
-  const token = ++trip.token, from = departAt(), now = Math.floor(Date.now() / 1000), today = dayOf(now), clock = trip.clock ?? (now + TPE) % DAY_S;
-  const times = arrivals(from), when = (t, day) => `${dayOf(t) === day ? '' : `${relDay(dayOf(t))} `}${hm(t)}`, stay = $('tripStay');
+  const token = ++trip.token, now = Math.floor(Date.now() / 1000), today = dayOf(now), when = (t, day) => `${dayOf(t) === day ? '' : `${relDay(dayOf(t))} `}${hm(t)}`, stay = $('tripStay');
+  const [side, id] = trip.aim.split(' '), K = SUN[side], spot = K ? trip.stops.findIndex((s) => s.id === id) : -1, note = $('tripAimNote');
+  let aims = [], pick = null;
+  trip.at = -1;
+  if (K) {
+    aims = await aimTimes(K, spot).catch((err) => { console.warn('[weather]', err); return null; });
+    if (token !== trip.token) return;
+    trip.day ??= dayOf(departAt());
+    pick = aims?.find((a) => a.from > now && a.day >= trip.day) || aims?.find((a) => a.from > now);
+    note.className = side;
+    note.innerHTML = pick ? '' : !aims ? `暫時算不出${K.name}時刻，請稍後再選一次。` : aims.length ? `接下來七天的${K.name}都趕不上。` : `${C.esc(trip.stops[spot].short)}：${K.miss}。`;
+  }
+  if (pick) {
+    const late = aims.find((a) => a.day >= trip.day && a.day < pick.day);
+    Object.assign(trip, { at: spot, target: pick.sec, clock: (pick.from + TPE) % DAY_S });
+    $('tripDepart').value = localInput(pick.from);
+    const p = trip.stops[spot], head = `<b>${when(pick.from, today)} 出發</b>，${when(arrivals(pick.from)[spot], dayOf(pick.from))} 到${C.esc(p.short)}${late ? `（${relDay(late.day)}的${K.name}趕不上）` : ''}<br>`;
+    note.innerHTML = head;
+    sunLine(K, p.lon, p.lat, p.elev, { town: p.town }, new Date((pick.sec - 7200) * 1000)).then((html) => { if (token === trip.token) note.innerHTML = head + html; });
+  }
+  note.hidden = !K;
+  $('tripDepartHint').textContent = pick ? `比${pick.word === K.name ? '' : K === SUN.dusk ? '太陽' : ''}${pick.word}早半小時到，那一站的停留從那時算起。自己改出發時間就不再往回推。${K.care}` : '留空為現在出發。抵達時間用上面的車程估算。';
+  $('tripDays').setAttribute('aria-label', pick ? `比較未來七天的${K.name}` : '比較未來七天同一時間出發');
+  const from = departAt(), table = timetable(from), times = table.at, clock = trip.clock ?? (now + TPE) % DAY_S, gate = gateNotes(table);
+  $('tripGate').hidden = !gate.length;
+  $('tripGate').textContent = gate.join('\n');
   $('tripHome').hidden = !trip.round;
   if (trip.round) $('tripHome').innerHTML = `${when(from, today)} 出發，${+stay.value ? `每站停留 ${stay.selectedOptions[0].text}` : '不停留'}，約<b>${when(times.at(-1), dayOf(from))}</b>回到${C.esc(trip.stops[0].short)}`;
   if (!$('tripSky').childElementCount) $('tripSkyNote').textContent = '讀取沿途預報中…';
@@ -1279,22 +1346,27 @@ async function drawTrip() {
     const at = (start) => Promise.all(arrivals(start).map((t, i) => points[i] && forecastAt(points[i], t)));
     // 未來七天同一時刻出發。今天那個時刻已過就用現在
     const starts = [...Array(7)].map((_, i) => (i ? (today + i) * DAY_S - TPE + clock : Math.max(now, today * DAY_S - TPE + clock)));
-    const [list, ...week] = await Promise.all([at(from), ...starts.map(at)]);
+    const [list, ...week] = await Promise.all([at(from), ...(pick ? aims.map((a) => (a.from > now && points[spot] ? forecastAt(points[spot], a.sec) : null)) : starts.map(at))]);
     if (token !== trip.token) return;
     $('tripSky').innerHTML = trip.stops.map((s, i) => {
       const f = list[i], t = times[i], day = dayOf(t) === dayOf(from) ? '' : `${relDay(dayOf(t))} `;
       return `<li${rough(f) ? ' class="rough"' : ''}><time>${day}${hm(t)}</time><span><b>${C.esc(s.short)}</b><small>${!i ? '出發' : trip.round && i === trip.legs.length ? '回到出發地' : '抵達'}${f ? ` · ${C.esc(f.text)}${f.bf === null ? '' : ` · 風 ${f.bf} 級`}${f.hours > 12 ? ' · 全日預報' : f.hours > 3 ? ' · 半日預報' : ''}` : ''}</small></span>`
         + (f ? `${skyIcon(f.text)}<span class="sky-t">${range(f.lo, f.hi)}<small>降雨 ${rainText(f.pop)}</small></span>` : `<small>${points[i] ? '超出預報範圍' : '沒有預報點'}</small>`) + '</li>';
     }).join('');
-    $('tripDays').innerHTML = week.map((w, i) => {
+    const button = (on, data, words, name, text, pop) => `<button type="button" aria-pressed="${on}" ${data} aria-label="${words}"><b>${name}</b>${skyIcon(text)}<small>${rainText(pop)}</small></button>`;
+    // 趕日出、日落時每天的圖示是那一刻的天氣
+    $('tripDays').innerHTML = pick ? week.map((f, i) => {
+      const a = aims[i], { week: wd, date } = f ? dayName(a.day) : {};
+      return f ? button(a === pick, `data-day="${a.day}"`, `${date} ${wd} ${hm(a.sec)} ${a.word}，${C.esc(f.text)}${f.pop === null ? '' : `，降雨機率 ${f.pop}%`}，${when(a.from, today)} 出發`, a.day === today ? '今天' : wd, f.text, f.pop) : '';
+    }).join('') : week.map((w, i) => {
       const known = w.filter(Boolean);
       if (known.length < trip.stops.length) return '';
       const worst = known.reduce((a, b) => (RANK.indexOf(skyKind(b.text)) > RANK.indexOf(skyKind(a.text)) ? b : a)), pops = known.map((f) => f.pop).filter((v) => v !== null);
       const { week: wd, date } = dayName(today + i), pop = pops.length === known.length ? Math.max(...pops) : null, on = dayOf(from) === today + i;
-      return `<button type="button" aria-pressed="${on}" data-at="${i || starts[0] > now ? starts[i] : ''}" aria-label="${date} ${wd}出發，沿途最差${C.esc(worst.text)}${pop === null ? '' : `，最高降雨機率 ${pop}%`}"><b>${i ? wd : '今天'}</b>${skyIcon(worst.text)}<small>${rainText(pop)}</small></button>`;
+      return button(on, `data-at="${i || starts[0] > now ? starts[i] : ''}"`, `${date} ${wd}出發，沿途最差${C.esc(worst.text)}${pop === null ? '' : `，最高降雨機率 ${pop}%`}`, i ? wd : '今天', worst.text, pop);
     }).join('');
     const issued = Math.min(...points.filter(Boolean).map((p) => p.issued)), moved = points.some((p) => p?.shift);
-    $('tripSkyNote').textContent = Number.isFinite(issued) ? `中央氣象署 ${dayName(dayOf(issued)).date} ${hm(issued)} 發布。每天的圖示取沿途最差的天氣，百分比是最高降雨機率（只提供前三天）。${moved ? '海拔差大的站已換算氣溫。' : ''}` : '這些站點附近沒有預報點。';
+    $('tripSkyNote').textContent = Number.isFinite(issued) ? `中央氣象署 ${dayName(dayOf(issued)).date} ${hm(issued)} 發布。${pick ? `每天的圖示是${K.name}那時的天氣，百分比是降雨機率` : '每天的圖示取沿途最差的天氣，百分比是最高降雨機率'}（只提供前三天）。${moved ? '海拔差大的站已換算氣溫。' : ''}` : '這些站點附近沒有預報點。';
   } catch (err) {
     if (token !== trip.token) return;
     console.warn('[weather]', err);

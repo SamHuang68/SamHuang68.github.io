@@ -53,6 +53,24 @@ export function slowRoads(route) {
   return route;
 }
 
+// 晚上封閉的山路，2026-12-23 查證。open 是開放的鐘點，in 是封閉路段的範圍
+// 台 8 線關原到太魯閣口每晚 18:30 到隔天 06:30（公路局 12 月公告）；台 14 甲線翠峰到大禹嶺只在結冰或積雪時封閉，南投縣公告 17:00 到隔天 07:00，12 月 20、21 日兩晚封到 08:00
+export const GATES = {
+  8: { open: [6.5, 18.5], in: ([x]) => x > 121.35 && x < 121.6, text: '台 8 線大禹嶺到太魯閣每晚 18:30 到隔天 06:30 封閉', then: '過不去，請改時間' },
+  '14甲': { open: [8, 17], in: ([x]) => x > 121.2, months: [12, 1, 2, 3], text: '台 14 甲線翠峰到大禹嶺結冰時，17:00 到隔天早上封閉', then: '出發前先查路況' },
+};
+// 一段路會經過哪些，各是出發後第幾秒開進去、開出來
+export function gates({ steps = [], duration }) {
+  const total = steps.reduce((n, s) => n + s.duration, 0) || 1, found = {};
+  let t = 0;
+  for (const s of steps) {
+    const key = !/國道|高速公路/.test(s.name) && (s.ref || '').split(/;\s*/).find((k) => GATES[k]), at = key ? (s.geometry?.coordinates || []).map(GATES[key].in) : [];
+    if (at.includes(true)) (found[key] ||= [t + s.duration * at.indexOf(true) / at.length])[1] = t + s.duration * (at.lastIndexOf(true) + 1) / at.length;
+    t += s.duration;
+  }
+  return Object.entries(found).map(([key, span]) => [key, ...span.map((v) => v * duration / total)]);
+}
+
 // 只有車程表、不知道走哪條路時：上山用「到山腳的估算＋公布的車程」，人已經在山上時取估算的兩倍；翻過武嶺的拆成上山、下山兩段，
 // 再和繞東澳（蘇花）、金崙（南迴）比，取快的。前七個（ROWS）還要查從那裡出發的車程，順序不能動
 export const MARKS = [['武嶺', 121.275, 24.137], ['埔里', 120.9645, 23.9664], ['太魯閣', 121.6215, 24.1585], ['棲蘭', 121.5129, 24.597], ['東澳', 121.835812, 24.495606], ['金崙', 120.969288, 22.536757], ['石棹', 120.6975, 23.4745], ['內灣', 121.1812, 24.7053], ['太平山莊', 121.534, 24.494]].map(([id, lon, lat]) => ({ id, lon, lat }));
