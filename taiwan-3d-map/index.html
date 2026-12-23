@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>台灣 3D 地景</title>
   <meta name="description" content="在 3D 地球上飛覽台灣：即時串流衛星影像與實測地形，88 處導覽點、附近探索、自訂行程、行車估時與即時路況、14 條主題路線、日照與海平面模擬、地形剖面、半世紀地震目錄與隱沒帶震源剖面、中央氣象署即時氣溫雷達雨量與風，以及自行車環島、健行步道與百岳旅遊專項。">
-  <meta name="app-version" content="2.31.0">
+  <meta name="app-version" content="2.32.0">
   <meta name="theme-color" content="#0b0d10">
   <meta property="og:type" content="website">
   <meta property="og:title" content="台灣 3D 地景">
@@ -18,7 +18,7 @@
   <link rel="preconnect" href="https://tiles.openfreemap.org" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Serif+TC:wght@600;700&display=swap">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@6.14.0/dist/maplibre-gl.css">
-  <link rel="stylesheet" href="app.css?v=2.31.0">
+  <link rel="stylesheet" href="app.css?v=2.32.0">
 </head>
 <body>
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -54,6 +54,7 @@
       <symbol id="i-wx-rain" viewBox="0 0 24 24"><path d="M7 15.5a4 4 0 0 1-.4-8 5.2 5.2 0 0 1 10-.9 4.5 4.5 0 0 1 .4 8.9zM8.5 18.4l-1 2.4M12.5 18.4l-1 2.4M16.5 18.4l-1 2.4"/></symbol>
       <symbol id="i-wx-storm" viewBox="0 0 24 24"><path d="M7 14.5a4 4 0 0 1-.4-8 5.2 5.2 0 0 1 10-.9 4.5 4.5 0 0 1 .4 8.9M12.8 11.5 10 16h3.6L11 21"/></symbol>
       <symbol id="i-wx-snow" viewBox="0 0 24 24"><path d="M7 14.5a4 4 0 0 1-.4-8 5.2 5.2 0 0 1 10-.9 4.5 4.5 0 0 1 .4 8.9zM8 18.4h.01M12 18.4h.01M16 18.4h.01M10 21h.01M14 21h.01"/></symbol>
+      <symbol id="i-wx-star" viewBox="0 0 24 24"><path d="M10.5 5l1.9 5.1 5.1 1.9-5.1 1.9-1.9 5.1-1.9-5.1L3.5 12l5.1-1.9zM18.5 4v4M16.5 6h4"/></symbol>
       <symbol id="i-wx-fog" viewBox="0 0 24 24"><path d="M7.5 12a3.8 3.8 0 0 1-.2-7.4 5 5 0 0 1 9.5-.7 4.2 4.2 0 0 1 .4 8.1M4 15.5h16M6 18.5h12M9 21.5h6"/></symbol>
       <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 16V5M7 9.5 12 4.5l5 5M5 20h14"/></symbol>
     </defs>
@@ -214,8 +215,9 @@
           <button type="button" role="radio" aria-checked="false" data-wx="days">預報</button>
           <button type="button" role="radio" aria-checked="false" data-wx="dawn">日出</button>
           <button type="button" role="radio" aria-checked="false" data-wx="dusk">日落</button>
+          <button type="button" role="radio" aria-checked="false" data-wx="star">觀星</button>
         </div>
-        <p class="hint">中央氣象署八百多個測站與雷達回波，每 5 分鐘更新。點測站看完整讀數。「預報」選一天，看全臺哪裡放晴。「日出」「日落」看接下來幾天哪裡見得到日出與夕陽。</p>
+        <p class="hint">中央氣象署八百多個測站與雷達回波，每 5 分鐘更新。點測站看完整讀數。「預報」選一天，看全臺哪裡放晴。「日出」「日落」看接下來幾天哪裡見得到日出與夕陽，「觀星」看哪裡夜裡放晴又少光害。</p>
       </div>
 
       <div class="group" id="quakeGroup">
@@ -340,6 +342,7 @@
         <button type="button" role="radio" aria-checked="false" data-wx="days">預報</button>
         <button type="button" role="radio" aria-checked="false" data-wx="dawn">日出</button>
         <button type="button" role="radio" aria-checked="false" data-wx="dusk">日落</button>
+        <button type="button" role="radio" aria-checked="false" data-wx="star">觀星</button>
       </div>
       <button class="icon-btn" id="wxClose" type="button" aria-label="關閉天氣圖層"><svg class="ic" aria-hidden="true"><use href="#i-close"/></svg></button>
     </div>
@@ -372,6 +375,7 @@
     <p class="card-horizon" id="cardHorizon" hidden></p>
     <p class="card-dawn" id="cardDawn" hidden></p>
     <p class="card-dawn dusk" id="cardDusk" hidden></p>
+    <p class="card-dawn star" id="cardStar" hidden></p>
     <p class="card-desc" id="cardDesc"></p>
     <div class="card-context" id="cardContext" hidden></div>
     <div class="card-actions">
@@ -471,6 +475,7 @@
       <li><b>日出與日落時段</b>：導覽點與百岳介紹卡寫下一次日出、下一次日落那三小時的署方預報，百岳用登山逐 3 小時預報，導覽點用所在鄉鎮逐 3 小時預報；讀不到時退回逐日預報並註明。導覽點另寫日出與日落時刻，東側有山稜時加寫「隔著山稜約幾點見光」：從日出起每分鐘看一次太陽當時方位上的地形，太陽上緣高過稜線的第一分鐘就是見光；西側有山稜時同樣從日落往回算，寫「約幾點隱入山後」。導覽點、百岳與登山預報點東西兩側 260 km 內的稜線已事先算好（近處約 35 m、遠處約 280 m 一格）；中央山脈在 100 km 外仍高出海平線，澎湖與西部沿海因此晚幾分鐘。含地球曲率與大氣折射，不含樹木、建物與雲。座標是當地的代表點，峽谷與陡坡換個位置會差很多。觀測點旁幾百公尺內的小起伏受地形資料解析度限制，少數地點會差到十分鐘。</li>
       <li><b>日出圖</b>：「天氣」→「日出」列出接下來三到四個早晨、逐 3 小時預報涵蓋得到的日子。金色是預報晴或多雲、日出後一小時內見得到太陽的地方；其餘照樣畫出，顏色較淡。預報取見到太陽的那個時段。名單依地區分組，不列水下與海上地點、科技園區、港口機場與工程設施，地圖上仍看得到。預報只到鄉鎮或山頂，不含低雲、霧霾與雲海。</li>
       <li><b>日落圖</b>：「天氣」→「日落」用同一套做法列出接下來幾個傍晚。橘色是預報晴或多雲、日落前半小時內還見得到太陽的地方（太陽那時約在地平線上 5° 以內）；更早就隱入山後的，顏色較淡。標「落海」的地方，太陽最後落在海平線上：日落方位上沒有地形高過海面，海平線在 80 km 以內（更高的山上看得更遠，但海平線多半隱在霞霧裡，不標）。日出圖以同一標準標「海上」。太陽已經隱入山後的地方，當天不再列出。</li>
+      <li><b>觀星圖</b>：「天氣」→「觀星」列出接下來幾晚適合看星星的地方。先取天黑後（太陽低於地平線 18°）沒有月亮的時段，其中逐 3 小時預報至少連續一小時是晴（不含多雲）、光害又少的才列入；月亮幾乎整夜在天上的晚上照樣列出，另外註明。底色是全天人造光與自然夜空亮度的比值，依 <a href="https://doi.org/10.1016/j.jqsrt.2018.04.028" target="_blank" rel="noopener">Duriscoe 等人 2018 年的模型</a>，由 300 km 內的衛星夜間燈光算出：比值超過 10 看不到銀河，4 以下（天頂約每平方角秒 21 等）才列入。夜間燈光是 VIIRS 每月無雲合成（Earth Observation Group），取自世界銀行 Light Every Night 開放資料（CC BY 4.0），用 2024 年 7 月到 2025 年 6 月的中位數。與 Globe at Night 的實測比對，光害少的地方多在 0.3 等以內；市區與路燈旁不準，所以只分等級、不寫星等。月出月落與氣象署 2026、2027 年時刻表相差 3 分鐘以內，未計山稜。不含低雲、霧霾，也不計山體遮住的燈光。</li>
       <li><b>雙點通視與落雨順流追蹤</b>：直線剖面自動解算 A↔B 視線通視性（Line-of-Sight）與最高遮擋山稜；落雨順流追蹤（快捷鍵 R）依 DEM 最陡梯度追蹤雨水從山坡匯入溪谷至出海口的 3D 水路與落差剖面。</li>
       <li><b>個人 GPX 匯入與高山雲海模擬</b>：支援拖曳或選取個人 GPX 軌跡檔貼合 3D 地形、坡度著色與沿線飛覽；高山雲海滑桿依逆溫層高程門檻模擬山谷雲海與百岳破雲景觀。</li>
       <li><b>山谷見光時窗與三節氣太陽軌跡</b>：耦合 360° DEM 實測天際線與 NOAA 太陽方程，解算山谷／峰頂東稜見光至西稜入影之實際直照時數，並於環景圖疊加夏至、春秋分、冬至全年太陽軌跡包絡線。</li>
@@ -590,6 +595,6 @@
     </div>
   </section>
   <button class="btn" id="tripBack" hidden>返回行程</button>
-  <script type="module" src="app.js?v=2.31.0"></script>
+  <script type="module" src="app.js?v=2.32.0"></script>
 </body>
 </html>

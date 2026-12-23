@@ -370,6 +370,9 @@ body.panel-collapsed .panel-toggle { left: var(--gap); }
 #wxDays { margin: 7px 0 0; }
 #wxDays button { min-height: 50px; padding: 5px 0 4px; color: var(--text); align-content: center; }
 #wxDays i { width: 62%; height: 4px; border-radius: 2px; background: linear-gradient(90deg, #ffd166 calc(var(--v) * 100%), rgba(126, 200, 255, .32) 0); }
+#wxDays .moon { width: 12px; height: 12px; margin-left: 4px; vertical-align: -1px; }
+.moon circle { fill: #39415a; }
+.moon path { fill: #fff3cf; }
 #wxDays small { font-size: 11px; color: var(--text-dim); }
 /* 日出圖與日落圖的地點名單；--sun 是當時的標示色 */
 .wx-pick { margin: 6px 6px 0; border-top: 1px solid var(--line); font-size: 12.5px; }
@@ -401,7 +404,7 @@ body.panel-collapsed .panel-toggle { left: var(--gap); }
 .wx-bar { margin: 8px 6px 0; padding-right: 84px; position: relative; }
 .wx-bar i { display: block; height: 6px; border-radius: 3px; }
 .wx-bar div { position: relative; height: 15px; font: 10.5px/15px var(--mono); color: var(--text-dim); }
-.wx-bar span { position: absolute; transform: translateX(-50%); }
+.wx-bar span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
 .wx-bar span[style="left:0.0%"] { transform: none; }
 .wx-bar em { position: absolute; left: calc(100% + 10px); top: -10px; font-style: normal; white-space: nowrap; }
 body:has(#tripBack:not([hidden])) .wx { top: calc(var(--gap) + 98px); }
@@ -457,10 +460,12 @@ body:has(#tWeather[aria-pressed="true"]) #cardNowMap { display: none; }
 .wx-rain { color: #7ec8ff; }
 .wx-snow { color: #d9f0ff; }
 .wx-storm { color: #ffab4a; }
+.wx-star { color: #c3cfff; }
 .card-metric { margin: 12px 0 0; font-size: 12.5px; color: var(--text-dim); }
 .card-sun { margin: 8px 0 0; font-size: 13px; color: #ffd88a; font-variant-numeric: tabular-nums; }
 .card-dawn { margin: 8px 0 0; font-size: 13px; line-height: 1.55; color: #ffd88a; font-variant-numeric: tabular-nums; }
 .card-dawn.dusk { color: #ffb48a; }
+.card-dawn.star { color: #b9c8ff; }
 .card-dawn span { display: flex; flex-wrap: wrap; align-items: center; gap: 0 5px; color: var(--text); }
 .card-dawn small { margin-left: 5px; font-size: 11.5px; color: var(--text-dim); }
 .card-horizon { margin: 4px 0 0; font-size: 12px; color: #9be15d; font-variant-numeric: tabular-nums; }

@@ -5,7 +5,7 @@
 // 地震目錄（USGS ComCat 快照＋即時補抓）與 PB2002 板塊邊界放在 quakes.json，開啟圖層時才載入。
 // 旅遊專項（自行車環島、步道、百岳、GPX、飛覽）的程式在 travel.js，資料在三份 JSON，都在第一次用到時才載入。
 import * as maplibregl from 'https://cdn.jsdelivr.net/npm/maplibre-gl@6.14.0/dist/maplibre-gl.mjs';
-import { SPOTS, TOURS } from './data.js?v=2.31.0';
+import { SPOTS, TOURS } from './data.js?v=2.32.0';
 
 // ---------------------------------------------------------------- 常數
 const TERRARIUM = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png';
@@ -196,7 +196,7 @@ const demFixes = new Map(); // 除錯用：修正過的圖磚與像素數
 // 往上竄的壞值只出現在 zoom 8–12 的縮小圖磚：基隆港、清水斷崖外海、宜蘭與雲林沿海等處冒出數百到 2,587 m 的假尖峰，zoom 13 起沒有。
 // dem-fix.json 是逐格對照 zoom 13 真值的更正表（tools/scan-dem.mjs）：高過該處真實最高點 40 m 以上的格子改成真實高程。
 // 讀不到時照原樣顯示，不擋住地形
-const demFixTable = fetch('./dem-fix.json?v=2.31.0', { signal: AbortSignal.timeout(8000) }).then((r) => { if (!r.ok) throw Error(`dem-fix.json ${r.status}`); return r.json(); }).then((d) => d.tiles, (err) => { console.warn('[dem-fix]', err); return {}; });
+const demFixTable = fetch('./dem-fix.json?v=2.32.0', { signal: AbortSignal.timeout(8000) }).then((r) => { if (!r.ok) throw Error(`dem-fix.json ${r.status}`); return r.json(); }).then((d) => d.tiles, (err) => { console.warn('[dem-fix]', err); return {}; });
 
 async function fetchTerrarium(z, x, y, signal) {
   const bmp = await createImageBitmap(await fetchDemBlob(z, x, y, signal), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
@@ -2123,7 +2123,7 @@ async function ridgeAngle(lon, lat, hObs, az) {
 // 導覽點、百岳與登山預報點兩側的稜線已用細密取樣算到 260 km，東側存在 dawn.json、西側存在 dusk.json（tools/bake-dawn.mjs）。
 // 中央山脈在 100 km 外仍高出海平線 1° 以上，澎湖與西部沿海的日出會因此晚幾分鐘；檔案讀不到、沒有這個地點或方位在範圍外時，才即時取地形（到 70 km）
 const ridgeFiles = {};
-const ridgeFile = (side) => ridgeFiles[side] ||= fetch(`./${side}.json?v=2.31.0`, { signal: AbortSignal.timeout(12000) }).then((r) => { if (!r.ok) throw Error(`${side}.json ${r.status}`); return r.json(); })
+const ridgeFile = (side) => ridgeFiles[side] ||= fetch(`./${side}.json?v=2.32.0`, { signal: AbortSignal.timeout(12000) }).then((r) => { if (!r.ok) throw Error(`${side}.json ${r.status}`); return r.json(); })
   .catch((err) => { console.warn('[ridge]', err); ridgeFiles[side] = null; return null; });
 // ocean：這個方位看出去是海平線
 async function ridgeSite(lon, lat, side = 'dawn') {
@@ -2952,7 +2952,7 @@ const travelEarlyClicks = [];
 function useTravel() {
   if (!travelImport) {
     travelTries++;
-    travelImport = import(`./travel.js?v=2.31.0${travelTries > 1 ? `&retry=${travelTries}` : ''}`).then((m) => {
+    travelImport = import(`./travel.js?v=2.32.0${travelTries > 1 ? `&retry=${travelTries}` : ''}`).then((m) => {
       m.init({ maplibregl, map, $, travel, ride, profile, beacon, cardEl, esc, pathIndex, clamp, fmtInt, isMobile, withTimeout,
         mapReady, viewPadding, relayout, distanceKm, bearingTo, compassWord, nextSunrise, computeHorizonSunrise, alpinePhysics, renderAlpineAtmoHtml, renderPathGradeHtml, renderCardNow, clearSpot, closeCard, setPlayIcon, stopTour, stopOrbit,
         stopQuakes, closeProfile, profileForSpot, showPathProfile, setSheet, toast, announceCard, announce, GRADE_STOPS, DIF_COLORS, EMPTY });
@@ -2972,9 +2972,9 @@ let WX = null, wxImport = null, wxTries = 0;
 function useWeather() {
   if (!wxImport) {
     wxTries++;
-    wxImport = import(`./即時天氣.js?v=2.31.0${wxTries > 1 ? `&retry=${wxTries}` : ''}`).then(async (m) => {
+    wxImport = import(`./即時天氣.js?v=2.32.0${wxTries > 1 ? `&retry=${wxTries}` : ''}`).then(async (m) => {
       await mapReady;
-      m.init({ maplibregl, map, $, esc, fmtInt, isMobile, distanceKm, compassWord, elevationAt, demTile, nextSunrise, nextSunset, dawnLight, duskLight, ridgeSite, SPOTS, FEATURED, relayout: settleLayout, selectSpot: (id) => { stopTour(); selectSpot(byId.get(id)); } });
+      m.init({ maplibregl, map, $, esc, fmtInt, isMobile, distanceKm, compassWord, elevationAt, demTile, sunPosition, nextSunrise, nextSunset, dawnLight, duskLight, ridgeSite, SPOTS, FEATURED, relayout: settleLayout, selectSpot: (id) => { stopTour(); selectSpot(byId.get(id)); } });
       WX = m;
       return m;
     });
@@ -2983,7 +2983,7 @@ function useWeather() {
   return wxImport;
 }
 
-// mode：temp、radar、rain、wind、days（預報）、dawn（日出）、dusk（日落），其他值為關閉
+// mode：temp、radar、rain、wind、days（預報）、dawn（日出）、dusk（日落）、star（觀星），其他值為關閉
 let wxWant = null;
 function setWeather(mode) {
   wxWant = mode || null;
@@ -3003,7 +3003,7 @@ function renderCardNow(at) {
   const el = $('cardNow'), token = ++nowToken;
   el.hidden = !at;
   $('cardWeek').hidden = true;
-  $('cardDawn').hidden = $('cardDusk').hidden = true;
+  $('cardDawn').hidden = $('cardDusk').hidden = $('cardStar').hidden = true;
   if (!at) return;
   el.textContent = '此刻天氣讀取中…';
   useWeather().then((m) => m.cardWeather(...at)).then((html) => { if (token === nowToken) el.innerHTML = html; }, (err) => {
@@ -3023,9 +3023,10 @@ function renderCardNow(at) {
     $('cardWeekBody').replaceChildren();
     $('cardWeek').hidden = false;
   });
-  // 日落圖開著時日落排在前面，手機的卡片不必往下捲就看得到
-  $('cardDawn')[WX?.mode() === 'dusk' ? 'before' : 'after']($('cardDusk'));
-  for (const [side, id] of [['dawn', 'cardDawn'], ['dusk', 'cardDusk']]) {
+  // 日出、日落、觀星依序排；圖上開著的那一種排最前面，手機的卡片不必往下捲就看得到
+  const lines = [['dawn', 'cardDawn'], ['dusk', 'cardDusk'], ['star', 'cardStar']], first = WX?.mode();
+  $('cardDesc').before(...[...lines].sort((a, b) => (b[0] === first) - (a[0] === first)).map(([, id]) => $(id)));
+  for (const [side, id] of lines) {
     useWeather().then((m) => m.cardSunTime(side, ...at)).then((html) => {
       if (token !== nowToken || !html) return;
       $(id).innerHTML = html;
@@ -3240,8 +3241,8 @@ function updateHudPos(lngLat) {
       if (e < 0) txt += ` · 水深 <b>${fmtInt(-e)}</b> m`;
       else if (e >= 1500) txt += ` · 海拔 <b>${fmtInt(e)}</b> m · 含氧 <b>${alpinePhysics(e).o2Pct}%</b>`;
       else txt += ` · 海拔 <b>${fmtInt(e)}</b> m`;
-      const t = WX?.tempAt(ll.lng, ll.lat, e);
-      if (t) txt += ` · 氣溫${t}`;
+      const t = WX?.readingAt(ll.lng, ll.lat, e);
+      if (t) txt += ` · ${t}`;
     } catch { /* 圖磚未取得時只顯示座標 */ }
     $('hudPos').innerHTML = txt;
     hudBusy = false;
@@ -3793,7 +3794,7 @@ $('deviceStart').onclick=async()=>{
       if (!first || point.time-first.time>20000) {first=point;return;}
       if (point.time-first.time<4000) return;
       try {
-        const api=await import('./即時交通.js?v=2.31.0');
+        const api=await import('./即時交通.js?v=2.32.0');
         if (run!==deviceRun) return;
         const base={local:{reports:[]},speeds:new Map()};
         const measured=api.withDeviceSpeed(base,first,point);
@@ -3876,7 +3877,7 @@ function updateLiveMap() {
 }
 
 async function queryTraffic(ids,sort,force,token) {
-  const api=await import('./即時交通.js?v=2.31.0');
+  const api=await import('./即時交通.js?v=2.32.0');
   let live=await api.traffic(force,ids.map(id=>tripPoint(byId.get(id))));
   if (token!==requestId) return;
   if (samplePair) {
@@ -4638,16 +4639,16 @@ function bindMap() {
       showQuakePopup(quake.list[f.properties.i]);
       return;
     }
-    // 手機沒有游標：點一下讀座標與海拔。開著氣溫圖時桌面也能點，多一行推估氣溫
+    // 手機沒有游標：點一下讀座標與海拔。開著氣溫圖或觀星圖時桌面也能點，多一行推估氣溫或光害
     const phone = isMobile();
-    if (phone || WX?.mode() === 'temp') {
+    if (phone || ['temp', 'star'].includes(WX?.mode())) {
       if (phone) setSheet(false);
       elevationAt(e.lngLat.lng, e.lngLat.lat, clamp(Math.floor(map.getZoom()) + 1, 6, 12)).then((v) => {
-        const t = WX?.tempAt(e.lngLat.lng, e.lngLat.lat, v);
+        const t = WX?.readingAt(e.lngLat.lng, e.lngLat.lat, v);
         if (!phone && !t) return;
         new maplibregl.Popup({ closeButton: false, offset: 8, maxWidth: '240px' })
           .setLngLat(e.lngLat)
-          .setHTML(`${e.lngLat.lat.toFixed(4)}°N ${e.lngLat.lng.toFixed(4)}°E<br>${v < 0 ? '水深' : '海拔'} <b>${fmtInt(Math.abs(v))}</b> m${t ? `<br>推估氣溫${t}` : ''}`)
+          .setHTML(`${e.lngLat.lat.toFixed(4)}°N ${e.lngLat.lng.toFixed(4)}°E<br>${v < 0 ? '水深' : '海拔'} <b>${fmtInt(Math.abs(v))}</b> m${t ? `<br>${t.startsWith('氣溫') ? '推估' : ''}${t}` : ''}`)
           .addTo(map);
       }).catch(() => {});
     }

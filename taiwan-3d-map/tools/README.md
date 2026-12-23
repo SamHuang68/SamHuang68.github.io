@@ -10,6 +10,7 @@
 | `peaks.json` | 百岳名單、測高、座標 | 中文維基百科「台灣百岳」（CC BY-SA 4.0）、Wikidata（CC0）、OSM（ODbL） |
 | `dawn.json`、`dusk.json` | 導覽點、百岳與署方登山預報點東側、西側 260 km 內的稜線仰角與看得到海平線的方位，換算「幾點見光」「幾點隱入山後」用 | Terrarium 高程（AWS Terrain Tiles）；登山預報點座標取自中央氣象署開放資料 |
 | `dem-fix.json` | zoom 8–12 地形圖磚的壞值更正表：格子序號與正確高程 | Terrarium 高程，以 zoom 13 為真值 |
+| `sky.png` | 觀星圖的光害格網，0.02 度一格：全天人造光與自然夜空亮度的比值，值 = 56 × log10(比值) + 113 | VIIRS DNB 每月無雲合成（Earth Observation Group／NOAA NCEI），世界銀行 Light Every Night（CC BY 4.0）；模型為 Duriscoe 等人 2018 |
 
 ## 重建步驟
 
@@ -22,10 +23,12 @@ node taiwan-3d-map/tools/prepare-travel.mjs
 node taiwan-3d-map/tools/elevate.mjs
 node taiwan-3d-map/tools/bake-travel.mjs --out=.cache/out
 node taiwan-3d-map/tools/bake-dawn.mjs --out=.cache/out
+node taiwan-3d-map/tools/bake-sky.mjs
 ```
 
 - `scan-dem.mjs` 找出縮小圖磚的壞值，約 100 秒、下載約 4,000 張圖磚。來源圖磚自 2017 年起沒有更新，平常不必重跑；重跑後要接著重跑 `bake-dawn.mjs`，稜線才會用到新的更正表。
 - `bake-dawn.mjs` 不需要前面幾步的快取，約 1 分鐘。導覽點座標或海拔、百岳名單有變動時要重跑；`weather` 測試組會檢查是否對得上。
+- `bake-sky.mjs` 只讀十二個月檔案裡涵蓋臺灣的圖塊，第一次約 1 分鐘、約 100 MB，之後用系統暫存資料夾裡的副本。要換年度時改檔頭的月份清單；格網範圍與換算式同時寫在 `即時天氣.js`，兩邊要一致。
 
 - `fetch.mjs` 可只更新部分來源，例如 `node taiwan-3d-map/tools/fetch.mjs quakes`。每個來源的擷取日期與版本（OSM 關係版本、維基 revid）記在快取的 `meta.json`，烘製時寫進輸出檔的 `retrieved` 欄位。
 - 快取預設在 `.cache/taiwan-3d-map/`（不納入版本控制），可用 `--cache=<目錄>` 改位置。

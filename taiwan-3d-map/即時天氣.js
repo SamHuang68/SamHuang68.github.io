@@ -1,4 +1,4 @@
-// 天氣：雷達回波、測站氣溫、雨量、風、一週預報與日出、日落地點貼在 3D 地形上；介紹卡顯示最近測站的現況與一週預報；行程顯示各站抵達時的預報。
+// 天氣：雷達回波、測站氣溫、雨量、風、一週預報與日出、日落、觀星地點貼在 3D 地形上；介紹卡顯示最近測站的現況與一週預報；行程顯示各站抵達時的預報。
 // app.js 第一次用到時才以 import() 載入。資料是中央氣象署開放資料（AWS 公開資料集 cwaopendata，免金鑰、允許跨來源讀取）。
 // 兩份測站檔合計約 2 MB，先取交通服務瘦身後的 /weather、/rain（各約 27 KB）；服務失聯時在瀏覽器用同一個函式直接讀署方檔案。
 const CWA = 'https://cwaopendata.s3.ap-northeast-1.amazonaws.com/';
@@ -8,7 +8,7 @@ const MAX_AGE = 3 * 3600; // 觀測超過 3 小時的測站不顯示
 const RAD = Math.PI / 180;
 
 let C, map, $;
-const S = { mode: null, token: 0, timer: 0, radar: null, points: [], popup: null, day: null, sun: {}, field: null, fieldId: 0 }; // day、sun.dawn、sun.dusk：預報圖、日出圖與日落圖選的日子（臺灣時間的日序）
+const S = { mode: null, token: 0, timer: 0, radar: null, points: [], popup: null, day: null, sun: {}, field: null, fieldId: 0 }; // day、sun.dawn、sun.dusk、sun.star：預報圖、日出圖、日落圖與觀星圖選的日子（臺灣時間的日序）
 
 // 色階：[值, 顏色]。雷達色標由署方圖檔與同時刻的數值網格（O-A0059-001）逐格比對得出
 const RADAR_RAMP = [[0, '#00ffff'], [7, '#007fff'], [14, '#0000ff'], [15, '#00ff00'], [25, '#009600'], [30, '#ffff00'], [35, '#ffc800'], [40, '#ff7800'], [45, '#ff0000'], [55, '#b40000'], [60, '#ff00ff'], [65, '#9600ff']];
@@ -16,6 +16,8 @@ const TEMP_RAMP = [[-6, '#8f7bff'], [0, '#6fb4ff'], [8, '#58d6d6'], [15, '#8ee57
 const WIND_RAMP = [[0, '#a9bccb'], [3.4, '#7fe0c0'], [8, '#ffe06a'], [10.8, '#ffab4a'], [17.2, '#ff5a42'], [28, '#d24bff']];
 // 雨量分級用署方的 24 小時門檻：大雨 80、豪雨 200、大豪雨 350、超大豪雨 500 毫米
 const RAIN_RAMP = [[0.5, '#a9ecff'], [10, '#5cb6ff'], [40, '#5be08a'], [80, '#ffe04f'], [200, '#ff8a3d'], [350, '#ff4a4a'], [500, '#d24bff']];
+// 光害：全天人造光與自然夜空亮度比值的對數（以 10 為底）
+const GLOW_RAMP = [[-0.5, '#050916'], [0, '#0b1a40'], [0.6, '#2f4fa8'], [1, '#a8477f'], [1.5, '#ff9447'], [2, '#ffe7a3']];
 
 const mix = (a, b, t) => `#${[1, 3, 5].map((i) => Math.round(parseInt(a.slice(i, i + 2), 16) * (1 - t) + parseInt(b.slice(i, i + 2), 16) * t).toString(16).padStart(2, '0')).join('')}`;
 function rampColor(ramp, v) {
@@ -73,7 +75,7 @@ async function read(kind) {
     data = await r.json();
   } catch (err) {
     if (alone) throw err;
-    const m = await import('../scripts/路況服務.mjs?v=2.31.0');
+    const m = await import('../scripts/路況服務.mjs?v=2.32.0');
     const signal = AbortSignal.timeout(20000);
     data = await (isForecast(kind) ? m.forecast(`/${kind}`, signal) : m[kind === 'weather' ? 'currentWeather' : 'currentRain'](signal));
   }
@@ -161,7 +163,7 @@ function addLayers() {
 // 預報圖：每個地點一個天氣圖示，氣溫在下方。圖示沿用畫面上的同一組線稿，墊深色圓底
 async function addForecastLayer() {
   if (map.getLayer('wx-days')) return;
-  await Promise.all(RANK.map(async (kind) => {
+  await Promise.all([...RANK, 'star'].map(async (kind) => {
     const px = 56, el = document.getElementById(`i-wx-${kind}`), img = new Image();
     img.src = `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${px}" height="${px}" viewBox="-5 -5 34 34"><circle cx="12" cy="12" r="16" fill="#0b0f15" fill-opacity=".86" stroke="${KIND_COLOR[kind]}" stroke-opacity=".7"/><g fill="none" stroke="${KIND_COLOR[kind]}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${el.innerHTML}</g></svg>`)}`;
     await img.decode();
@@ -243,9 +245,10 @@ function showField(rows) {
   if (map.getLayer('wx-field')) map.setLayoutProperty('wx-field', 'visibility', S.field ? 'visible' : 'none');
 }
 
-// 氣溫圖開著時，陸地上任一點的推估氣溫；其他情形回傳空字串
-export function tempAt(lon, lat, elev) {
-  return S.mode === 'temp' && S.field && elev > 0 && inLand(lon, lat) ? `約 <b>${num(S.field.at(lon, lat, elev))}°C</b>` : '';
+// 游標或點選處的讀數：氣溫圖是陸地上的推估氣溫，觀星圖是光害等級；其他情形回傳空字串
+export function readingAt(lon, lat, elev) {
+  if (S.mode === 'star') return S.glow ? glowWord(S.glow(lon, lat)) : '';
+  return S.mode === 'temp' && S.field && elev > 0 && inLand(lon, lat) ? `氣溫約 <b>${num(S.field.at(lon, lat, elev))}°C</b>` : '';
 }
 
 function showRadar(r) {
@@ -273,6 +276,7 @@ const LEGEND = {
   temp: { ramp: TEMP_RAMP, ticks: [0, 10, 20, 30], unit: '°C' },
   rain: { ramp: RAIN_RAMP, ticks: [10, 80, 200, 350, 500], unit: 'mm／24 小時', steps: true },
   wind: { ramp: WIND_RAMP, ticks: [0, 8, 17.2, 28], unit: 'm/s' },
+  star: { ramp: GLOW_RAMP, ticks: [[0.05, '銀河清楚'], [0.8, '偏淡'], [1.5, '看不到銀河']], unit: '光害' },
 };
 function drawLegend(mode) {
   const { ramp, ticks, unit, steps } = LEGEND[mode];
@@ -280,7 +284,7 @@ function drawLegend(mode) {
   // 雨量級距差很多，色條改成等寬分級
   const at = steps ? (v) => (ramp.findIndex((x) => x[0] === v) / (ramp.length - 1)) * 100 : (v) => ((v - lo) / (hi - lo)) * 100;
   $('wxBar').innerHTML = `<i style="background:linear-gradient(90deg,${ramp.map(([v, c]) => `${c} ${at(v).toFixed(1)}%`).join(',')})"></i>`
-    + `<div>${ticks.map((v) => `<span style="left:${at(v).toFixed(1)}%">${v}</span>`).join('')}<em>${unit}</em></div>`;
+    + `<div>${ticks.map((v) => [v].flat()).map(([v, name = v]) => `<span style="left:${at(v).toFixed(1)}%">${name}</span>`).join('')}<em>${unit}</em></div>`;
 }
 
 const span = (rows) => {
@@ -301,6 +305,7 @@ function freezingLevel(rows) {
 
 const items = (...a) => a.filter(Boolean).map((x) => `<span>${x}</span>`).join(' ');
 function describe(mode, data) {
+  if (mode === 'star') return describeStar(data);
   if (SUN[mode]) {
     const K = SUN[mode], on = S.sun[mode], { week, date } = dayName(on), good = goodTimes(data, on), ts = data.points.flatMap((p) => p.times.filter((m) => m.day === on).map((m) => m.sea));
     const spots = good.filter((x) => !x.p.official), peaks = good.length - spots.length, ocean = spots.filter((x) => x.m.ocean).length;
@@ -346,7 +351,8 @@ function showWarnings(data) {
 
 // ---------------------------------------------------------------- 開關
 export const mode = () => S.mode;
-const isPicker = (m) => m === 'days' || !!SUN[m]; // 選日子的三張圖，沒有色階
+const SHOW = { days: showDays, dawn: showSun, dusk: showSun, star: showStar };
+const isPicker = (m) => !!SHOW[m]; // 選日子的四張圖
 
 function paint() {
   $('tWeather').setAttribute('aria-pressed', String(!!S.mode));
@@ -356,9 +362,9 @@ function paint() {
     b.tabIndex = on ? 0 : -1;
   }
   $('wx').hidden = !S.mode;
-  $('wxBar').hidden = isPicker(S.mode);
+  $('wxBar').hidden = !LEGEND[S.mode];
   $('wxDays').hidden = !isPicker(S.mode);
-  $('wxPick').hidden = true; // 日出圖與日落圖的名單，算好才顯示
+  $('wxPick').hidden = true; // 日出、日落與觀星圖的名單，算好才顯示
 }
 
 export function setMode(m) {
@@ -368,14 +374,14 @@ export function setMode(m) {
   clearInterval(S.timer);
   paint();
   addLayers();
-  for (const id of ['wx-radar', 'wx-field']) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', 'none');
+  for (const id of ['wx-radar', 'wx-field', 'wx-sky']) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', 'none');
   // 關掉時連圖層一起隱藏，地圖右下角的資料來源才會跟著收起
   for (const id of ['wx-dot', 'wx-wind', 'wx-label']) map.setLayoutProperty(id, 'visibility', m ? 'visible' : 'none');
   map.getSource('wx').setData(EMPTY);
   if (map.getLayer('wx-days')) map.setLayoutProperty('wx-days', 'visibility', isPicker(m) ? 'visible' : 'none');
   if (!m) { S.token++; C.relayout(); return; }
   if (LEGEND[m]) drawLegend(m);
-  else $('wxDays').replaceChildren();
+  if (isPicker(m)) $('wxDays').replaceChildren();
   $('wxText').textContent = '讀取中央氣象署資料中…';
   $('wxWarn').hidden = true;
   S.timer = setInterval(() => { if (!document.hidden) refresh(); }, REFRESH);
@@ -386,10 +392,10 @@ async function refresh() {
   const token = ++S.token, m = S.mode;
   load('weather').then((d) => { if (token === S.token) showWarnings(d); }, () => { if (token === S.token) showWarnings({ warnings: null }); });
   try {
-    const data = m === 'radar' ? await loadRadar() : m === 'days' ? await loadDays() : SUN[m] ? await loadSun(m) : await load(m === 'rain' ? 'rain' : 'weather');
+    const data = m === 'radar' ? await loadRadar() : m === 'days' ? await loadDays() : m === 'star' ? await loadStar() : SUN[m] ? await loadSun(m) : await load(m === 'rain' ? 'rain' : 'weather');
     if (token !== S.token) return;
     if (m === 'radar') showRadar(data);
-    else if (isPicker(m)) (m === 'days' ? showDays : showSun)(data);
+    else if (isPicker(m)) SHOW[m](data);
     else {
       S.points = data.rows;
       if (m === 'temp') showField(data.rows);
@@ -401,7 +407,7 @@ async function refresh() {
     if (token !== S.token) return;
     console.warn('[weather]', err);
     // 已有雷達圖時留著，時間照實標示；沒有任何資料才說讀不到
-    $('wxText').innerHTML = m === 'radar' && S.radar ? `${describe(m, S.radar)}<span>更新失敗，沿用上一張</span>` : '<span>中央氣象署資料暫時讀不到，5 分鐘後自動再試。</span><button type="button" class="linklike" id="wxRetry">現在重試</button>';
+    $('wxText').innerHTML = m === 'radar' && S.radar ? `${describe(m, S.radar)}<span>更新失敗，沿用上一張</span>` : `<span>${err.what || '中央氣象署資料'}暫時讀不到，5 分鐘後自動再試。</span><button type="button" class="linklike" id="wxRetry">現在重試</button>`;
     if (m === 'radar' && S.radar) showRadar(S.radar);
     $('wxRetry')?.addEventListener('click', () => { for (const k in store) store[k].tried = 0; setMode(m); });
   }
@@ -466,11 +472,12 @@ const minute = (date) => Math.round(date / 60000) * 60; // 時刻取整到分鐘
 const relDay = (day) => ['今天', '明天'][day - dayOf(Date.now() / 1000)] || dayName(day).week;
 
 const RANK = ['sun', 'part', 'cloud', 'fog', 'rain', 'snow', 'storm']; // 由好到差
-const KIND_COLOR = { sun: '#ffd166', part: '#ffd166', cloud: '#cfd8df', fog: '#cfd8df', rain: '#7ec8ff', snow: '#d9f0ff', storm: '#ffab4a' }; // 同 app.css 的 .wx-*
+const KIND_COLOR = { sun: '#ffd166', part: '#ffd166', cloud: '#cfd8df', fog: '#cfd8df', rain: '#7ec8ff', snow: '#d9f0ff', storm: '#ffab4a', star: '#c3cfff' }; // 同 app.css 的 .wx-*
 const SKY_ICON = [[/雪/, 'snow'], [/雷/, 'storm'], [/雨/, 'rain'], [/霧/, 'fog'], [/晴.*雲|雲.*晴/, 'part'], [/晴/, 'sun']];
 const skyKind = (t) => SKY_ICON.find(([re]) => re.test(t))?.[1] || 'cloud';
 const fair = (t) => !/雨|雪|雷|霧/.test(t) && !t.startsWith('陰'); // 晴或多雲：「多雲時陰」算多雲，「陰時多雲」算陰
-const skyIcon = (t) => `<svg class="ic wx-ic wx-${skyKind(t)}" aria-hidden="true"><use href="#i-wx-${skyKind(t)}"/></svg>`;
+const icon = (kind) => `<svg class="ic wx-ic wx-${kind}" aria-hidden="true"><use href="#i-wx-${kind}"/></svg>`;
+const skyIcon = (t) => icon(skyKind(t));
 const range = (lo, hi) => (lo === null ? '—' : lo === hi ? `${num(lo, 0)}°C` : `${num(lo, 0)}–${num(hi, 0)}°C`);
 const rainText = (p) => (p === null ? '—' : `${p}%`);
 
@@ -536,14 +543,13 @@ async function loadDays() {
   return { points, missing: missing.size, issued: Math.min(...points.flatMap((p) => p.issued ?? [])) };
 }
 
-function dayButtons(data, days, on, total, count, what) {
-  const today = dayOf(Date.now() / 1000);
+function dayButtons(data, days, on, total, count, what, now = [dayOf(Date.now() / 1000), '今天'], mark = () => ['', '']) {
   S.data = data;
   S.points = data.points;
   $('wxDays').setAttribute('aria-label', `選一天看預報；數字是${what}的導覽點`);
   $('wxDays').innerHTML = days.map((d) => {
-    const { week, date } = dayName(d), n = count(d);
-    return `<button type="button" data-day="${d}" aria-pressed="${d === on}" aria-label="${date} ${week}，${n} 處${what}"><b>${d === today ? '今天' : week}</b><i style="--v:${(n / total).toFixed(3)}"></i><small>${n} 處</small></button>`;
+    const { week, date } = dayName(d), n = count(d), [sign, words] = mark(d);
+    return `<button type="button" data-day="${d}" aria-pressed="${d === on}" aria-label="${date} ${week}，${n} 處${what}${words}"><b>${d === now[0] ? now[1] : week}${sign}</b><i style="--v:${(n / total).toFixed(3)}"></i><small>${n} 處</small></button>`;
   }).join('');
 }
 
@@ -571,14 +577,23 @@ function bindDays() {
   $('wxDays').addEventListener('click', (e) => {
     const b = e.target.closest('button');
     if (!b || !S.data) return;
-    const K = SUN[S.mode];
-    if (K) S.sun[S.mode] = +b.dataset.day; else S.day = +b.dataset.day;
+    if (S.mode === 'days') S.day = +b.dataset.day; else S.sun[S.mode] = +b.dataset.day;
     S.popup?.remove();
-    (K ? showSun : showDays)(S.data);
+    SHOW[S.mode](S.data);
     $('wxText').innerHTML = describe(S.mode, S.data);
     $('wxDays').querySelector('[aria-pressed=true]').focus();
-    const at = S.card; // 開著的介紹卡一起換到這天
-    if (K && at && !$(K.card).hidden) cardSunTime(S.mode, ...at).then((html) => { if (html && S.card[0] === at[0] && S.card[1] === at[1]) $(K.card).innerHTML = html; });
+    redrawCard();
+  });
+}
+
+// 開著的介紹卡一起換到圖上選的那天
+function redrawCard() {
+  const at = S.card, id = { ...CARD, days: null }[S.mode];
+  if (!at || !id || $('cardNow').hidden) return;
+  cardSunTime(S.mode, ...at).then((html) => {
+    if (!html || S.card[0] !== at[0] || S.card[1] !== at[1]) return;
+    $(id).innerHTML = html;
+    $(id).hidden = false;
   });
 }
 
@@ -595,7 +610,7 @@ function daysClick(box) {
   const phone = C.isMobile(), below = phone || map.project([p.lon, p.lat]).y < $('wx').getBoundingClientRect().bottom + 280;
   if (phone) map.easeTo({ center: [p.lon, p.lat], duration: 350 });
   S.popup = new C.maplibregl.Popup({ closeButton: false, offset: 10, maxWidth: phone ? '324px' : '330px', ...(below && { anchor: 'top' }) }).setLngLat([p.lon, p.lat])
-    .setHTML(`<b>${C.esc(p.name)}</b> · 署方登山預報點${SUN[S.mode] ? sunList(SUN[S.mode], p.times) : weekList(p.days)}中央氣象署 ${hm(S.data.issued)} 發布`).addTo(map);
+    .setHTML(`<b>${C.esc(p.name)}</b> · 署方登山預報點${S.mode === 'star' ? starList(p) : SUN[S.mode] ? sunList(SUN[S.mode], p.times) : weekList(p.days)}中央氣象署 ${hm(S.data.issued)} 發布`).addTo(map);
   return true;
 }
 
@@ -614,14 +629,16 @@ async function forecastAt(point, sec) {
 // ---------------------------------------------------------------- 日出與日落時段
 // 日出與日落共用同一套算法，只差方向與用詞。limit：日出後或日落前幾分鐘內見得到太陽才列入；太陽離地平線愈高愈不像夕陽，日落取半小時（約 5°）
 const SUN = {
-  dawn: { name: '日出', part: '清晨', limit: 60, step: 1, seen: '又見得到太陽', ocean: '太陽從海面升起', tag: '海上', sea: '海上日出', ridge: '見光', hue: '#ffd88a', card: 'cardDawn', what: '晴或多雲又見得到日出',
+  dawn: { name: '日出', part: '清晨', limit: 60, step: 1, seen: '又見得到太陽', ocean: '太陽從海面升起', tag: '海上', sea: '海上日出', ridge: '見光', hue: '#ffd88a', what: '晴或多雲又見得到日出',
     next: (...a) => C.nextSunrise(...a), light: (...a) => C.dawnLight(...a), behind: (t) => `，隔著山稜約 <b>${t}</b> 見光`, never: '，山稜擋住，上午照不到太陽' },
-  dusk: { name: '日落', part: '傍晚', limit: 30, step: -1, seen: '日落前半小時還見得到太陽', ocean: '太陽落入海面', tag: '落海', sea: '落海', ridge: '隱入山後', hue: '#ffb48a', card: 'cardDusk', what: '晴或多雲又見得到夕陽',
+  dusk: { name: '日落', part: '傍晚', limit: 30, step: -1, seen: '日落前半小時還見得到太陽', ocean: '太陽落入海面', tag: '落海', sea: '落海', ridge: '隱入山後', hue: '#ffb48a', what: '晴或多雲又見得到夕陽',
     next: (...a) => C.nextSunset(...a), light: (...a) => C.duskLight(...a), behind: (t) => `，約 <b>${t}</b> 隱入山後`, never: '，山稜擋住，下午照不到太陽' },
 };
 // 介紹卡：下一次日出或日落那個時段的預報。百岳卡片已有日出時刻與日照窗，只寫天氣；導覽點另寫時刻，有山稜時加寫見到太陽（或太陽隱入山後）的時刻。
 // 寫日期不寫「明天」，卡片開著過了午夜也不會錯。日出圖或日落圖開著時寫圖上選的那天
+export const CARD = { dawn: 'cardDawn', dusk: 'cardDusk', star: 'cardStar' };
 export async function cardSunTime(side, lon, lat, elev, place = {}) {
+  if (side === 'star') return cardStar(lon, lat, elev, place);
   S.card = [lon, lat, elev, place];
   const K = SUN[side], h = Math.max(0, elev), on = S.mode === side && S.sun[side], now = new Date(Math.max(Date.now(), on ? (on * DAY_S - TPE) * 1000 : 0)), sea = K.next(lat, lon, h, now);
   const lost = (err) => { console.warn('[weather]', err); }; // 讀不到為 undefined，附近沒有預報點為 null
@@ -644,22 +661,15 @@ const NOT_VIEW = new Set(['changhua_wind', 'thsr_express', 'kaohsiung_port', 'ta
 const isView = (s) => s.elev >= 0 && (s.group !== 'tech' || s.id === 'lulin_observatory') && !NOT_VIEW.has(s.id);
 const REGIONS = [['北部', '基隆市臺北市新北市桃園市新竹市新竹縣'], ['中部', '苗栗縣臺中市彰化縣南投縣雲林縣'], ['南部', '嘉義縣嘉義市臺南市高雄市屏東縣'], ['東部', '宜蘭縣花蓮縣臺東縣'], ['離島', '澎湖縣金門縣連江縣']];
 
-async function loadSun(side) {
-  const K = SUN[side];
+// 導覽點與登山預報點逐一取逐 3 小時預報，交給 build(地點, 海拔, 時段, 氣溫換算) 算出每天一筆
+const slotsOf = async (point) => (await load(point.hoursId)).rows.find((x) => x[0] === point.name)?.[3] || [];
+async function loadPlaces(build) {
   const missing = new Set(); // 個別縣市讀不到時略過並註明，不影響其他地點
   const [{ rows, issued }, high] = await Promise.all([load('mountains'), load('mountain-hours').catch(() => null)]);
   if (!high) missing.add('高山逐時預報');
   const times = async (p, h, point) => {
-    const mountain = point.hoursId === 'mountain-hours', out = [];
-    if (mountain && !high) return out;
-    const slots = (mountain ? high : await load(point.hoursId)).rows.find((x) => x[0] === point.name)?.[3] || [];
-    for (let k = 0; k < 5; k++) {
-      const { sea, date, ocean } = await K.light(p.lat, p.lon, h, new Date(Date.now() + k * DAY_S * 1000), K.limit), sec = minute(sea.date), lit = date && minute(date);
-      const s = slotAt(slots, lit || sec), near = lit && Math.abs(lit - sec) < LATE;
-      // 今天傍晚太陽已經隱入山後的地方不再列出
-      if (s && (lit || sec) > Date.now() / 1000) out.push({ day: dayOf(sec), sea: sec, lit: near ? sec : lit, ocean: near && ocean, f: slotForecast(s, point.shift) });
-    }
-    return out;
+    if (point.hoursId === 'mountain-hours' && !high) return [];
+    return build(p, h, await slotsOf(point), point.shift);
   };
   const points = await Promise.all([
     ...C.SPOTS.map(async (s) => {
@@ -680,24 +690,46 @@ async function loadSun(side) {
   return { points: known, missing: [...missing], issued: Math.min(...known.map((p) => p.issued)) };
 }
 
+const loadSun = (side) => loadPlaces(async (p, h, slots, shift) => {
+  const K = SUN[side], out = [];
+  for (let k = 0; k < 5; k++) {
+    const { sea, date, ocean } = await K.light(p.lat, p.lon, h, new Date(Date.now() + k * DAY_S * 1000), K.limit), sec = minute(sea.date), lit = date && minute(date);
+    const s = slotAt(slots, lit || sec), near = lit && Math.abs(lit - sec) < LATE;
+    // 今天傍晚太陽已經隱入山後的地方不再列出
+    if (s && (lit || sec) > Date.now() / 1000) out.push({ day: dayOf(sec), sea: sec, lit: near ? sec : lit, ocean: near && ocean, f: slotForecast(s, shift) });
+  }
+  return out;
+});
+
 const goodTimes = (data, day) => data.points.flatMap((p) => { const m = p.view && p.times.find((x) => x.day === day); return m && m.lit && fair(m.f.text) ? [{ p, m }] : []; });
+
+// 多數地點都有預報的日子才能選；還沒選過就用最近的一天
+function pickDays(mode, spots) {
+  const days = [...new Set(spots.flatMap((p) => p.times.map((m) => m.day)))].sort((a, b) => a - b).filter((d) => spots.filter((p) => p.times.some((m) => m.day === d)).length > spots.length / 2);
+  if (!days.includes(S.sun[mode])) S.sun[mode] = days[0];
+  return days;
+}
+
+// 地點名單，依地區分組
+function drawPick(sorted, hue, row) {
+  const html = REGIONS.map(([name, counties]) => {
+    const list = sorted.filter((x) => counties.includes(x.p.town.slice(0, 3)));
+    return list.length ? `<div><b>${name}</b><span>${list.map((x) => { const r = row(x); return `<button type="button" data-spot="${x.p.id}" aria-label="${C.esc(x.p.name)}，${C.esc(r.words)}">${r.icon}${C.esc(x.p.name)} <i>${r.tag ? `<small>${r.tag}</small>` : ''}<b>${r.time}</b></i></button>`; }).join('')}</span></div>` : '';
+  }).join('');
+  if (S.pick !== html) $('wxPickList').innerHTML = S.pick = html; // 定時更新而內容沒變時不重畫，捲動位置與焦點留著
+  $('wxPick').style.setProperty('--sun', hue);
+  $('wxPick').hidden = !sorted.length;
+}
 
 function showSun(data) {
   const side = S.mode, K = SUN[side];
   const spots = data.points.filter((p) => p.id);
-  const days = [...new Set(spots.flatMap((p) => p.times.map((m) => m.day)))].sort((a, b) => a - b).filter((d) => spots.filter((p) => p.times.some((m) => m.day === d)).length > spots.length / 2);
-  if (!days.includes(S.sun[side])) S.sun[side] = days[0];
+  const days = pickDays(side, spots);
   dayButtons(data, days, S.sun[side], spots.filter((p) => p.view).length, (d) => goodTimes(data, d).filter((x) => x.p.id).length, K.what);
   const good = goodTimes(data, S.sun[side]), set = new Set(good.map((x) => x.p));
   // 名單依地區分組，晴在前、降雨機率低的在前
   const sorted = good.filter((x) => x.p.id).sort((a, b) => RANK.indexOf(skyKind(a.m.f.text)) - RANK.indexOf(skyKind(b.m.f.text)) || (a.m.f.pop ?? 0) - (b.m.f.pop ?? 0) || a.p.rank - b.p.rank || a.m.lit - b.m.lit);
-  const html = REGIONS.map(([name, counties]) => {
-    const list = sorted.filter((x) => counties.includes(x.p.town.slice(0, 3)));
-    return list.length ? `<div><b>${name}</b><span>${list.map(({ p, m }) => `<button type="button" data-spot="${p.id}" aria-label="${C.esc(p.name)}，${C.esc(m.f.text)}，${hm(m.lit)} ${sunWord(K, m)}">${skyIcon(m.f.text)}${C.esc(p.name)} <i>${m.ocean ? `<small>${K.tag}</small>` : ''}<b>${hm(m.lit)}</b></i></button>`).join('')}</span></div>` : '';
-  }).join('');
-  if (S.pick !== html) $('wxPickList').innerHTML = S.pick = html; // 定時更新而內容沒變時不重畫，捲動位置與焦點留著
-  $('wxPick').style.setProperty('--sun', K.hue);
-  $('wxPick').hidden = !sorted.length;
+  drawPick(sorted, K.hue, ({ m }) => ({ icon: skyIcon(m.f.text), tag: m.ocean && K.tag, time: hm(m.lit), words: `${m.f.text}，${hm(m.lit)} ${sunWord(K, m)}` }));
   map.getSource('wx').setData({ type: 'FeatureCollection', features: data.points.flatMap((p, i) => {
     const m = p.times.find((x) => x.day === S.sun[side]), on = set.has(p);
     return m ? [{ type: 'Feature', properties: { i, kind: skyKind(m.f.text), k: p.rank + (on ? 0 : 3), ...(on ? { hue: K.hue } : { dim: 1 }), s: m.lit ? hm(m.lit) : '', l: `${p.name}\n${m.lit ? `${hm(m.lit)} ` : ''}${sunWord(K, m)}` }, geometry: { type: 'Point', coordinates: [p.lon, p.lat] } }] : [];
@@ -707,6 +739,180 @@ function showSun(data) {
 
 const sunWord = (K, m) => (!m.lit ? '山稜擋住' : m.lit !== m.sea ? K.ridge : m.ocean ? K.sea : K.name);
 const sunList = (K, list) => `<ol class="wk mornings">${list.map((m) => { const { day, lit, f } = m; return `<li><b>${relDay(day)}</b><i>${dayName(day).date}</i>${skyIcon(f.text)}<span>${C.esc(f.text)}</span><b>${range(f.lo, f.hi)}</b><span>${lit ? `${hm(lit)} ` : ''}${sunWord(K, m)}</span></li>`; }).join('')}</ol>`;
+
+// ---------------------------------------------------------------- 觀星圖：接下來幾晚，哪裡放晴又少光害，幾點沒有月光
+// 光害是全天人造光與自然夜空亮度的比值，由 tools/bake-sky.mjs 算成 8 位元格網 sky.png（值 = 56 × log10(比值) + 113）。
+// 10 以上看不到銀河（Duriscoe 等人 2018）；4 約為天頂每平方角秒 21 等，銀河看得清楚，以此為列入名單的界線
+const GLOW = { west: 118, south: 21.6, step: 0.02 }, DARK_SITE = 4; // 格網同 bake-sky.mjs 的 GRID
+const glowWord = (v) => (v <= 1 ? '光害很少' : v <= DARK_SITE ? '光害少' : v <= 10 ? '光害中等，銀河偏淡' : '光害重，看不到銀河');
+const STAR_HUE = '#b9c8ff';
+
+let glowJob = null;
+const loadGlow = () => glowJob ||= (async () => {
+  const r = await fetch('./sky.png?v=2.32.0', { signal: AbortSignal.timeout(12000) });
+  if (!r.ok) throw Error(`sky.png ${r.status}`);
+  const img = await createImageBitmap(await r.blob(), { colorSpaceConversion: 'none' }), { width: w, height: h } = img;
+  const cv = Object.assign(document.createElement('canvas'), { width: w, height: h }), g = cv.getContext('2d', { willReadFrequently: true });
+  g.drawImage(img, 0, 0);
+  const px = g.getImageData(0, 0, w, h).data, at = (i, j) => px[(Math.max(0, Math.min(h - 1, j)) * w + Math.max(0, Math.min(w - 1, i))) * 4];
+  // 格心之間雙線性內插（對數值）
+  S.glow = (lon, lat) => {
+    const x = (lon - GLOW.west) / GLOW.step - 0.5, y = h - 0.5 - (lat - GLOW.south) / GLOW.step, i = Math.floor(x), j = Math.floor(y), u = x - i, v = y - j;
+    return 10 ** (((at(i, j) * (1 - u) + at(i + 1, j) * u) * (1 - v) + (at(i, j + 1) * (1 - u) + at(i + 1, j + 1) * u) * v - 113) / 56);
+  };
+  S.glowBox = [GLOW.west, GLOW.south, GLOW.west + w * GLOW.step, GLOW.south + h * GLOW.step];
+  return S.glow;
+})().catch((err) => { glowJob = null; throw Object.assign(err, { what: '光害資料' }); });
+
+// 光害底色：逐列換成麥卡托，四邊淡出，不留方框
+async function showGlow() {
+  if (!map.getLayer('wx-sky')) {
+    const [w, s, e, n] = S.glowBox, W = 460, my = (lat) => Math.log(Math.tan(Math.PI / 4 + (lat * RAD) / 2)), H = Math.round((W * (my(n) - my(s))) / ((e - w) * RAD));
+    const cv = document.createElement('canvas'), img = new ImageData(W, H);
+    Object.assign(cv, { width: W, height: H });
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const lat = (2 * Math.atan(Math.exp(my(n) - ((y + 0.5) / H) * (my(n) - my(s)))) - Math.PI / 2) / RAD, lon = w + ((x + 0.5) / W) * (e - w);
+      const c = parseInt(rampColor(GLOW_RAMP, Math.log10(S.glow(lon, lat))).slice(1), 16), edge = Math.min(x, y, W - 1 - x, H - 1 - y) / 36;
+      img.data.set([c >> 16, (c >> 8) & 255, c & 255, 255 * Math.min(1, edge) ** 1.5], (y * W + x) * 4);
+    }
+    cv.getContext('2d').putImageData(img, 0, 0);
+    if (!map.getSource('wx-sky')) map.addSource('wx-sky', { type: 'image', url: cv.toDataURL(), coordinates: [[w, n], [e, n], [e, s], [w, s]] });
+    map.getSource('wx-sky').attribution = '夜間燈光 VIIRS，EOG／世界銀行（CC BY 4.0）'; // image 來源不收 attribution 選項，直接設在物件上
+    map.addLayer({ id: 'wx-sky', type: 'raster', source: 'wx-sky', paint: { 'raster-opacity': 0.8, 'raster-fade-duration': 0, 'raster-resampling': 'linear' } }, map.getLayer('shade') ? 'shade' : undefined);
+  }
+  map.setLayoutProperty('wx-sky', 'visibility', 'visible');
+}
+
+// 月亮的位置與被照亮的比例：《天文年曆》低精度公式，位置誤差約 0.3°
+function moonAt(sec) {
+  const n = sec / DAY_S + 2440587.5 - 2451545, t = n / 36525, sin = (a, b) => Math.sin((a + b * t) * RAD), cos = (a, b) => Math.cos((a + b * t) * RAD);
+  const l = RAD * (218.32 + 481267.881 * t + 6.29 * sin(135, 477198.87) - 1.27 * sin(259.3, -413335.36) + 0.66 * sin(235.7, 890534.22) + 0.21 * sin(269.9, 954397.74) - 0.19 * sin(357.5, 35999.05) - 0.11 * sin(186.5, 966404.03));
+  const b = RAD * (5.13 * sin(93.3, 483202.02) + 0.28 * sin(228.2, 960400.89) - 0.28 * sin(318.3, 6003.15) - 0.17 * sin(217.6, -407332.21));
+  const sun = RAD * (280.46 + 0.9856474 * n + 1.915 * sin(357.528, 35999.05)), tilt = 23.439 * RAD;
+  return {
+    ra: Math.atan2(Math.sin(l) * Math.cos(tilt) - Math.tan(b) * Math.sin(tilt), Math.cos(l)), dec: Math.asin(Math.sin(b) * Math.cos(tilt) + Math.cos(b) * Math.sin(tilt) * Math.sin(l)),
+    parallax: 0.9508 + 0.0518 * cos(135, 477198.87) + 0.0095 * cos(259.3, -413335.36) + 0.0078 * cos(235.7, 890534.22) + 0.0028 * cos(269.9, 954397.74),
+    lit: (1 - Math.cos(b) * Math.cos(l - sun)) / 2, waxing: Math.sin(l - sun) > 0,
+  };
+}
+// 赤經赤緯（弧度）在某地某時的高度角（度）
+function altitudeOf({ ra, dec }, sec, lat, lon) {
+  const gmst = 18.697374558 + 24.06570982441908 * (sec / DAY_S + 2440587.5 - 2451545), H = (gmst * 15 + lon) * RAD - ra;
+  return Math.asin(Math.sin(lat * RAD) * Math.sin(dec) + Math.cos(lat * RAD) * Math.cos(dec) * Math.cos(H)) / RAD;
+}
+const MILKY = { ra: 266.417 * RAD, dec: -29.008 * RAD }; // 銀河中心（人馬座 A*）
+
+// 一個晚上（當天中午到隔天中午）：dark 是太陽低於地平線 18° 的時段；win 是其中最長一段沒有月亮的時間，不到一小時就用整段 dark 並標 moon
+const nights = new Map();
+export function nightOf(day, lat, lon) {
+  const la = +lat.toFixed(1), lo = +lon.toFixed(1), key = `${day},${la},${lo}`; // 0.1° 內共用，時刻差不到半分鐘
+  if (nights.has(key)) return nights.get(key);
+  const noon = day * DAY_S - TPE + 43200, STEP = 600;
+  // f 大於 0 的各段起訖，10 分鐘取樣、中間線性內插
+  const spans = (f) => {
+    const out = [];
+    let before = f(noon), from = before > 0 ? noon : null;
+    for (let s = noon + STEP; s <= noon + DAY_S; s += STEP) {
+      const v = f(s), cross = s - (STEP * v) / (v - before);
+      if (v > 0 && from === null) from = cross;
+      if (v <= 0 && from !== null) { out.push([from, cross]); from = null; }
+      before = v;
+    }
+    if (from !== null) out.push([from, noon + DAY_S]);
+    return out;
+  };
+  const longest = (list, [a, b]) => list.map(([x, y]) => [Math.max(a, x), Math.min(b, y)]).reduce((m, x) => (x[1] - x[0] > (m ? m[1] - m[0] : 0) ? x : m), null);
+  const long = (x) => x && x[1] - x[0] >= 3600;
+  // 月亮上緣高過地平線（折射與月半徑合計 0.833°）；近處天體要扣視差
+  const up = (sec) => { const m = moonAt(sec), a = altitudeOf(m, sec, la, lo); return a - m.parallax * Math.cos(a * RAD) + 0.833; };
+  const dark = spans((s) => -18 - C.sunPosition(new Date(s * 1000), la, lo).altitude)[0], gap = longest(spans((s) => -up(s)), dark), moon = !long(gap), win = moon ? dark : gap;
+  const milky = moon ? null : longest(spans((s) => altitudeOf(MILKY, s, la, lo) - 10), win), { lit, waxing } = moonAt((win[0] + win[1]) / 2);
+  const night = { dark, win, moon, always: !gap, lit, waxing, milky: long(milky) ? milky : null };
+  nights.set(key, night);
+  return night;
+}
+const tonight = () => dayOf(Date.now() / 1000 - 6 * 3600); // 清晨六點前還算前一晚
+const spanText = ([a, b]) => `${hm(minute(a * 1000))}–${hm(minute(b * 1000))}`;
+const percent = (v) => `${Math.round(v * 100)}%`;
+
+// 這一晚的逐 3 小時預報：segs 是各時段天氣，run 是 win 裡最長一段晴天（至少一小時）
+const clear = (t) => ['sun', 'part'].includes(skyKind(t));
+function starTime(day, lat, lon, slots, shift, from = 0) {
+  const night = nightOf(day, lat, lon), a = Math.max(night.win[0], from), b = night.win[1];
+  const list = slots.filter((s) => s[TO] > a && s[FROM] < b);
+  if (b - a < 1800 || !list.length || list[0][FROM] > a || list.at(-1)[TO] < b - 3600) return null; // 夜晚過了，或預報沒有涵蓋
+  const segs = [];
+  let run = null, now = null;
+  for (const s of list) {
+    const x = Math.max(a, s[FROM]), y = Math.min(b, s[TO]), last = segs.at(-1);
+    if (last?.text === s[TEXT]) last.to = y; else segs.push({ from: x, to: y, text: s[TEXT] });
+    now = clear(s[TEXT]) ? [now ? now[0] : x, y] : null;
+    if (now && now[1] - now[0] > (run ? run[1] - run[0] : 0)) run = now;
+  }
+  const nums = (k) => list.map((s) => s[k]).filter((v) => v !== null), pick = (k, f) => (nums(k).length ? f(...nums(k)) : null);
+  const main = segs.reduce((m, s) => (s.to - s.from > m.to - m.from ? s : m));
+  return { day, night, segs, run: run && run[1] - run[0] >= 3600 ? run : null, f: { text: main.text, lo: shifted(pick(LOW, Math.min), shift), hi: shifted(pick(HIGH, Math.max), shift), pop: pick(POP, Math.max), bf: pick(BF, Math.max) } };
+}
+
+async function loadStar() {
+  const glow = await loadGlow(), first = tonight();
+  const data = await loadPlaces((p, h, slots, shift) => [0, 1, 2, 3, 4].map((k) => starTime(first + k, p.lat, p.lon, slots, shift, Date.now() / 1000)).filter(Boolean));
+  for (const p of data.points) p.glow = glow(p.lon, p.lat);
+  return data;
+}
+
+const goodNights = (data, day) => data.points.flatMap((p) => { const m = p.view && p.glow <= DARK_SITE && p.times.find((x) => x.day === day); return m && m.run ? [{ p, m }] : []; });
+
+// 月相：亮的一側在盈月是右邊、虧月是左邊
+const moonIcon = ({ lit, waxing }) => { const r = 5 * Math.abs(1 - 2 * lit); return `<svg class="moon" viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="5"/><path d="M6 1A5 5 0 0 1 6 11A${r.toFixed(2)} 5 0 0 ${lit > 0.5 ? 1 : 0} 6 1Z"${waxing ? '' : ' transform="rotate(180 6 6)"'}/></svg>`; };
+const middle = (day) => nightOf(day, 23.7, 121); // 說明列與月相用臺灣中央的時刻，各地差幾分鐘
+
+function showStar(data) {
+  const spots = data.points.filter((p) => p.id), days = pickDays('star', spots), on = S.sun.star, now = tonight();
+  dayButtons(data, days, on, spots.filter((p) => p.view && p.glow <= DARK_SITE).length, (d) => goodNights(data, d).filter((x) => x.p.id).length, '放晴又少光害', [now, '今晚'],
+    (d) => [moonIcon(middle(d)), `，月亮 ${percent(middle(d).lit)}`]);
+  const good = goodNights(data, on), set = new Set(good.map((x) => x.p)), len = (x) => x.m.run[1] - x.m.run[0];
+  drawPick(good.filter((x) => x.p.id).sort((a, b) => len(b) - len(a) || a.p.glow - b.p.glow), STAR_HUE, ({ p, m }) => ({ icon: icon('star'), tag: p.glow <= 1 && '很暗', time: spanText(m.run), words: `${spanText(m.run)} 放晴，${glowWord(p.glow)}` }));
+  const hour = (sec) => +hm(minute(sec * 1000) + 1800).slice(0, 2);
+  map.getSource('wx').setData({ type: 'FeatureCollection', features: data.points.flatMap((p, i) => {
+    const m = p.times.find((x) => x.day === on), ok = set.has(p);
+    if (!m) return [];
+    return [{ type: 'Feature', properties: { i, kind: m.run ? 'star' : skyKind(m.f.text), k: p.rank + (ok ? 0 : 3), ...(ok ? { hue: STAR_HUE } : { dim: 1 }), s: ok ? `${hour(m.run[0])}–${hour(m.run[1]) || 24} 時` : '', l: `${p.name}\n${ok ? spanText(m.run) : m.run ? glowWord(p.glow).split('，')[0] : m.f.text}` }, geometry: { type: 'Point', coordinates: [p.lon, p.lat] } }];
+  }) });
+  showGlow();
+  redrawCard();
+  return addForecastLayer();
+}
+
+const moonNote = ({ dark, win, moon, always, lit }) => {
+  const late = win[0] - dark[0] > 60, early = dark[1] - win[1] > 60, at = (s) => `<b>${hm(minute(s * 1000))}</b>`;
+  return `月亮 ${percent(lit)}，${moon ? `${always ? '' : '幾乎'}整夜有月光，看得到亮星、看不到銀河` : late && early ? `${at(win[0])}–${at(win[1])} 沒有月光` : late ? `${at(win[0])} 月落後沒有月光` : early ? `${at(win[1])} 月出前沒有月光` : '整夜沒有月光'}`;
+};
+function describeStar(data) {
+  const on = S.sun.star, { week, date } = dayName(on), n = middle(on), good = goodNights(data, on), spots = good.filter((x) => !x.p.official).length;
+  const part = n.moon || spanText(n.win) === spanText(n.dark) ? '' : '沒有月光時'; // 名單只看沒有月光的那一段
+  return items(`<b>${date} ${week}</b>晚上 天黑 <b>${spanText(n.dark)}</b>`, moonNote(n), n.milky && `銀河中心 <b>${spanText(n.milky)}</b> 在南方天空`,
+    good.length ? `${part}放晴又少光害：導覽點 <b>${spots}</b> 處、山頂 ${good.length - spots} 處` : `這晚${part}沒有放晴又少光害的地方`, `${hm(data.issued)} 發布`, data.missing.length && `${data.missing.join('、')}暫時讀不到`);
+}
+const starList = (p) => `<br>${glowWord(p.glow)}<ol class="wk mornings">${p.times.map((m) => `<li><b>${m.day === tonight() ? '今晚' : dayName(m.day).week}</b><i>${dayName(m.day).date}</i>${icon(m.run ? 'star' : skyKind(m.f.text))}<span>${C.esc(m.run ? '晴' : m.f.text)}</span><b>${range(m.f.lo, m.f.hi)}</b><span>${m.run ? spanText(m.run) : ''}</span></li>`).join('')}</ol>`;
+
+// 介紹卡的觀星時段：天黑後沒有月光的時間、光害與各時段天氣。光害中等以上的地方只在觀星圖開著時寫
+async function cardStar(lon, lat, elev, place) {
+  S.card = [lon, lat, elev, place];
+  const lost = (err) => { console.warn('[weather]', err); }, glow = (await loadGlow().catch(lost))?.(lon, lat);
+  if (glow === undefined || (glow > DARK_SITE && S.mode !== 'star')) return null;
+  const now = Date.now() / 1000;
+  let day = (S.mode === 'star' && S.sun.star) || tonight();
+  if (nightOf(day, lat, lon).win[1] < now + 1800) day++;
+  const n = nightOf(day, lat, lon), { date, week } = dayName(day), late = n.win[0] - n.dark[0] > 60, early = n.dark[1] - n.win[1] > 60;
+  const when = `${date} ${week}觀星 <b>${spanText(n.win)}</b>${n.moon ? `，整夜有月光（月亮 ${percent(n.lit)}）` : late && early ? '（沒有月光）' : late ? '（月落後）' : early ? '（月出前）' : '，沒有月光'}，${glowWord(glow)}`;
+  const point = await forecastPoint({ lon, lat, elev: Math.max(0, elev), ...place }).catch(lost), slots = point && await slotsOf(point).catch(lost);
+  if (!slots) return point === null ? when : `${when}<small>夜間預報暫時讀不到</small>`;
+  const m = starTime(day, lat, lon, slots, point.shift);
+  if (!m) return when;
+  const { f } = m, one = m.segs.length === 1;
+  return `${when}<span>${m.segs.map((s) => `${icon(clear(s.text) ? 'star' : skyKind(s.text))}${one ? '' : `${spanText([s.from, s.to])} `}${C.esc(s.text)}`).join(' ')} <b>${range(f.lo, f.hi)}</b> · 降雨 ${rainText(f.pop)}${f.bf === null ? '' : ` · 風 ${f.bf} 級`}</span>`;
+}
 
 // ---------------------------------------------------------------- 行程沿途天氣
 const trip = { stops: null, legs: null, token: 0, clock: null }; // clock：自訂的出發時刻（當日秒數），換日比較時沿用
