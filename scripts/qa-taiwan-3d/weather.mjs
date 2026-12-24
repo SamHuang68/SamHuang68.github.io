@@ -117,13 +117,48 @@ const kmOf = (a, b) => Math.hypot((a[0] - b[0]) * 101.6, (a[1] - b[1]) * 110.8),
 const notice = (id, area, km, lon, lat, text, over = {}) => ({ UID: `${id}-0`, srcdetail: '公路局東區養護工程分局', roadtype: '道路施工', happendate: '2026-06-01', areaNm: area, x1: String(lon), y1: String(lat), modDttm: tpe(Date.now() - 6e5).slice(0, 19).replace('T', ' ') + '.0', comment: `雙向在${km}公里${text}`, ...over });
 const QUIET = [notice('A', '台９線', 1, 121.5, 25, '路面整修工程，單線雙向通行。')];
 
+// WebKit 一啟用 page.route，MapLibre 的背景程式就讀不到（見 quake-review）：改成在頁面內換掉 fetch，樣本仍由同一組函式回答。只管得到 fetch，管不到載入模組
+const isWebkit = (browser) => browser.browserType().name() === 'webkit';
+async function routable(page, browser) {
+  if (!isWebkit(browser)) return page;
+  const rules = [], glob = (s) => RegExp(`^${s.split('**').map((x) => x.split('*').map((y) => y.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('[^/]*')).join('.*')}$`);
+  page.route = async (at, fn) => { rules.unshift({ at, test: at instanceof RegExp ? at : glob(at), fn }); };
+  // Windows 版的 WebKit 沒有日期時間欄位，當成文字框，離開欄位才送出 change
+  const fill = page.fill.bind(page);
+  page.fill = async (at, v) => { await fill(at, v); await page.locator(at).blur(); };
+  page.unroute = async (at) => { rules.splice(rules.findIndex((r) => r.at === at), 1); };
+  await page.exposeFunction('__net', async (url) => {
+    for (const { test, fn } of [...rules]) {
+      if (!test.test(url)) continue;
+      const got = await new Promise((done, fail) => { Promise.resolve(fn({ request: () => ({ url: () => url }), fulfill: async (r) => done(r), fallback: async () => done(null), abort: async () => done({ abort: true }) })).catch(fail); });
+      if (got) return { ...got, body: Buffer.from(got.body || '').toString('base64') };
+    }
+    return null;
+  });
+  await page.addInitScript(() => {
+    const real = window.fetch;
+    window.fetch = async (input, init) => {
+      const { signal } = init || {}, late = new Promise((_, fail) => { if (signal?.aborted) fail(signal.reason); signal?.addEventListener('abort', () => fail(signal.reason)); });
+      const r = await Promise.race([window.__net(new URL(input?.url || input, document.baseURI).href), late]);
+      if (!r) return real(input, init);
+      if (r.abort) throw new TypeError('Load failed');
+      return new Response(Uint8Array.from(atob(r.body), (c) => c.charCodeAt(0)), { status: r.status || 200, headers: { ...r.headers, ...(r.contentType && { 'Content-Type': r.contentType }) } });
+    };
+  });
+  return page;
+}
+
 // net：service、cwa、tides 可在測試中途切換，模擬服務失聯、署方檔案讀不到、只有潮汐讀不到；route 為 false 是車程讀不到，slow 是下一次車程晚多少毫秒才回，leg(a, b, 點數) 可指定各段道路
 async function open(browser, hash, { mobile = false, viewport, geo, net = { service: true, cwa: true } } = {}) {
   const ctx = await browser.newContext({ viewport: viewport || (mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 }), isMobile: mobile, hasTouch: mobile, ...(geo && { geolocation: geo, permissions: ['geolocation'] }) });
   await ctx.addInitScript(() => { Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (t) => { window.__copied = t; } } }); });
-  const page = await ctx.newPage(), errors = [], hits = { service: 0, cwa: [], forecast: [], table: [], route: [], events: [], fuel: [] };
+  const page = await routable(await ctx.newPage(), browser), errors = [], hits = { service: 0, cwa: [], forecast: [], table: [], route: [], events: [], fuel: [] };
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (m) => { if (m.type() === 'warning' && m.text().includes('[map]')) errors.push(m.text()); });
+  // 換頁會取消舊頁面進行中的圖磚請求，Firefox 與 WebKit 會記成地圖錯誤（同 travel-smoke）。只排除從換頁到新頁面開始載入為止的這幾種訊息
+  let from = null;
+  for (const k of ['goto', 'reload']) { const real = page[k].bind(page); page[k] = (...a) => { from = errors.length; return real(...a); }; }
+  page.on('framenavigated', (f) => { if (from === null || f !== page.mainFrame()) return; errors.push(...errors.splice(from).filter((e) => !/NetworkError when attempting to fetch resource|The operation was aborted|Load failed|due to access control checks|error occured reading the Blob argument|The I\/O read operation failed/.test(e))); from = null; });
   const json = (d) => ({ contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' }, body: JSON.stringify(d) });
   const service = (kind) => (kind === 'weather' ? { rows: stationWeather(STATIONS, []), warnings: countyWarnings(WARN) } : { rows: stationRain(RAIN) });
   await page.route(/\/(traffic|workers\.dev)?\/?(weather|rain)$/, (r) => { hits.service++; return net.service ? r.fulfill(json(service(r.request().url().split('/').pop()))) : r.fulfill({ status: 502, body: '' }); });
@@ -442,10 +477,13 @@ export default async function run(browser, opts) {
     await waitFor(page, () => document.getElementById('veil').classList.contains('out'));
     ok('17 開場：不等全部圖磚到齊就揭幕進場', await page.evaluate(() => window.__tw3d.map.isMoving() || window.__tw3d.map.getZoom() > 6));
     await waitFor(page, () => !window.__tw3d.map.isMoving() && Math.abs(window.__tw3d.map.getZoom() - 6.45) < 0.05);
-    const cd = await ctx.newCDPSession(page), touch = (type, x, y) => cd.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] });
+    // 真正的觸控滑動只有 Chromium 做得到；WebKit、Firefox 改用滑鼠拖曳，頁面收到的是同一組 pointer 事件。滑鼠不像手指會一直算在原本的元素上，第一步要小
+    const cd = browser.browserType().name() === 'chromium' && await ctx.newCDPSession(page);
+    const touch = cd ? (type, x, y) => cd.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] })
+      : async (type, x, y) => { await page.mouse.move(x, y); if (type === 'touchStart') await page.mouse.down(); if (type === 'touchEnd') await page.mouse.up(); };
     // 等抽屜的收合動畫跑完再量位置
     const still = async () => { await page.waitForTimeout(100); await waitFor(page, () => document.getElementById('panel').getAnimations().length === 0); };
-    const drag = async (x, y0, y1) => { await touch('touchStart', x, y0); for (let i = 1; i <= 6; i++) { await touch('touchMove', x, y0 + ((y1 - y0) * i) / 6); await page.waitForTimeout(30); } await touch('touchEnd', x, y1); await still(); };
+    const drag = async (x, y0, y1) => { await touch('touchStart', x, y0); if (!cd) await touch('touchMove', x, y0 + Math.sign(y1 - y0) * 10); for (let i = 1; i <= 6; i++) { await touch('touchMove', x, y0 + ((y1 - y0) * i) / 6); await page.waitForTimeout(30); } await touch('touchEnd', x, y1); await still(); };
     const st = () => page.evaluate(() => { const r = document.getElementById('panel').getBoundingClientRect(); return { open: document.body.classList.contains('sheet-open'), top: Math.round(r.top), inline: document.getElementById('panel').style.transform, tab: document.querySelector('.tabs [aria-selected=true]').textContent, y: Math.round(window.__tw3d.map.project([120.96, 23.6]).y) }; });
     const s0 = await st();
     await drag(120, 822, 420);
@@ -1733,13 +1771,16 @@ export default async function run(browser, opts) {
     await store('tw3d-from-v1', '花蓮車站');
     await save(STOPS, { at: secOf(`${one}T08:00`), last: 20, sleep: { [lake]: true }, wake: { 2: 25200 } });
     await again();
-    await p.route('**/travel.js*', (r) => r.abort());
+    const jam = !isWebkit(browser); // 擋得住模組載入的才試
+    if (jam) await p.route('**/travel.js*', (r) => r.abort());
     const own = await mine('分 3 天');
-    await p.click('#tripIcs');
-    await waitFor(p, () => /匯出失敗/.test(document.getElementById('tripNotice').innerText));
-    await p.unroute('**/travel.js*');
+    if (jam) {
+      await p.click('#tripIcs');
+      await waitFor(p, () => /匯出失敗/.test(document.getElementById('tripNotice').innerText));
+      await p.unroute('**/travel.js*');
+    }
     const bare = await calendar(p), url = await copy(p, '#tripShare');
-    ok('34 檔案程式讀不到會說明，再按一次就好；檔名與格式正確', bare.name === '臺灣地景行程.ics' && bare.bad.length === 0, JSON.stringify([bare.name, bare.bad]));
+    ok(`34 ${jam ? '檔案程式讀不到會說明，再按一次就好；' : ''}檔名與格式正確`, bare.name === '臺灣地景行程.ics' && bare.bad.length === 0, JSON.stringify([bare.name, bare.bad]));
     const plan = (home) => [`${one} 08:00–12:00 開車到日月潭`, `${one} 12:00–13:00 日月潭，在附近過夜`, `${two} 07:00–11:00 開車到合歡山武嶺`, `${two} 11:00–12:00 合歡山武嶺`, `${two} 12:00–16:00 開車到太魯閣峽谷`, `${two} 16:00–17:00 太魯閣峽谷，在附近過夜`, `${three} 08:00–12:00 開車回${home}`];
     ok('34 每段車程與每一站的時刻都和畫面一致，過夜的寫明', bare.list.join() === plan('出發地').join() && bare.notice.includes('共 7 件事') && own.rows.map((r) => r.match(/\d\d:\d\d/)[0]).join() === '08:00,12:00,07:00,11:00,16:00,08:00,12:00', JSON.stringify([bare.list, own.rows]));
     ok('34 說明有從哪裡開、多久、導航與這份行程的連結；地點與座標是目的地的', /^從日月潭出發，約 4 小時\n導航：https:\/\/www\.google\.com\/maps\/dir\/\?api=1&travelmode=driving&destination=24\.137,121\.275\n行程：/.test(bare.events[2].say) && bare.events.every((e) => e.say.endsWith(`行程：${url}`)) && bare.events[2].where === '南投縣仁愛鄉合歡山武嶺' && bare.events[2].geo === '24.137;121.275' && bare.events.filter((e) => e.say.includes('車程是估算的')).length === 1, JSON.stringify(bare.events[2]));
@@ -1858,7 +1899,7 @@ export default async function run(browser, opts) {
     ok('20 手機點名單：開介紹卡，名單收起', await page.evaluate(() => document.getElementById('cardTitle').textContent.includes('玉山') && !document.getElementById('wxPick').offsetHeight));
     ok('20 無 JS 錯誤', errors.length === 0, errors.slice(0, 3).join(' | '));
     await ctx.close();
-    const alt = await browser.newContext(), p = await alt.newPage();
+    const alt = await browser.newContext(), p = await routable(await alt.newPage(), browser);
     await p.route('**/dawn.json*', (r) => r.fulfill({ status: 404, body: '' }));
     await p.goto(`${BASE}#cam=121,23.7,7,0,0`, { waitUntil: 'load' });
     await waitFor(p, () => window.__tw3d?.dawnLight);

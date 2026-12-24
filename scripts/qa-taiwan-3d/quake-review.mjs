@@ -9,6 +9,8 @@ async function open(browser, hash = '', opts = {}) {
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   // 慢速載入在頁面內延遲 fetch：WebKit 一啟用 page.route，MapLibre 在 Worker 內的圖磚請求就會卡住
+  // hold：等測試呼叫 __go() 才放行，不受機器快慢影響
+  if (opts.hold) await page.addInitScript(() => { const f = window.fetch, gate = new Promise((s) => { window.__go = s; }); window.fetch = (...a) => (/quakes\.json/.test(String(a[0]?.url || a[0])) ? gate.then(() => f(...a)) : f(...a)); });
   if (opts.slowCatalog) await page.addInitScript(({ ms }) => { const f = window.fetch; window.fetch = (...a) => (/quakes\.json/.test(String(a[0]?.url || a[0])) ? new Promise((s) => setTimeout(s, ms)).then(() => f(...a)) : f(...a)); }, { ms: opts.slowCatalog });
   await page.goto(BASE + hash, { waitUntil: 'load' });
   await waitFor(page, () => window.__tw3d && window.__tw3d.map.loaded());
@@ -35,13 +37,13 @@ export default async function run(browser, opts) {
       const chichi = await page.evaluate(() => ({ fx: window.__chichi.fx, d: window.__chichi.d }));
       ok('2 集集地震標為定值深度', chichi.fx === true && chichi.d === 33, JSON.stringify(chichi));
 
-      // 5. 關閉目錄 → 清掉剖面說明、#section、讀數與彈出視窗
+      // 5. 關閉目錄 → 清掉震源說明、#section、讀數與彈出視窗。剖面留著當地形剖面，說明欄改寫兩端通視（2.7.0 起）
       await page.evaluate(() => { const m = window.__tw3d.map; const q = window.__tw3d.quake.list.at(-1); new Promise(() => {}); });
       await page.click('#qLatest');
       await waitFor(page, () => document.querySelector('.maplibregl-popup'), null, 20000);
       await page.click('label:has(#qCatalog)');
-      const off = await page.evaluate(() => ({ note: document.getElementById('profileNote').hidden, hash: location.hash, out: document.getElementById('qOut').textContent, popup: !!document.querySelector('.maplibregl-popup'), section: window.__tw3d.profile.section, deep: document.body.classList.contains('profile-deep') }));
-      ok('5 關閉目錄清掉殘留狀態', off.note && off.hash === '' && off.out === '' && !off.popup && off.section === null && !off.deep, JSON.stringify(off));
+      const off = await page.evaluate(() => ({ note: document.getElementById('profileNote').textContent, hash: location.hash, out: document.getElementById('qOut').textContent, popup: !!document.querySelector('.maplibregl-popup'), section: window.__tw3d.profile.section, deep: document.body.classList.contains('profile-deep') }));
+      ok('5 關閉目錄清掉殘留狀態', /^(雙點通視：.*)?$/.test(off.note) && off.hash === '' && off.out === '' && !off.popup && off.section === null && !off.deep, JSON.stringify(off));
 
       // 8. 時間滑桿的 aria-valuetext
       await page.click('label:has(#qCatalog)');
@@ -93,11 +95,11 @@ export default async function run(browser, opts) {
 
     // 4b. #section 載入期間關掉目錄 → 不開啟剖面
     {
-      const { ctx, page, errors } = await open(browser, '#section=ryukyu', { slowCatalog: 8000 });
+      const { ctx, page, errors } = await open(browser, '#section=ryukyu', { hold: true });
       await waitFor(page, () => window.__tw3d.quake.on);
       await page.click('#tab-layers');
       await page.click('label:has(#qCatalog)');
-      const stillLoading = await page.evaluate(() => !window.__tw3d.quake.list);
+      const stillLoading = await page.evaluate(() => { const v = !window.__tw3d.quake.list; window.__go(); return v; });
       await waitFor(page, () => window.__tw3d.quake.list, null, 30000);
       await page.waitForTimeout(1500);
       const st = await page.evaluate(() => ({ hidden: document.getElementById('profile').hidden, section: window.__tw3d.profile.section, on: window.__tw3d.quake.on }));

@@ -1,10 +1,10 @@
 // 天氣：雷達回波、測站氣溫、雨量、風、一週預報，日出、日落、觀星地點、海況與「這天去哪」總覽貼在 3D 地形上；介紹卡顯示最近測站的現況與一週預報；行程顯示各站抵達時的預報。
 // app.js 第一次用到時才以 import() 載入。資料是中央氣象署開放資料（AWS 公開資料集 cwaopendata，免金鑰、允許跨來源讀取）。
 // 兩份測站檔合計約 2 MB，先取交通服務瘦身後的 /weather、/rain（各約 27 KB）；服務失聯時在瀏覽器用同一個函式直接讀署方檔案。
-import { DAY_S, GATES, TPE, EARLY, blocked, clockAt, crewed, dateOf, dayOf, digging, hourAt, leave, nightly, plan, release, setStart, shut, start, startName, startOptions, startPlace, travel } from './車程.js?v=2.43.1';
-import { along, astray, readNotices, renew, timing } from './沿途管制.js?v=2.43.1';
-import { NAV, dateText, driveText, passed, wishText } from './行程分享.js?v=2.43.1';
-import { DRY, beside, dry, stationName } from './加油站.js?v=2.43.1';
+import { DAY_S, GATES, TPE, EARLY, blocked, clockAt, crewed, dateOf, dayOf, digging, hourAt, leave, nightly, plan, release, setStart, shut, start, startName, startOptions, startPlace, travel } from './車程.js?v=2.43.2';
+import { along, astray, readNotices, renew, timing } from './沿途管制.js?v=2.43.2';
+import { NAV, dateText, driveText, passed, wishText } from './行程分享.js?v=2.43.2';
+import { DRY, beside, dry, stationName } from './加油站.js?v=2.43.2';
 
 const CWA = 'https://cwaopendata.s3.ap-northeast-1.amazonaws.com/';
 const SERVICE = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname) ? '/traffic' : 'https://taiwan-3d-traffic.samhuang68.workers.dev';
@@ -83,7 +83,7 @@ async function read(kind) {
     data = await r.json();
   } catch (err) {
     if (alone) throw err;
-    const m = await import('../scripts/路況服務.mjs?v=2.43.1');
+    const m = await import('../scripts/路況服務.mjs?v=2.43.2');
     const signal = AbortSignal.timeout(20000);
     data = await (isForecast(kind) ? m.forecast(`/${kind}`, signal) : m[kind === 'weather' ? 'currentWeather' : 'currentRain'](signal));
   }
@@ -803,7 +803,7 @@ const STAR_HUE = '#b9c8ff';
 
 let glowJob = null;
 const loadGlow = () => glowJob ||= (async () => {
-  const r = await fetch('./sky.png?v=2.43.1', { signal: AbortSignal.timeout(12000) });
+  const r = await fetch('./sky.png?v=2.43.2', { signal: AbortSignal.timeout(12000) });
   if (!r.ok) throw Error(`sky.png ${r.status}`);
   const img = await createImageBitmap(await r.blob(), { colorSpaceConversion: 'none' }), { width: w, height: h } = img;
   const cv = Object.assign(document.createElement('canvas'), { width: w, height: h }), g = cv.getContext('2d', { willReadFrequently: true });
