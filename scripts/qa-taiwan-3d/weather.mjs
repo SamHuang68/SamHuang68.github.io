@@ -1,9 +1,10 @@
-// 2.25.0：此刻天氣（氣溫、雷達、雨量、風圖層與介紹卡現況）；2.26.0：一週預報與行程沿途天氣；2.27.0：預報圖、開場與手機抽屜；2.28.0：氣溫場；2.29.0：日出時段；2.30.0：日出圖；2.31.0：日落圖；2.32.0：觀星圖；2.33.0：海況圖；2.34.0：這天去哪；2.35.0：從哪裡出發；2.36.0：行程從出發地算起；2.37.0：趕日出日落幾點出發；2.38.0：分天過夜。氣象資料全部用固定樣本，不依賴當天天氣與網路；2.39.0：沿途放行公告與開放時間；2.40.0：分享完整行程；2.41.0：行程留在瀏覽器；2.42.0：行事曆檔
+// 2.25.0：此刻天氣（氣溫、雷達、雨量、風圖層與介紹卡現況）；2.26.0：一週預報與行程沿途天氣；2.27.0：預報圖、開場與手機抽屜；2.28.0：氣溫場；2.29.0：日出時段；2.30.0：日出圖；2.31.0：日落圖；2.32.0：觀星圖；2.33.0：海況圖；2.34.0：這天去哪；2.35.0：從哪裡出發；2.36.0：行程從出發地算起；2.37.0：趕日出日落幾點出發；2.38.0：分天過夜。氣象資料全部用固定樣本，不依賴當天天氣與網路；2.39.0：沿途放行公告與開放時間；2.40.0：分享完整行程；2.41.0：行程留在瀏覽器；2.42.0：行事曆檔；2.43.0：沿途加油站
 // 由 scripts/qa-taiwan-3d.mjs 執行；BASE 為子站網址，OUT 為截圖目錄，ok(name, pass, detail) 記錄結果
 import { readFileSync } from 'node:fs';
-import { countyWarnings, forecastPoints, stationRain, stationWeather, swellAlerts, tidePoints, wavePoints } from '../路況服務.mjs';
+import { countyWarnings, forecastPoints, fuelStations, stationRain, stationWeather, swellAlerts, tidePoints, wavePoints } from '../路況服務.mjs';
 import { GATES, dayOff, dayOf, gates, leave, plan, release, shut } from '../../taiwan-3d-map/車程.js';
 import { along, readNotices, timing } from '../../taiwan-3d-map/沿途管制.js';
+import { beside, dry } from '../../taiwan-3d-map/加油站.js';
 
 let BASE, OUT, ok;
 const waitFor = (page, fn, arg, ms = 90000) => page.waitForFunction(fn, arg, { timeout: ms, polling: 200 });
@@ -120,7 +121,7 @@ const QUIET = [notice('A', '台９線', 1, 121.5, 25, '路面整修工程，單�
 async function open(browser, hash, { mobile = false, viewport, geo, net = { service: true, cwa: true } } = {}) {
   const ctx = await browser.newContext({ viewport: viewport || (mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 }), isMobile: mobile, hasTouch: mobile, ...(geo && { geolocation: geo, permissions: ['geolocation'] }) });
   await ctx.addInitScript(() => { Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (t) => { window.__copied = t; } } }); });
-  const page = await ctx.newPage(), errors = [], hits = { service: 0, cwa: [], forecast: [], table: [], route: [], events: [] };
+  const page = await ctx.newPage(), errors = [], hits = { service: 0, cwa: [], forecast: [], table: [], route: [], events: [], fuel: [] };
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (m) => { if (m.type() === 'warning' && m.text().includes('[map]')) errors.push(m.text()); });
   const json = (d) => ({ contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' }, body: JSON.stringify(d) });
@@ -137,6 +138,7 @@ async function open(browser, hash, { mobile = false, viewport, geo, net = { serv
     return net.service && net[kind] !== false ? r.fulfill(json(seaService(kind))) : r.fulfill({ status: 502, body: '' });
   });
   await page.route(/\/events(\?|$)/, (r) => { hits.events.push(r.request().url()); return net.events === false ? r.fulfill({ status: 502, body: '' }) : r.fulfill(json({ result: net.events || QUIET })); });
+  await page.route(/\/fuel$/, (r) => { hits.fuel.push(r.request().url()); return net.fuel === false ? r.fulfill({ status: 502, body: '' }) : r.fulfill(json({ rows: net.fuel || [] })); });
   // 道路服務：每段 1.5 小時、2 小時。車程表照指定的出發列回
   await page.route('https://routing.openstreetmap.de/**', async (r) => {
     const { pathname, searchParams } = new URL(r.request().url()), at = pathname.split('/').pop().split(';').map((c) => c.split(',').map(Number));
@@ -198,7 +200,7 @@ export default async function run(browser, opts) {
   ({ base: BASE, out: OUT, ok } = opts);
   // 各段用獨立的瀏覽器環境，分兩條線同時跑（全部同時開，軟體繪圖會互搶到逾時）。一段中斷不影響其他段
   const lanes = [Promise.resolve(), Promise.resolve()];
-  const part = (name, fn) => { const k = ['1–5', '15–16', '17–18', '20', '22', '23', '25', '30', '32', '33'].includes(name) ? 0 : 1; lanes[k] = lanes[k].then(fn).catch((e) => ok(`${name} 執行中斷`, false, String(e.message || e).split('\n')[0])); };
+  const part = (name, fn) => { const k = ['1–5', '15–16', '17–18', '20', '22', '23', '25', '30', '32', '33', '35'].includes(name) ? 0 : 1; lanes[k] = lanes[k].then(fn).catch((e) => ok(`${name} 執行中斷`, false, String(e.message || e).split('\n')[0])); };
 
   // 1–5. 分享連結開啟氣溫圖層與百岳卡片，再切換各模式
   part('1–5', async () => {
@@ -1313,7 +1315,7 @@ export default async function run(browser, opts) {
     await p.selectOption('#tripFrom', '臺中車站');
     await run(p);
     const soon = await leaveAt(p, '08:00'), saved = calendar(p);
-    await waitFor(p, () => /正在讀取沿途公告/.test(document.getElementById('tripNotice').innerText));
+    await waitFor(p, () => /正在讀取沿途公告與加油站/.test(document.getElementById('tripNotice').innerText));
     const held = await p.isDisabled('#tripIcs');
     free();
     const whole = await saved;
@@ -1775,6 +1777,62 @@ export default async function run(browser, opts) {
     if (OUT) { await q.evaluate(() => { document.getElementById('trip').scrollTop = 0; }); await q.screenshot({ path: `${OUT}/weather-trip-calendar-mobile.png` }); }
     ok('34 手機無 JS 錯誤', b.errors.length === 0, b.errors.slice(0, 3).join(' | '));
     await b.ctx.close();
+  });
+
+  // 35. 沿途加油站：清單瘦身、哪裡 40 公里以上沒有開著的站、開到時有沒有開、去回與快速公路、行事曆檔、讀不到與小手機
+  part('35', async () => {
+    const T = (t) => secOf(`2026-12-28T${t}`), raw = (站名, over = {}) => ({ 站名, 營業中: '1', 無鉛92: 1, 無鉛95: 1, 無鉛98: 1, 超柴: 1, 經度: 121, 緯度: 24, 營業時間: '00:00-24:00', 地址: '山路1號', ...over });
+    const many = [...Array(1500)].map((_, i) => raw(`平地${i}站`)), names = (list) => fuelStations([...many, ...list]).slice(1500);
+    const kept = names([raw('關原站', { 無鉛98: 0, 營業時間: '09:00-18:00', 經度: 121.342222222, 緯度: 24.185 }), raw('金崙', { 地址: '賓茂路64號一樓(備註：12:00-13:30休息)' }), raw('無油站', { 無鉛92: 0, 無鉛95: 0, 無鉛98: 0 }), raw('停業站', { 營業中: '3' }), raw('清水服務區站'), raw('萬里達(加油站整修暫停營業)'), raw('加得利(115/12/01暫停營業)'), raw('建發沙田路(籌備中)'), raw('上順', { 地址: '柑園街1號(施工中限加柴油，以現場公告為主)' }), raw('流動站', { 營業時間: '     -     ' })]);
+    const short = await Promise.resolve().then(() => fuelStations(many.slice(1))).then(() => false, () => true);
+    ok('35 清單瘦身：停業、整修、籌備、沒賣汽油、服務區的不列；不賣的油與備註照寫；筆數太少當作讀不到', JSON.stringify(kept) === JSON.stringify([['關原站', 121.34222, 24.185, '09:00-18:00', '98', ''], ['金崙', 121, 24, '00:00-24:00', '', '12:00-13:30休息']]) && short, JSON.stringify(kept));
+
+    // 直路：國道 20 公里，再一條 100 公里的山路（東經 120.7 到 121.7）
+    const xs = [...Array(11)].map((_, i) => 120.7 + i / 10), way = (list) => list.map((x) => [x, 24]), fast = (back) => ({ name: '國道六號', ref: '6', distance: 2e4, duration: 1200, geometry: { coordinates: way(back ? [120.7, 120.5] : [120.5, 120.7]) } }), hill = (list) => ({ name: '', ref: '14', distance: 1e5, duration: 10800, geometry: { coordinates: way(list) } });
+    const there = { duration: 12000, steps: [fast(), hill(xs)] }, back = { duration: 12000, steps: [hill([...xs].reverse()), fast(true)] };
+    const at = (name, lon, hours, lacks = '', note = '', lat = 24) => [name, lon, lat, hours, lacks, note], foot = at('山口站', 120.71, '00:00-24:00'), mid = at('半山', 120.9, '06:00-19:00', '98', '12:00-13:30休息', 24.0045), pass = at('嶺下站', 121.4, '09:00-17:00'), far = at('谷底站', 121.2, '00:00-24:00', '', '', 24.0135);
+    const PUMPS = [foot, mid, pass, far], trip = (legs, pumps, go) => dry(legs.map((l) => ({ s: l.duration, gates: [], fuel: beside(l, pumps) })), go.map(T)).map(({ i, km, from, to, shut }) => [i, Math.round(km), ...[from, to].map((x) => (x.one ? x.one[0] : x.fast ? '快速' : '端點')), shut.map((x) => x.one[0]).join('+')].join(' '));
+    const seen = beside(there, PUMPS).by.map((x) => `${x.one[0]} ${x.km.toFixed(1)} ${Math.round(x.sec)} ${x.off.toFixed(1)}`);
+    ok('35 離路線 1 公里內的才算，里程與時刻照路段推算', seen.join() === '山口站 21.0 1308 0.0,半山 40.0 3360 0.5,嶺下站 90.0 8760 0.0' && beside({ duration: 10800, steps: [hill([120.7, 120.71, 120.72, 121.7])] }, [pass]).by[0].km.toFixed(1) === '70.0', seen.join());
+    const read = [[[there, back], PUMPS, ['08:00', '12:20']], [[there, back], PUMPS, ['02:00', '06:20']], [[there], PUMPS, ['14:36']], [[there], [pass], ['08:00']], [[there], [], ['08:00']], [[hill(xs)].map((s) => ({ duration: 10800, steps: [s] })), [foot], ['08:00']], [[there], [at('甲', 120.9, '05:00-01:00'), at('乙', 121.3, '05:00-01:00')], ['23:20']], [[there], [at('甲', 120.9, '05:00-01:00'), at('乙', 121.301, '05:00-01:00')], ['20:00']], [[there], [mid], ['11:20']], [[there], [mid], ['12:40']]].map((x) => trip(...x));
+    ok('35 去回連起來看：同一站來回之間、還沒開、15 分鐘內打烊、下國道後、到終點、過半夜才打烊、剛好 40 公里、午休', JSON.stringify(read) === JSON.stringify([['0 50 半山 嶺下站 ', '0 60 嶺下站 嶺下站 ', '1 50 嶺下站 半山 '], ['0 179 山口站 半山 半山+嶺下站+嶺下站'], ['0 80 半山 端點 嶺下站'], ['0 70 快速 嶺下站 '], ['0 100 快速 端點 '], ['0 99 山口站 端點 '], ['0 80 甲 端點 乙'], ['0 40 甲 乙 '], ['0 100 快速 端點 半山'], ['0 80 半山 端點 ']]), JSON.stringify(read));
+
+    const legs = () => { let n = 0; return () => (n++ % 2 ? back : there); }, look35 = (p) => p.evaluate(() => { const e = document.getElementById('tripFuel'), t = (x) => x?.innerText.replace(/\s+/g, ' ').trim() || ''; return { hidden: e.hidden, text: t(e), head: t(e.querySelector('h4')), list: [...e.querySelectorAll('li')].map(t), nav: [...e.querySelectorAll('li a')].map((a) => a.href) }; });
+    const leave35 = async (p, t, want) => { await p.fill('#tripDepart', `${day(2)}T${t}`); await waitFor(p, ([v, w]) => document.querySelector('#tripSky time')?.innerText === v && document.getElementById('tripFuel').innerText.includes(w), [t, want]); return look35(p); };
+    const begin = async (net, more = {}) => { const o = await open(browser, '#trip=sunmoonlake', { net: { service: true, cwa: true, leg: legs(), ...net }, ...more }); await waitFor(o.page, () => document.getElementById('trip').open); await o.page.evaluate(() => { document.getElementById('drive').open = true; }); await o.page.selectOption('#tripFrom', '臺中車站'); await o.page.click('#driveRoute'); await until(o.page, '回到臺中車站'); return o; };
+    const { ctx, page: p, errors, hits } = await begin({ fuel: PUMPS });
+    const am = await leave35(p, '08:00', '3 段');
+    ok('35 行程列出每一段：幾點開到、營業時間、沒有的油、離路線多遠、備註，下一個在哪', am.head === '40 公里以上沒有開著的中油站：3 段' && /^過了半山站，50 公里 .*08:56 開到半山站（營業 06:00–19:00，沒有 98，離路線約 0\.5 公里，備註：12:00-13:30休息），先加好油。下一個是嶺下站（營業 09:00–17:00），.*10:26 到。 導航到半山站 ↗$/.test(am.list[0]) && /^過了嶺下站，60 公里 .*10:26 開到嶺下站.*下一個是回程再經過的嶺下站，.*13:14 到。/.test(am.list[1]) && /台塑石化體系查不到位置/.test(am.text), JSON.stringify(am));
+    ok('35 導航到那一站的座標', am.nav[0] === 'https://www.google.com/maps/dir/?api=1&travelmode=driving&destination=24.0045,120.9', am.nav.join());
+    const cal = await calendar(p), oil = cal.events.map((e) => (e.say.match(/^加油：.*$/gm) || []).map((s) => s.slice(0, 26)));
+    ok('35 加入行事曆：寫在開始沒有站的那段車程，不寫「明天」', cal.bad.length === 0 && oil.map((x) => x.length).join() === '2,0,1' && /加油：過了半山站，50 公里沒有開著的中油站。08:56 開到/.test(cal.events[0].say) && !/明天|後天/.test(cal.text), JSON.stringify([oil, cal.events[0].say]));
+    const dawnish = await leave35(p, '02:00', '179'), pm = await leave35(p, '13:30', '129');
+    ok('35 改成半夜出發：中間還沒開的不算，從最後一個開著的站算起', dawnish.list.length === 1 && /^過了山口站，179 公里 .*（24 小時營業），先加好油。下一個是半山站.*08:44 到。 中間 2 個站開到時都還沒開。/.test(dawnish.list[0]), JSON.stringify(dawnish.list));
+    ok('35 下午出發：回程已經打烊的寫出幾點開到', pm.list.length === 2 && /^過了嶺下站，129 公里 .*下一個是山口站/.test(pm.list[1]) && /中間的嶺下站（營業 09:00–17:00）.*18:44 開到，已經或快要打烊。中間的半山站.*20:14 開到，已經或快要打烊。/.test(pm.list[1]), JSON.stringify(pm.list));
+    ok('35 清單只讀一次，網址不帶行程', hits.fuel.length === 1 && /\/fuel$/.test(hits.fuel[0]), hits.fuel.join());
+    ok('35 無 JS 錯誤', errors.length === 0, errors.slice(0, 3).join(' | '));
+    await ctx.close();
+
+    // 小手機：一開始讀不到，之後讀到
+    const o = await begin({ fuel: false }, { mobile: true, viewport: { width: 320, height: 640 } }), q = o.page, none = await leave35(q, '08:00', '讀不到'), lost = await calendar(q);
+    ok('35 讀不到：畫面與行事曆檔的第一段車程都寫明，時刻照算', none.text === '加油站資料暫時讀不到，上山前先加滿。' && lost.events.map((e) => /讀不到加油站資料/.test(e.say)).join() === 'true,false,false' && lost.list[0].includes('08:00–11:20'), JSON.stringify([none, lost.list, lost.events[0].say]));
+    o.net.fuel = PUMPS;
+    const again = await leave35(q, '08:10', '3 段'), box = await q.evaluate(() => { const d = document.getElementById('trip'); return { side: d.scrollWidth - d.clientWidth, tap: Math.min(...[...document.querySelectorAll('#tripFuel li a')].map((e) => e.getBoundingClientRect().height)) }; });
+    ok('35 小手機：重算時再讀一次就有了，不左右溢出，導航連結好點', !/讀不到，/.test(again.text) && again.list.length === 3 && box.side <= 0 && box.tap >= 24, JSON.stringify([again.head, box]));
+    if (OUT) { await q.evaluate(() => document.getElementById('tripFuel').scrollIntoView()); await q.screenshot({ path: `${OUT}/weather-trip-fuel-mobile.png` }); }
+    ok('35 手機無 JS 錯誤', o.errors.length === 0, o.errors.slice(0, 3).join(' | '));
+    await o.ctx.close();
+    // 沒有 40 公里以上的空段就不佔位置
+    const near = await begin({ fuel: [0, 1, 2, 3].map((k) => at(`路旁${k}站`, 120.8 + k * 0.29, '00:00-24:00')) });
+    await waitFor(near.page, () => !document.getElementById('tripRoads').hidden || document.getElementById('tripFuel').hidden);
+    ok('35 沿途都有站：不列', near.hits.fuel.length === 1 && (await look35(near.page)).hidden, JSON.stringify(await look35(near.page)));
+    await near.ctx.close();
+    // 一個站都沒有：畫面寫出發地的名字，行事曆檔沒勾「帶上出發地」就不能寫
+    const hills = [{ duration: 10800, steps: [hill(xs)] }, { duration: 10800, steps: [hill([...xs].reverse())] }];
+    let n = 0;
+    const bare = await begin({ fuel: [], leg: () => hills[n++ % 2] }), lone = await leave35(bare.page, '08:00', '1 段'), saved = await calendar(bare.page), line = saved.events[0].say.match(/^加油：.*$/m)?.[0] || '';
+    ok('35 行事曆檔沒帶上出發地時，加油那一行也不寫是哪裡', /^從臺中車站出發，200 公里.*一路到臺中車站都沒有。$/.test(lone.list[0]) && /^加油：從出發地出發，200 公里.*一路到出發地都沒有。$/.test(line) && !/臺中車站/.test(saved.text), JSON.stringify([lone.list, line]));
+    await bare.ctx.close();
   });
 
   // 20. 稜線檔：每個導覽點與百岳都要有，座標或海拔改了要重烘；檔案讀不到時退回即時地形。另在手機寬度看名單

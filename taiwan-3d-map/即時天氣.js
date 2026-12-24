@@ -1,9 +1,10 @@
 // 天氣：雷達回波、測站氣溫、雨量、風、一週預報，日出、日落、觀星地點、海況與「這天去哪」總覽貼在 3D 地形上；介紹卡顯示最近測站的現況與一週預報；行程顯示各站抵達時的預報。
 // app.js 第一次用到時才以 import() 載入。資料是中央氣象署開放資料（AWS 公開資料集 cwaopendata，免金鑰、允許跨來源讀取）。
 // 兩份測站檔合計約 2 MB，先取交通服務瘦身後的 /weather、/rain（各約 27 KB）；服務失聯時在瀏覽器用同一個函式直接讀署方檔案。
-import { DAY_S, GATES, TPE, EARLY, blocked, clockAt, crewed, dateOf, dayOf, digging, hourAt, leave, nightly, plan, release, setStart, shut, start, startName, startOptions, startPlace, travel } from './車程.js?v=2.42.0';
-import { along, astray, readNotices, renew, timing } from './沿途管制.js?v=2.42.0';
-import { dateText, driveText, passed, wishText } from './行程分享.js?v=2.42.0';
+import { DAY_S, GATES, TPE, EARLY, blocked, clockAt, crewed, dateOf, dayOf, digging, hourAt, leave, nightly, plan, release, setStart, shut, start, startName, startOptions, startPlace, travel } from './車程.js?v=2.43.0';
+import { along, astray, readNotices, renew, timing } from './沿途管制.js?v=2.43.0';
+import { NAV, dateText, driveText, passed, wishText } from './行程分享.js?v=2.43.0';
+import { DRY, beside, dry, stationName } from './加油站.js?v=2.43.0';
 
 const CWA = 'https://cwaopendata.s3.ap-northeast-1.amazonaws.com/';
 const SERVICE = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname) ? '/traffic' : 'https://taiwan-3d-traffic.samhuang68.workers.dev';
@@ -82,7 +83,7 @@ async function read(kind) {
     data = await r.json();
   } catch (err) {
     if (alone) throw err;
-    const m = await import('../scripts/路況服務.mjs?v=2.42.0');
+    const m = await import('../scripts/路況服務.mjs?v=2.43.0');
     const signal = AbortSignal.timeout(20000);
     data = await (isForecast(kind) ? m.forecast(`/${kind}`, signal) : m[kind === 'weather' ? 'currentWeather' : 'currentRain'](signal));
   }
@@ -802,7 +803,7 @@ const STAR_HUE = '#b9c8ff';
 
 let glowJob = null;
 const loadGlow = () => glowJob ||= (async () => {
-  const r = await fetch('./sky.png?v=2.42.0', { signal: AbortSignal.timeout(12000) });
+  const r = await fetch('./sky.png?v=2.43.0', { signal: AbortSignal.timeout(12000) });
   if (!r.ok) throw Error(`sky.png ${r.status}`);
   const img = await createImageBitmap(await r.blob(), { colorSpaceConversion: 'none' }), { width: w, height: h } = img;
   const cv = Object.assign(document.createElement('canvas'), { width: w, height: h }), g = cv.getContext('2d', { willReadFrequently: true });
@@ -1306,6 +1307,27 @@ function askRoads() {
 function setHolds() {
   for (const leg of trip.legs) leg.holds = along({ steps: leg.steps, duration: leg.s }, road.notes || []).map(({ n, sec }) => ({ n, sec, until: (t) => timing(n, t)?.until }));
 }
+// 中油體系的站，這一頁讀一次
+const fuel = { rows: null, failed: false, pending: null, html: '' };
+function askFuel() {
+  if (fuel.rows) return Promise.resolve();
+  return fuel.pending ||= fetch(`${SERVICE}/fuel`, { signal: AbortSignal.timeout(16000) }).then((r) => { if (!r.ok) throw Error('路況服務沒有回應'); return r.json(); })
+    .then(({ rows }) => { Object.assign(fuel, { rows, failed: false }); }, (err) => { console.warn('[weather]', err); fuel.failed = true; }).finally(() => { fuel.pending = null; });
+}
+// 沿途每一段 40 公里以上沒有開著的站：從哪裡起、下一個在哪、中間有哪些站開到時沒開。when：時刻怎麼寫。home：出發地怎麼寫
+function fuelNotes(when, home = trip.stops[0].short) {
+  if (!fuel.rows) return [];
+  for (const leg of trip.legs) leg.fuel ||= beside({ steps: leg.steps, duration: leg.s }, fuel.rows);
+  const shop = ({ one: [, , , hours, lacks, note], off }) => `（${[hours === '00:00-24:00' ? '24 小時營業' : `營業 ${hours.replace('-', '–')}`, lacks && `沒有 ${lacks}`, off > 0.3 && `離路線約 ${num(off)} 公里`, note && `備註：${note}`].filter(Boolean).join('，')}）`;
+  return dry(trip.legs, trip.go).map(({ i, km, from, to, shut }) => {
+    const name = from.one && stationName(from.one), why = [...new Set(shut.map((x) => x.why))], first = trip.stops[0].id[0] === '@' ? home : trip.stops[0].short;
+    return { i, one: from.one, name, title: `${from.one ? `過了${name}` : from.fast ? '下高速或快速公路後' : `從${first}出發`}，${Math.round(km)} 公里`,
+      say: `${from.one ? `${when(from.t)} 開到${name}${shop(from)}，先加好油` : from.fast ? '先在服務區或交流道附近加好油' : '出發前先加好油'}。${to.one ? `下一個是${to.one === from.one ? '回程再經過的' : ''}${stationName(to.one)}${to.one === from.one ? '' : shop(to)}，${when(to.t)} 到。` : to.fast ? '之後接上高速或快速公路。' : trip.round ? `一路到${first}都沒有。` : `到${trip.stops.at(-1).short}都沒有，記得留回頭的油。`}`,
+      shut: !shut.length ? '' : shut.length < 3 ? shut.map((x) => `中間的${stationName(x.one)}${shop(x)}${when(x.t)} 開到，${x.why}。`).join('') : `中間 ${new Set(shut.map((x) => x.one)).size} 個站開到時都${why.length > 1 ? '沒開' : why[0]}。` };
+  });
+}
+const fuelHtml = (list) => (list.length ? `<h4>${DRY} 公里以上沒有開著的中油站：${list.length} 段</h4><ul>${list.map(({ one, name, title, say, shut }) => `<li><b>${C.esc(title)}</b><span>${C.esc(say)}</span>${shut ? `<small>${C.esc(shut)}</small>` : ''}${one ? `<a href="${NAV}${one[2]},${one[1]}" target="_blank" rel="noopener noreferrer">導航到${C.esc(name)} ↗</a>` : ''}</li>`).join('')}</ul><p>站點與營業時間是<a href="https://data.gov.tw/dataset/6065" target="_blank" rel="noopener noreferrer">台灣中油開放資料 ↗</a>（含加盟站），離路線 1 公里內的才算。台塑石化體系查不到位置，中間可能還有。</p>` : '')
+  + (fuel.failed ? '<p>加油站資料暫時讀不到，上山前先加滿。</p>' : '');
 const siteText = (n) => `台 ${n.ref} 線 ${num(n.km)}K${n.end ? `–${num(n.end)}K` : ''}${n.place ? ` ${n.place}` : ''}`;
 const waitText = (w) => (w.until ? `，要等到 ${hm(w.until)}` : w.open ? `，正在放行，到 ${hm(w.open)} 為止` : '');
 const sayText = (n) => `${n.say}${n.shut ? '，改走哪裡看公告' : ''}${n.end ? `，時刻是開到 ${num(n.km)}K 那一端的` : ''}`;
@@ -1318,12 +1340,14 @@ export function legNotes(i) {
   return [...queue ? [`含等放行${driveText(queue)}。`] : [], ...gateNotes(trip.go, i, hm),
     ...met.map(({ n, at }) => { const w = timing(n, at); return w ? `${siteText(n)}：${hm(at)} 到${waitText(w)}。${sayText(n)}${n.open ? '' : '，抵達時間沒有算進等候'}。` : outdated(n, at) && !n.next ? `${siteText(n)}：公告只登錄到 ${monthDay(n.to)}，有沒有延長還不知道。` : ''; }).filter(Boolean),
     ...road.notes ? misplaced().filter((n) => refs.has(n.ref)).map((n) => `${siteText({ ...n, end: 0, place: '' })}：有定時管制的公告，但清單裡的位置標錯，不知道會不會開到，也沒有算進等候。`) : [],
+    ...fuelNotes((t) => (dayOf(t) === dayOf(trip.go[i]) ? hm(t) : `${monthDay(dateOf(t))} ${hm(t)}`), '出發地').filter((x) => x.i === i).map(({ title, say, shut }) => `加油：${title}沒有開著的中油站。${say}${shut}`),
+    ...fuel.failed && !i ? ['存檔時讀不到加油站資料，不知道沿途哪一段沒有加油站，上山前先加滿。'] : [],
     ...road.failed ? [`存檔時讀不到${road.notes ? '新的' : ''}沿途施工放行公告${road.notes ? `，用的是 ${monthDay(dateOf(road.at))} ${hm(road.at)} 的` : ''}，出發前請看警廣清單：${ROADS}`] : []];
 }
-// 等沿途公告讀完、時刻重排好；公告有沒有讀到
-export async function roadsRead() {
+// 等沿途公告與加油站讀完、時刻重排好；回傳哪些沒讀到
+export async function unread() {
   for (let p; p !== trip.ready;) await (p = trip.ready);
-  return !road.failed;
+  return [road.failed && '沿途施工放行的公告', fuel.failed && '加油站資料'].filter(Boolean);
 }
 // 每一處這趟幾點開到、要不要等。去回各經過一次的寫在同一列；開到時沒在管制的只列名字，還沒開始的與已經換成新登錄的不提
 function roadNotes(go) {
@@ -1352,6 +1376,9 @@ function paintGate() {
   if ($('tripGate').textContent !== gate) $('tripGate').textContent = gate;
   $('tripRoads').hidden = !html;
   if (road.html !== html) $('tripRoads').innerHTML = road.html = html; // 沒變就不重畫，展開的公告留著
+  const oil = fuelHtml(fuelNotes(nearDay));
+  $('tripFuel').hidden = !oil;
+  if (fuel.html !== oil) $('tripFuel').innerHTML = fuel.html = oil;
 }
 const rough = (f) => f && ((f.pop ?? 0) >= 60 || /雷|雪|大雨|豪雨/.test(f.text) || (f.bf ?? 0) >= 6);
 // 看風景的站，日落 20 分鐘後到隔天日出前 20 分鐘之間抵達就看不到了：那時下一次日出比下一次日落早
@@ -1547,7 +1574,7 @@ async function drawTrip() {
   paintGate();
   // 公告讀到後，有改變沿途的等候才重排。ready：讀完並重排好，存行事曆檔前要等它
   const rules = () => JSON.stringify([GATES[8], trip.legs.map((l) => l.holds.map(({ n, sec }) => [n.id, n.stamp, sec]))]), was = rules();
-  trip.ready = askRoads().catch((err) => { console.warn('[weather]', err); road.failed = true; if (Date.now() / 1000 - road.at > 6 * 3600) road.notes = null; }).then(() => { if (token !== trip.token) return; setHolds(); if (rules() === was) paintGate(); else return drawTrip(); });
+  trip.ready = Promise.all([askFuel().then(() => { if (token === trip.token) paintGate(); }), askRoads().catch((err) => { console.warn('[weather]', err); road.failed = true; if (Date.now() / 1000 - road.at > 6 * 3600) road.notes = null; }).then(() => { if (token !== trip.token) return; setHolds(); if (rules() === was) paintGate(); else return drawTrip(); })]);
   $('tripHome').hidden = !trip.round && !last && !trip.legs.some((l, i) => times[i + 1] - go[i] - l.s >= 60);
   const queue = Math.round(trip.legs.reduce((n, l, i) => n + times[i + 1] - go[i] - l.s, 0) / 60);
   $('tripHome').innerHTML = `${!last ? '' : nights.length ? `分 ${nights.length + 1} 天，` : dayOf(times.at(-1)) === dayOf(from) ? '一天走得完，' : '不過夜，'}${when(from, today)} 出發，${+stay.value ? `每站停留 ${stay.selectedOptions[0].text}` : '不停留'}${queue ? `，等放行${driveText(queue)}` : ''}，約<b>${when(times.at(-1), dayOf(from))}</b>${trip.round ? `回到${C.esc(trip.stops[0].short)}` : `到${C.esc(end.short)}`}`;

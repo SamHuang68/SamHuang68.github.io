@@ -1,7 +1,7 @@
 // 分享完整行程：把畫面上的時刻、過夜與要趕的日出日落寫成連結、文字或行事曆檔，並從連結讀回來
 // plan 是 即時天氣.js 的 sharePlan()：{ stops, at, go, nights, round, set, stay, last, wake, sun, aim, day }，stops[0] 可能是出發地（識別碼以 @ 開頭）
 // from 是要帶上的車站，空字串是不帶出發地
-import { DAY_S, EARLY, STARTS, TPE, dateOf, dayOf } from './車程.js?v=2.42.0';
+import { DAY_S, EARLY, STARTS, TPE, dateOf, dayOf } from './車程.js?v=2.43.0';
 
 const local = (t) => new Date((t + TPE) * 1000).toISOString();
 export const hm = (t) => local(t).slice(11, 16);
@@ -10,7 +10,8 @@ export const driveText = (m) => `約 ${m < 60 ? '' : `${Math.floor(m / 60)} 小�
 const whenText = (t) => `${dateText(dayOf(t))} ${hm(t)}`;
 const SIDE = { dawn: '日出', dusk: '日落' };
 const isHome = (s) => s.id[0] === '@';
-const CARE = '車程是估算的，不含塞車，出發前請再看路況與公告。', NAV = 'https://www.google.com/maps/dir/?api=1&travelmode=driving&destination=';
+const CARE = '車程是估算的，不含塞車，出發前請再看路況與公告。';
+export const NAV = 'https://www.google.com/maps/dir/?api=1&travelmode=driving&destination=';
 // 有出發地而不帶上時是 1：時刻從離開第一站算起
 const cutOf = ({ stops }, from) => +(isHome(stops[0]) && !from);
 // 不帶出發地就只剩一站：沒有路程，也就沒有時刻可帶
