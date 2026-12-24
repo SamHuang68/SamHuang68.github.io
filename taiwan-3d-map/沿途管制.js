@@ -1,6 +1,6 @@
 // 沿途的定時放行與封閉：讀警廣公開清單裡公路局的登錄（路況服務的 /events，和即時重算同一份），找出路線會經過、開到時正在管制的。
 // 登錄是人寫的文字，只認得幾種固定寫法。認不出放行時間的照樣列出，請人看公告全文；單線雙向、機動管制這類不必久等的不列
-import { DAY_S, GATES, TPE, dateOf, dayOf, dayOff, hourAt, longOff, shares } from './車程.js?v=2.43.3';
+import { DAY_S, GATES, TPE, dateOf, dayOf, dayOff, hourAt, longOff, shares } from './車程.js?v=2.43.4';
 
 const pad = (n) => String(n).padStart(2, '0');
 const hours = (s) => { const [h, m] = s.split(':').map(Number); return h + m / 60; };

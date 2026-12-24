@@ -641,4 +641,51 @@ export default async function run(browser, opts) {
       if (w === 812) ok('24 橫放的手機關掉剖面：自動收起的探索面板展開回來', await page.evaluate(() => !document.body.classList.contains('panel-collapsed')));
       await ctx.close();
     }
+
+    // 25. 1024 寬的視窗開著介紹卡看剖面（2.43.4）：剖面曾經夾在中間只剩 250 px，圖上的地名與時刻疊在一起。
+    //     現在往左延伸到探索面板下方，探索面板縮短、選到的項目還看得到。直放的平板照舊自動收起探索面板，自己展開時才排到下方
+    {
+      const { ctx, page, errors } = await open(browser, '#spot=yushan', { viewport: { width: 1024, height: 768 } });
+      await page.waitForSelector('#card:not([hidden])');
+      const show = async (id, want) => {
+        await page.evaluate((id) => document.getElementById(id).click(), id);
+        await waitFor(page, (want) => new RegExp(want).test(document.getElementById('profileStats').textContent) && document.querySelector('#profileChart > svg'), want, 60000);
+      };
+      // 等移動動畫結束、--profile-now 跟上面板高度、圖照新尺寸畫好。等不到就照當時的樣子判
+      const look = async () => {
+        await waitFor(page, () => { const P = document.getElementById('profile'), b = document.getElementById('profileChart'), v = b.querySelector(':scope > svg')?.viewBox.baseVal;
+          return !window.__tw3d.map.isMoving() && !document.getAnimations().some((a) => a instanceof CSSTransition && a.playState === 'running') && (P.hidden || (parseFloat(document.documentElement.style.getPropertyValue('--profile-now')) === P.offsetHeight && v?.width === b.clientWidth - 24)); }, null, 30000).catch(() => {});
+        return page.evaluate(() => {
+          const r = (s) => document.querySelector(s).getBoundingClientRect(), P = r('#profile'), E = r('#panel'), C = r('#card'), I = r('.maplibregl-ctrl-attrib-button'), pane = r('#pane-spots'), cur = r('#pane-spots [aria-current="true"]');
+          const hit = (a, b) => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1;
+          return { collapsed: document.body.classList.contains('panel-collapsed'), w: Math.round(P.width), svg: Math.round(document.querySelector('#profileChart > svg')?.getBoundingClientRect().width || 0), list: Math.round(pane.height), bottom: Math.round(E.bottom),
+            picked: cur.top >= pane.top - 1 && cur.bottom <= pane.bottom + 1, over: [['探索', E], ['卡片', C], ['資訊鈕', I]].filter(([, q]) => hit(P, q)).map(([n]) => n), info: document.querySelector('.maplibregl-ctrl-attrib').contains(document.elementFromPoint((I.left + I.right) / 2, (I.top + I.bottom) / 2)) };
+        });
+      };
+      const before = await look();
+      await show('cardProfile', '累積爬升'); const line = await look();
+      await show('cardSkyline', '直照'); const sky = await look();
+      const wide = (s) => !s.collapsed && s.w >= 420 && s.svg >= 375 && s.list >= 200 && s.picked && !s.over.length && s.info;
+      ok('25 1024×768 開著介紹卡看剖面：排到探索面板下方，清單縮短、選到的項目還看得到', wide(line) && wide(sky) && errors.length === 0, JSON.stringify({ line, sky, errors: errors.slice(0, 2) }));
+      await page.evaluate(() => document.getElementById('profileClose').click());
+      const after = await look();
+      ok('25 關掉剖面：探索面板恢復原本的高度', after.bottom === before.bottom && after.list === before.list, JSON.stringify({ before, after }));
+      await page.setViewportSize({ width: 820, height: 1180 });
+      await waitFor(page, () => innerWidth === 820 && document.querySelector('.maplibregl-canvas').clientWidth === 820, null, 30000);
+      await show('cardProfile', '累積爬升'); const auto = await look();
+      await page.evaluate(() => document.getElementById('panelToggle').click());
+      const mine = await look();
+      ok('25 820×1180：自動收起探索面板；自己展開時剖面排到下方，不會擠扁', auto.collapsed && auto.w >= 200 && !mine.collapsed && mine.w === auto.w && !mine.over.length && errors.length === 0, JSON.stringify({ auto, mine }));
+      // 剖面先開著（落雨順流不需要介紹卡），再從清單點景點跳出介紹卡
+      await page.evaluate(() => { document.getElementById('profileClose').click(); document.getElementById('cardClose').click(); });
+      await page.setViewportSize({ width: 900, height: 768 });
+      await waitFor(page, () => innerWidth === 900 && document.querySelector('.maplibregl-canvas').clientWidth === 900, null, 30000);
+      await page.evaluate(() => document.getElementById('tRain').click());
+      await waitFor(page, () => !document.getElementById('profile').hidden);
+      await page.evaluate(() => document.querySelector('#spotList button[data-id="yushan"]').click());
+      await page.waitForSelector('#card:not([hidden])');
+      const late = await look();
+      ok('25 900×768 剖面開著才跳出介紹卡：剖面不會擠扁', late.w >= 200 && !late.over.length && errors.length === 0, JSON.stringify(late));
+      await ctx.close();
+    }
 }
