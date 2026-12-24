@@ -1,7 +1,7 @@
 // 分享完整行程：把畫面上的時刻、過夜與要趕的日出日落寫成連結或文字，並從連結讀回來
 // plan 是 即時天氣.js 的 sharePlan()：{ stops, at, go, nights, round, set, stay, last, wake, sun, aim, day }，stops[0] 可能是出發地（識別碼以 @ 開頭）
 // from 是要帶上的車站，空字串是不帶出發地
-import { DAY_S, STARTS, TPE, dateOf, dayOf } from './車程.js?v=2.40.0';
+import { DAY_S, STARTS, TPE, dateOf, dayOf } from './車程.js?v=2.41.0';
 
 const local = (t) => new Date((t + TPE) * 1000).toISOString();
 export const hm = (t) => local(t).slice(11, 16);
@@ -24,17 +24,33 @@ export function packLink(plan, from) {
     ...aim ? [`aim=${aim.replace(' ', '.')}.${dateOf(day * DAY_S)}`] : [], ...from ? [`from=${encodeURIComponent(from)}`] : [], ...isHome(stops[0]) && !round ? ['back=0'] : []].map((x) => `&${x}`).join('');
 }
 
+const STAY = [60, 0, 30, 120, 180], LAST = [0, 18, 20, 22];
+const isStart = (from) => STARTS.some(([name]) => name === from);
+// 連結與瀏覽器裡記的都讀成同一種設定：{ at, stay, last, sleep, wake, aim, day, typed, from, back }
+// sleep 是各站住不住（識別碼 → 真假，沒寫的自動安排），wake 是第幾天幾點出發，typed 見 即時天氣.js 的 trip。at 是 0 表示沒填出發時間
 // 只有站點的舊連結回傳 null。看不懂的項目略過
 export function readLink(params, ids) {
   if (!params.has('stay')) return null;
   const num = (key, list) => list.find((v) => String(v) === params.get(key)) ?? list[0], text = (key) => params.get(key) || '';
   const time = (s) => { const t = Date.parse(`${s}:00+08:00`) / 1000; return Number.isFinite(t) ? t : 0; };
   const [side, id, date] = text('aim').split('.'), day = /^\d{4}-\d\d-\d\d$/.test(date) && time(`${date}T12:00`), aim = Object.hasOwn(SIDE, side) && ids.includes(id) && day;
+  const at = /^\d{4}-\d\d-\d\dT\d\d:\d\d$/.test(text('at')) ? time(text('at')) : 0, last = num('last', LAST), from = isStart(text('from')) ? text('from') : '';
+  // 過夜的站全部寫明，對方看到的才會是同一份
+  const order = ([x]) => ids.indexOf(x), beds = text('sleep').split(',').map((x) => x.split('.')).filter((b) => order(b) >= (from ? 0 : 1)).sort((a, b) => order(a) - order(b));
   return {
-    at: /^\d{4}-\d\d-\d\dT\d\d:\d\d$/.test(text('at')) ? time(text('at')) : 0, stay: num('stay', [60, 0, 30, 120, 180]), last: num('last', [0, 18, 20, 22]),
-    beds: text('sleep').split(',').map((x) => x.split('.')).filter(([x]) => ids.includes(x)).map(([x, w]) => ({ id: x, ...(/^([01]\d|2[0-3])[0-5]\d$/.test(w) && { wake: w.slice(0, 2) * 3600 + w.slice(2) * 60 }) })),
-    aim: aim ? `${side} ${id}` : '', day: aim ? dayOf(day) : null, from: STARTS.some(([name]) => name === text('from')) ? text('from') : '', back: text('back') !== '0',
+    at, stay: num('stay', STAY), last, sleep: last ? Object.fromEntries(ids.map((x) => [x, beds.some(([y]) => y === x)])) : {},
+    wake: Object.fromEntries(beds.map(([, w], k) => [k + 2, w]).filter(([, w]) => /^([01]\d|2[0-3])[0-5]\d$/.test(w)).map(([k, w]) => [k, w.slice(0, 2) * 3600 + w.slice(2) * 60])),
+    aim: aim ? `${side} ${id}` : '', day: aim ? dayOf(day) : null, typed: at && aim ? 'link' : false, from, back: text('back') !== '0',
   };
+}
+// 自己上次的設定，記在瀏覽器裡。same：站點沒改過；改過的，過夜重新安排
+export function readPlan(text, ids) {
+  let p;
+  try { p = JSON.parse(text); } catch { return null; }
+  const [side, id] = String(p?.aim).split(' '), whole = (o) => o && typeof o === 'object';
+  if (!Array.isArray(p?.trip) || !Number.isFinite(p.at) || !STAY.includes(p.stay) || !LAST.includes(p.last) || !whole(p.sleep) || !whole(p.wake) || !(p.from === '' || p.from === 'here' || isStart(p.from))) return null;
+  const same = p.trip.join() === ids.join(), aim = Object.hasOwn(SIDE, side) && ids.includes(id);
+  return { ...p, same, kept: true, ...!same && { sleep: {}, wake: {} }, ...!aim && { aim: '', day: null, typed: false } };
 }
 
 // 那一天的日出、日落過了沒有：早上八點、晚上七點以後就算過了

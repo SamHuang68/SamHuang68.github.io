@@ -1,9 +1,9 @@
 // 天氣：雷達回波、測站氣溫、雨量、風、一週預報，日出、日落、觀星地點、海況與「這天去哪」總覽貼在 3D 地形上；介紹卡顯示最近測站的現況與一週預報；行程顯示各站抵達時的預報。
 // app.js 第一次用到時才以 import() 載入。資料是中央氣象署開放資料（AWS 公開資料集 cwaopendata，免金鑰、允許跨來源讀取）。
 // 兩份測站檔合計約 2 MB，先取交通服務瘦身後的 /weather、/rain（各約 27 KB）；服務失聯時在瀏覽器用同一個函式直接讀署方檔案。
-import { DAY_S, GATES, TPE, EARLY, blocked, clockAt, crewed, dateOf, dayOf, digging, hourAt, leave, nightly, plan, release, setStart, shut, start, startName, startOptions, startPlace, travel } from './車程.js?v=2.40.0';
-import { along, astray, readNotices, renew, timing } from './沿途管制.js?v=2.40.0';
-import { dateText, passed, wishText } from './行程分享.js?v=2.40.0';
+import { DAY_S, GATES, TPE, EARLY, blocked, clockAt, crewed, dateOf, dayOf, digging, hourAt, leave, nightly, plan, release, setStart, shut, start, startName, startOptions, startPlace, travel } from './車程.js?v=2.41.0';
+import { along, astray, readNotices, renew, timing } from './沿途管制.js?v=2.41.0';
+import { dateText, passed, wishText } from './行程分享.js?v=2.41.0';
 
 const CWA = 'https://cwaopendata.s3.ap-northeast-1.amazonaws.com/';
 const SERVICE = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname) ? '/traffic' : 'https://taiwan-3d-traffic.samhuang68.workers.dev';
@@ -82,7 +82,7 @@ async function read(kind) {
     data = await r.json();
   } catch (err) {
     if (alone) throw err;
-    const m = await import('../scripts/路況服務.mjs?v=2.40.0');
+    const m = await import('../scripts/路況服務.mjs?v=2.41.0');
     const signal = AbortSignal.timeout(20000);
     data = await (isForecast(kind) ? m.forecast(`/${kind}`, signal) : m[kind === 'weather' ? 'currentWeather' : 'currentRain'](signal));
   }
@@ -802,7 +802,7 @@ const STAR_HUE = '#b9c8ff';
 
 let glowJob = null;
 const loadGlow = () => glowJob ||= (async () => {
-  const r = await fetch('./sky.png?v=2.40.0', { signal: AbortSignal.timeout(12000) });
+  const r = await fetch('./sky.png?v=2.41.0', { signal: AbortSignal.timeout(12000) });
   if (!r.ok) throw Error(`sky.png ${r.status}`);
   const img = await createImageBitmap(await r.blob(), { colorSpaceConversion: 'none' }), { width: w, height: h } = img;
   const cv = Object.assign(document.createElement('canvas'), { width: w, height: h }), g = cv.getContext('2d', { willReadFrequently: true });
@@ -1118,7 +1118,7 @@ export function followStart() {
   S.from = start.key ? { key: start.key } : null;
   redrawGo();
 }
-const setFrom = (key) => { C.trip.ownStart(); setStart(key); followStart(); };
+const setFrom = (key) => { C.trip.ownStart(key); setStart(key); followStart(); };
 
 // 選了出發地而還沒有車程時才去問；換了出發地，晚到的結果不採用
 async function askDrive(from) {
@@ -1262,7 +1262,7 @@ async function aimTimes(K, i) {
 function aimFor(list, sleep = trip.sleep) {
   const now = Date.now() / 1000, own = departAt(), opt = { ...options(), sleep };
   const aims = list.map((a) => { const from = leave(trip.legs, { ...opt, sun: a.sun }, now); return { ...a, from: from > now ? from : 0 }; }), ready = aims.filter((a) => a.from);
-  const kept = trip.typed && aims.find((a) => (trip.typed !== 'link' || a.day === trip.day) && plan(trip.legs, { ...opt, sun: a.sun, from: own }).at[a.sun.i] <= a.sec - EARLY + 1);
+  const kept = trip.typed && aims.find((a) => (trip.typed !== 'link' || a.day === trip.day) && plan(trip.legs, { ...opt, sun: a.sun, from: own }).at[a.sun.i] <= a.sec - (trip.began ? 0 : EARLY) + 1); // 已經在路上的，那一刻之前到就好
   if (kept) kept.from = own;
   const day = trip.day ?? (opt.last ? ready.find((a) => dayOf(a.from) >= dayOf(own))?.day ?? 0 : dayOf(own));
   return { aims, day: kept ? kept.day : day, pick: trip.typed ? kept : ready.find((a) => a.day >= day) || ready[0] };
@@ -1384,6 +1384,11 @@ function bindTrip() {
 
 // 分享用：畫面上的時刻。ids 是現在的站點，和算的時候不同就不是這一份了
 export const sharePlan = (ids) => (trip.shown && trip.stops.filter((s) => s.id[0] !== '@').map((s) => s.id).join() === ids.join() ? { ...trip.shown, stops: trip.stops, round: trip.round } : null);
+// 記在瀏覽器裡的：畫面上的設定，不是算出來的結果
+export function ownPlan() {
+  const v = $('tripDepart').value, { aim, day } = trip.want || { aim: trip.aim, day: trip.shown?.day ?? trip.day };
+  return { at: v ? Date.parse(`${v}:00+08:00`) / 1000 : 0, stay: +$('tripStay').value, last: +$('tripLast').value, sleep: Object.fromEntries(Object.entries(trip.sleep).map(([i, on]) => [trip.stops[i].id, on])), wake: trip.wake, aim, day, typed: trip.typed };
+}
 // 看分享的行程前記下自己這份的設定，看完放回來
 const BOXES = ['tripDepart', 'tripStay', 'tripLast'];
 export const tripState = () => ({ trip: { ...trip }, boxes: BOXES.map((id) => $(id).value) });
@@ -1391,28 +1396,31 @@ export function putTrip(state = { trip: blank(), boxes: ['', '60', '0'] }) {
   Object.assign(trip, state.trip, { token: trip.token + 1 });
   BOXES.forEach((id, i) => { $(id).value = state.boxes[i]; });
 }
-// 套用分享連結帶來的安排。過夜的站全部寫明，對方看到的才會是同一份。已經出發的照原本的時刻列；整趟走完超過兩小時的，改成下一個同一時刻
-function take({ at, stay, last, beds, aim, day }) {
-  const now = Date.now() / 1000, on = beds.map((b) => [trip.stops.findIndex((s) => s.id === b.id), b.wake]).filter(([i]) => i > 0).sort((a, b) => a[0] - b[0]);
+// 套用分享連結帶來的、或自己上次的設定（格式見 行程分享.js）。已經出發的照原本的時刻列；整趟走完超過兩小時的，改成下一個同一時刻
+function take({ at, stay, last, sleep, wake, aim, day, typed, from: start, kept }) {
+  const now = Date.now() / 1000;
   $('tripStay').value = stay;
   $('tripLast').value = last;
-  Object.assign(trip, { aim, day, typed: at && aim ? 'link' : false, began: 0, want: null, tell: '',
-    sleep: last ? Object.fromEntries(trip.legs.slice(1).map((_, k) => [k + 1, on.some(([i]) => i === k + 1)])) : {}, wake: Object.fromEntries(on.map(([, w], k) => [k + 2, w]).filter(([, w]) => w !== undefined)) });
+  Object.assign(trip, { aim, day, typed, began: 0, want: null, tell: '', wake: { ...wake }, sleep: Object.fromEntries(trip.legs.slice(1).map((_, k) => [k + 1, sleep[trip.stops[k + 1].id]]).filter(([, on]) => on !== undefined)) });
   let from = at;
   if (at && at <= now) {
     // 住下來等的日出、日落還沒過，就算人已經到了也還沒走完。要趕的是第一站時，離開那裡以後就不用趕了
     const was = `這份行程 ${dateText(dayOf(at))} ${hm(at)} 出發`, chase = aim && aim.split(' ')[1] !== trip.stops[0].id;
-    if ((chase && !passed(aim, day)) || plan(trip.legs, { ...options(), sun: null, from: at }).at.at(-1) + 7200 > now) Object.assign(trip, { began: at, tell: `${was}，已經在路上，照原本的時刻列出。` });
-    else {
+    if ((chase && !passed(aim, day)) || plan(trip.legs, { ...options(), sun: null, from: at }).at.at(-1) + 7200 > now) {
+      // 我的位置沒有記下來，現在的位置配不上原本的時刻
+      if (start === 'here') { from = 0; Object.assign(trip, { typed: false, tell: `${was}，已經在路上。當時的位置沒有記下來，改從目前位置重新算。` }); }
+      else Object.assign(trip, { typed: aim ? 'link' : false, began: at, tell: `${was}，已經在路上，照原本的時刻列出。` });
+    } else {
       from = at + Math.ceil((now - at) / DAY_S) * DAY_S;
       Object.assign(trip, { typed: false, tell: `${was}，已經走完了。${chase ? `下面改排最近趕得上的${SUN[aim.split(' ')[0]].name}。` : `下面改成 ${dateText(dayOf(from))} 同一時刻出發。`}` });
     }
   }
+  if (kept && !from) return; // 自己沒填出發時間：從名單打開時先填的那天留著
   $('tripDepart').value = from ? localInput(from) : '';
   trip.clock = from ? (from + TPE) % DAY_S : null;
 }
 
-// round：最後一段是回到出發地。link：從分享連結帶來的安排，只在第一次套用
+// round：最後一段是回到出發地。link：從分享連結帶來的、或自己上次的設定，只在第一次套用
 export function renderTrip(stops, legs, round, link) {
   const same = trip.stops && trip.stops.map((s) => s.id).join() === stops.map((s) => s.id).join();
   if (!same && trip.began) $('tripDepart').value = '';
@@ -1486,7 +1494,8 @@ async function drawTrip() {
     if (list) ({ aims, pick, day: trip.day } = aimFor(list));
     // 照自己填的時間出門，七天內都來不及：不趕了
     if (list && trip.typed && !pick) {
-      Object.assign(trip, trip.typed !== 'link' && { aim: $('tripAim').value = '' }, { typed: false, began: 0, tell: '' }); // 照連結的時刻趕不上那一天了：重新往回推
+      if (trip.began) Object.assign(trip, { aim: $('tripAim').value = '', typed: false, tell: `${trip.tell}${trip.stops[spot].short}的${K.name}趕不上了。` });
+      else Object.assign(trip, trip.typed !== 'link' && { aim: $('tripAim').value = '' }, { typed: false, tell: '' }); // 照連結的時刻趕不上那一天了：重新往回推
       return drawTrip();
     }
     note.className = side;
@@ -1513,6 +1522,7 @@ async function drawTrip() {
   if (trip.began && from !== trip.began) Object.assign(trip, { began: 0, tell: '' });
   const table = timetable(from), { at: times, go, nights } = table, clock = trip.clock ?? (now + TPE) % DAY_S, end = trip.stops.at(-1);
   Object.assign(trip, { go, shown: { ...table, set: !!$('tripDepart').value, stay: +stay.value, last: last / 3600, wake: { ...trip.wake }, sun: trip.sun, aim: pick ? trip.aim : '', day: pick?.day } });
+  C.trip.drawn();
   $('tripShared').hidden = !trip.tell;
   $('tripShared').textContent = trip.tell;
   paintGate();
