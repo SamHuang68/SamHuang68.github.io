@@ -185,9 +185,9 @@ export default async function run(browser, opts) {
     await settle(page);
     const c11 = await camOk(page, 5);
     ok('11 手機鏡頭只框台灣沿岸，zoom 5 以上', c11.ok, JSON.stringify(c11));
-    const st = await page.evaluate(() => { const l = document.getElementById('tsuList'), r = document.getElementById('profile').getBoundingClientRect(); return { sw: document.documentElement.scrollWidth, scroll: getComputedStyle(l).overflowY, right: Math.round(r.right), list: l.querySelectorAll('li').length }; });
+    const st = await page.evaluate(() => { const l = document.getElementById('tsuList'), r = document.getElementById('profile').getBoundingClientRect(); return { sw: document.documentElement.scrollWidth, scroll: getComputedStyle(l).overflowY, right: Math.round(r.right), list: l.querySelectorAll('li').length, tall: l.clientHeight, cut: ['profileStats', 'profileNote', 'tsuCursor'].filter((i) => { const e = document.getElementById(i); return getComputedStyle(e).overflow !== 'visible' && (e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 1); }) }; });
     await page.screenshot({ path: `${OUT}/tsunami-mobile-${engine}.png` });
-    ok('11 手機版面不橫向捲動', st.sw <= 375 && st.right <= 375 && st.scroll === 'auto' && st.list === 22, JSON.stringify(st));
+    ok('11 手機版面不橫向捲動，統計與說明不截斷，港口清單至少三列', st.sw <= 375 && st.right <= 375 && st.scroll === 'auto' && st.list === 22 && st.tall >= 80 && !st.cut.length, JSON.stringify(st));
     ok('11 無 JS 錯誤', errors.length === 0, errors.slice(0, 3).join(' | '));
     await ctx.close();
   }

@@ -616,7 +616,7 @@ body:has(#tWeather[aria-pressed="true"]) #cardNowMap { display: none; }
   transition: left .35s ease, bottom .35s ease;
 }
 /* 剖面上方先留給來源說明鈕（剖面上緣 6–30 px），播放器再往上 */
-body.profile-open .player { bottom: calc(var(--gap) + var(--profile-h) + 36px + var(--safe-b)); }
+body.profile-open .player { bottom: calc(var(--gap) + var(--profile-now) + 36px + var(--safe-b)); }
 .player-meta { min-width: 0; display: flex; flex-direction: column; }
 .player-tour { font-size: 11.5px; color: var(--accent); letter-spacing: 0.1em; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .player-stop { font: 600 15px/1.4 var(--serif); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -631,21 +631,26 @@ body.profile-open .player { bottom: calc(var(--gap) + var(--profile-h) + 36px + 
 /* ---------- 剖面 ---------- */
 .profile {
   position: fixed; z-index: 9; bottom: calc(var(--gap) + var(--safe-b));
-  left: var(--inset-l); right: var(--inset-r); height: var(--profile-h);
-  display: flex; flex-direction: column;
+  left: var(--inset-l); right: var(--inset-r); min-height: var(--profile-h); max-height: calc(100vh - 120px);
+  display: flex; flex-direction: column; overflow-y: auto; overscroll-behavior: contain;
   border: 1px solid var(--line); border-radius: var(--radius);
   background: var(--glass-strong); backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur);
   box-shadow: var(--shadow);
   animation: card-in .4s ease;
   transition: left .45s cubic-bezier(.2, .8, .2, 1);
 }
-.profile-head { display: flex; align-items: center; gap: 14px; padding: 8px 8px 0 16px; }
-.profile-head h2 { margin: 0; font-size: 12px; letter-spacing: 0.14em; color: var(--text-dim); font-weight: 600; }
-.profile-stats { margin: 0; flex: 1; font: 12px/1.4 var(--mono); color: var(--text); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.profile-stats b { color: var(--accent); font-weight: 600; }
-.profile-chart { flex: 1; min-height: 0; position: relative; padding: 4px 12px 8px; }
+.profile-head { display: flex; align-items: flex-start; gap: 14px; padding: 8px 8px 0 16px; }
+/* 標題與統計連成一段，放不下就換行，每個數字都看得到；面板跟著長高，圖不縮小 */
+.profile-text { flex: 1; min-width: 0; margin: auto 0; font: 12px/1.4 var(--mono); word-break: keep-all; overflow-wrap: anywhere; }
+.profile-text h2, .profile-stats { display: inline; margin: 0; }
+.profile-text h2 { margin-right: 10px; font: inherit; font-family: var(--sans); letter-spacing: 0.14em; color: var(--text-dim); font-weight: 600; }
+.profile-stats { color: var(--text); font-variant-numeric: tabular-nums; }
+.profile-stats b { color: var(--accent); font-weight: 600; white-space: nowrap; }
+.profile-chart { flex: 1 0 0px; min-height: calc(var(--profile-h) - 79px); position: relative; padding: 4px 12px 8px; }
+.profile-note[hidden] + .profile-chart { min-height: calc(var(--profile-h) - 42px); } /* 沒有說明列時，圖維持原本的高度 */
 .profile-chart:focus-visible { outline-offset: -2px; border-radius: 8px; }
 .profile-chart svg { width: 100%; height: 100%; display: block; overflow: visible; }
+.profile-chart > svg, .profile-chart > .tsu { position: absolute; left: 12px; top: 4px; width: calc(100% - 24px); height: calc(100% - 12px); }
 .profile-chart .axis { font: 10px var(--mono); fill: var(--text-faint); }
 .profile-chart .grid { stroke: rgba(255, 255, 255, .06); }
 .profile-chart .sea { stroke: rgba(94, 194, 230, .5); stroke-dasharray: 3 3; }
@@ -653,18 +658,19 @@ body.profile-open .player { bottom: calc(var(--gap) + var(--profile-h) + 36px + 
 .profile-chart .tip-bg { fill: rgba(10, 12, 15, .85); }
 .profile-chart .busy { position: absolute; inset: 0; display: grid; place-items: center; color: var(--text-dim); font-size: 12px; }
 /* 開啟地震目錄時，剖面多一層「地底下」的震源分布 */
-:root { --profile-h: 212px; }
+/* --profile-now 是面板實際的高度，由 app.js 量 */
+:root { --profile-h: 212px; --profile-now: var(--profile-h); }
 body.profile-deep { --profile-h: max(212px, min(344px, 50vh)); }
 body.profile-tsu, body.profile-vs, body.profile-sm, body.profile-bs { --profile-h: max(212px, min(290px, 44vh)); }
-.profile-note { margin: 2px 16px 0; font-size: 12px; line-height: 1.45; color: var(--text-dim); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-/* 可視範圍、日照時數、集水區：集水面積、平均直射時數等主要結果只寫在標題列，限制與免責句寫在說明列句尾，
-   都不截斷，放不下就換行；下面的圖表區跟著變矮（手機上的下限與面板捲動見手機版面） */
-body.profile-vs .profile-stats, body.profile-sm .profile-stats, body.profile-bs .profile-stats { white-space: normal; }
-body.profile-vs .profile-note, body.profile-sm .profile-note, body.profile-bs .profile-note { display: block; -webkit-line-clamp: none; flex-shrink: 0; }
+.profile-note { margin: 2px 16px 0; font-size: 12px; line-height: 1.45; color: var(--text-dim); flex-shrink: 0; }
+body.profile-tsu .profile .profile-chart { min-height: calc(var(--profile-h) - 62px); } /* 多一行的等時線說明 */
+/* 可視範圍、日照時數、集水區：面板高度固定，文字變多時下面的圖表區跟著變矮（手機上的下限與面板捲動見手機版面） */
+body:is(.profile-vs, .profile-sm, .profile-bs) .profile { height: var(--profile-h); }
+body:is(.profile-vs, .profile-sm, .profile-bs) .profile .profile-chart { min-height: 0; }
 /* 海嘯走時模擬：借用剖面面板 */
 .tsu-pick { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: center; gap: 8px; padding: 0 4px; }
 .tsu-pick p { margin: 0; font-size: 12px; color: var(--text-dim); }
-.tsu { display: flex; flex-direction: column; gap: 6px; height: 100%; min-height: 0; }
+.tsu { display: flex; flex-direction: column; gap: 6px; }
 .tsu-row { display: flex; align-items: center; gap: 10px; }
 .tsu-play { flex: none; background: rgba(255, 255, 255, .06); color: var(--text); }
 .profile-chart .tsu .ic { width: 18px; height: 18px; display: block; }
@@ -683,7 +689,7 @@ body.profile-vs .profile-note, body.profile-sm .profile-note, body.profile-bs .p
 .tsu-list li.hit { color: var(--text); border-color: rgba(230, 251, 255, .55); background: rgba(94, 194, 230, .14); }
 .tsu-list li.hit b { color: #e6fbff; }
 .tsu-list li.none { opacity: .5; }
-.tsu-cursor { margin: 0; font-size: 11.5px; color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tsu-cursor { flex: none; margin: 0; font-size: 11.5px; line-height: 1.45; min-height: 2.9em; color: var(--text-dim); } /* 等時線的顏色說明要全部看得到；留兩行，讀數變短時清單不跳動 */
 .tsu-cursor b { color: var(--text); font-weight: 600; }
 @media (prefers-reduced-motion: reduce) { .tsu-list li { transition: none; } }
 /* 可視範圍：左邊雷達圖（各方位最遠看得到的距離），右邊眼高、半徑與看得到的百岳 */
@@ -772,7 +778,7 @@ body.profile-open .hud { opacity: 0; }
 body.profile-open .maplibregl-ctrl-bottom-left { opacity: 0; }
 .maplibregl-ctrl-bottom-right { right: auto; left: 0; bottom: 0; }
 /* 剖面開著時來源說明鈕移到剖面上方，不被蓋住（觸控目標至少 24 px） */
-body.profile-open .maplibregl-ctrl-bottom-right { bottom: calc(var(--gap) + var(--profile-h) + 6px + var(--safe-b)); }
+body.profile-open .maplibregl-ctrl-bottom-right { bottom: calc(var(--gap) + var(--profile-now) + 6px + var(--safe-b)); }
 .maplibregl-ctrl-scale {
   background: none; border-color: rgba(255, 255, 255, .55); color: var(--text-dim);
   font: 10.5px var(--mono); text-shadow: 0 1px 4px #000; padding: 0 4px;
@@ -857,7 +863,7 @@ body:not(.panel-collapsed) .maplibregl-ctrl-bottom-right { left: calc(var(--inse
   body.sheet-open .tools { opacity: 0; pointer-events: none; }
   /* 剖面面板開著時，工具列下緣停在面板上方 40 px（同右下角控制項的算法），讓出面板上方的來源說明鈕 ⓘ（在面板上緣之上 12–36 px）再留 4 px；
      放不下就在工具列裡捲動，不壓住面板關閉鈕與 ⓘ */
-  body.profile-open .tools { max-height: calc(100vh - 66px - var(--peek) - 8px - var(--profile-h) - var(--safe-b) - 40px); max-height: calc(100dvh - 66px - var(--peek) - 8px - var(--profile-h) - var(--safe-b) - 40px); overflow-y: auto; overscroll-behavior: contain; }
+  body.profile-open .tools { max-height: calc(100vh - 66px - var(--peek) - 8px - var(--profile-now) - var(--safe-b) - 40px); max-height: calc(100dvh - 66px - var(--peek) - 8px - var(--profile-now) - var(--safe-b) - 40px); overflow-y: auto; overscroll-behavior: contain; }
   body.profile-open .tool { flex: none; }
   .panel-toggle { display: none; }
   .panel {
@@ -893,16 +899,15 @@ body:not(.panel-collapsed) .maplibregl-ctrl-bottom-right { left: calc(var(--inse
   .player-stop { font-size: 14px; }
   :root { --profile-h: 190px; }
   body.profile-deep { --profile-h: max(190px, min(300px, 40vh)); }
-  .profile { left: 8px; right: 8px; bottom: calc(var(--peek) + 8px + var(--safe-b)); }
+  .profile { left: 8px; right: 8px; bottom: calc(var(--peek) + 8px + var(--safe-b)); max-height: 52vh; /* 地圖至少留一半，再多就在面板裡捲 */ }
   body.profile-open .card, body.sheet-open .profile { display: none; }
   /* 可視範圍、日照時數、集水區：標題列統計與說明列完整顯示後（320 寬手機可多 5–7 行），圖表區至少留 140 px，
      放不下就整個面板往下捲（往回捲就回到標題列與關閉鈕）；放得下時版面不變 */
-  body.profile-vs .profile, body.profile-sm .profile, body.profile-bs .profile { overflow-y: auto; overscroll-behavior: contain; }
-  body.profile-vs .profile-chart, body.profile-sm .profile-chart, body.profile-bs .profile-chart { min-height: 140px; }
+  body:is(.profile-vs, .profile-sm, .profile-bs) .profile .profile-chart { min-height: 140px; }
   .hud { display: none; }
   .maplibregl-ctrl-bottom-left { left: 8px; bottom: calc(var(--peek) + 4px + var(--safe-b)); z-index: 0; /* 彈窗蓋過比例尺 */ }
   .maplibregl-ctrl-bottom-right { left: auto !important; right: 0; bottom: calc(var(--peek) + var(--safe-b)); }
-  body.profile-open .maplibregl-ctrl-bottom-right { bottom: calc(var(--peek) + 8px + var(--profile-h) + 6px + var(--safe-b)); }
+  body.profile-open .maplibregl-ctrl-bottom-right { bottom: calc(var(--peek) + 8px + var(--profile-now) + 6px + var(--safe-b)); }
   /* 卡片看得到時才收起比例尺與來源說明 ⓘ；卡片被結果面板藏起來時 ⓘ 回到面板上方 */
   body.card-open:not(.profile-open) .maplibregl-ctrl-bottom-left, body.card-open:not(.profile-open) .maplibregl-ctrl-bottom-right { opacity: 0; pointer-events: none; }
   .toast { top: 64px; left: 50%; }

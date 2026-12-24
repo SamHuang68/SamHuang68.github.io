@@ -5,9 +5,9 @@
 // 地震目錄（USGS ComCat 快照＋即時補抓）與 PB2002 板塊邊界放在 quakes.json，開啟圖層時才載入。
 // 旅遊專項（自行車環島、步道、百岳、GPX、飛覽）的程式在 travel.js，資料在三份 JSON，都在第一次用到時才載入。
 import * as maplibregl from 'https://cdn.jsdelivr.net/npm/maplibre-gl@6.14.0/dist/maplibre-gl.mjs';
-import { SPOTS, TOURS } from './data.js?v=2.43.2';
-import { MARKS, ROWS, barred, climbed, gates, setStart, slowRoads, start, startName, startOptions, startPlace } from './車程.js?v=2.43.2';
-import { packLink, planIcs, planText, readLink, readPlan, shareNote, stopNote, wishText } from './行程分享.js?v=2.43.2';
+import { SPOTS, TOURS } from './data.js?v=2.43.3';
+import { MARKS, ROWS, barred, climbed, gates, setStart, slowRoads, start, startName, startOptions, startPlace } from './車程.js?v=2.43.3';
+import { packLink, planIcs, planText, readLink, readPlan, shareNote, stopNote, wishText } from './行程分享.js?v=2.43.3';
 
 // ---------------------------------------------------------------- 常數
 const TERRARIUM = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png';
@@ -198,7 +198,7 @@ const demFixes = new Map(); // 除錯用：修正過的圖磚與像素數
 // 往上竄的壞值只出現在 zoom 8–12 的縮小圖磚：基隆港、清水斷崖外海、宜蘭與雲林沿海等處冒出數百到 2,587 m 的假尖峰，zoom 13 起沒有。
 // dem-fix.json 是逐格對照 zoom 13 真值的更正表（tools/scan-dem.mjs）：高過該處真實最高點 40 m 以上的格子改成真實高程。
 // 讀不到時照原樣顯示，不擋住地形
-const demFixTable = fetch('./dem-fix.json?v=2.43.2', { signal: AbortSignal.timeout(8000) }).then((r) => { if (!r.ok) throw Error(`dem-fix.json ${r.status}`); return r.json(); }).then((d) => d.tiles, (err) => { console.warn('[dem-fix]', err); return {}; });
+const demFixTable = fetch('./dem-fix.json?v=2.43.3', { signal: AbortSignal.timeout(8000) }).then((r) => { if (!r.ok) throw Error(`dem-fix.json ${r.status}`); return r.json(); }).then((d) => d.tiles, (err) => { console.warn('[dem-fix]', err); return {}; });
 
 async function fetchTerrarium(z, x, y, signal) {
   const bmp = await createImageBitmap(await fetchDemBlob(z, x, y, signal), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
@@ -696,11 +696,34 @@ function relayout(duration = 450) {
 // 飛行中就等它結束。延後一拍：jumpTo、flyTo 會先送出上一段的 moveend，立刻補位會把鏡頭拉回舊位置
 const settleLayout = () => (map.isMoving() ? map.once('moveend', () => setTimeout(relayout)) : relayout());
 
+// 剖面面板跟著文字長高：ⓘ、工具列與路線播放列照實際高度讓位（CSS 變數 --profile-now），地圖等鏡頭停下再補留白
+let profileTall = 0;
+const fitProfile = () => {
+  if (map.isMoving()) map.once('moveend', () => setTimeout(fitProfile));
+  else if (Math.abs(map.getPadding().bottom - viewPadding().bottom) > 1) relayout();
+};
+new ResizeObserver(() => {
+  const h = profileEl.offsetHeight;
+  if (!h || h === profileTall) return;
+  profileTall = h;
+  document.documentElement.style.setProperty('--profile-now', `${h}px`);
+  fitProfile();
+}).observe(profileEl);
+// 圖區大小變了就照新尺寸重畫：視窗縮放、收合探索面板（面板有 0.45 秒的移動動畫，資料可能先到）
+let redrawTimer = 0;
+new ResizeObserver(() => {
+  clearTimeout(redrawTimer);
+  redrawTimer = setTimeout(() => {
+    const box = $('profileChart'), drawn = box.querySelector(':scope > svg')?.viewBox.baseVal;
+    if (drawn?.width !== box.clientWidth - 24 || drawn.height !== box.clientHeight - 12) drawProfile();
+  }, 150);
+}).observe($('profileChart'));
+
 // 窄桌面（2.11.2）：借用面板的工具（海嘯、可視範圍、日照時數、集水區）開啟或重算時，結果面板被左邊的探索面板與
 // 右邊的介紹卡夾住、寬度不到 420 px，就自動收起探索面板。寬度算法同 app.css 的 --inset-l、--inset-r（.profile 的左右界）。
-// 地形剖面、震源剖面、旅遊路線剖面多半從探索面板開，不自動收。
+// 地形剖面、震源剖面、旅遊路線剖面多半從探索面板開，寬度不到 200 px、看不成了才收（例如橫放的手機開著介紹卡）。
 // 只還原自動收的：結果面板開著時使用者自己按過收合鈕，就照使用者的；關掉結果面板時，自動收起的才展開回來
-const TOOL_PANEL_MIN_W = 420;
+const TOOL_PANEL_MIN_W = 420, PROFILE_MIN_W = 200;
 const panelAuto = { tool: false, collapsed: false, user: false };
 
 function setPanelCollapsed(collapsed) {
@@ -712,12 +735,12 @@ function setPanelCollapsed(collapsed) {
 
 function fitToolPanel() {
   const body = document.body.classList;
-  if (!panelAuto.tool || panelAuto.user || isMobile() || profileEl.hidden || body.contains('panel-collapsed')) return false;
+  if (panelAuto.user || isMobile() || profileEl.hidden || body.contains('panel-collapsed')) return false;
   const cs = getComputedStyle(document.documentElement), px = (name, d) => parseFloat(cs.getPropertyValue(name)) || d;
   const gap = px('--gap', 20);
   const left = gap + px('--panel-w', 344) + 12;
   const right = gap + px('--tools-w', 46) + 12 + (body.contains('card-open') ? px('--card-w', 384) + 12 : 0);
-  if (innerWidth - left - right >= TOOL_PANEL_MIN_W) return false;
+  if (innerWidth - left - right >= (panelAuto.tool ? TOOL_PANEL_MIN_W : PROFILE_MIN_W)) return false;
   // 焦點在探索面板裡（例如在面板上按快捷鍵開工具）：面板收起後會變 inert，焦點改放到結果面板標題
   const focusIn = panelEl.contains(document.activeElement);
   setPanelCollapsed(true);
@@ -1822,37 +1845,38 @@ function drawProfile() {
   if (profile.skyline) { drawSkyline(); return; }
   const S = profile.samples;
   if (!S) return;
+  const { path, meta } = profile, len = S[S.length - 1].d;
+  // 只有一個點或起終點重合時沒有剖面可畫
+  const flat = S.length < 2 || !(len > 0.005);
+  let emin = Infinity, emax = -Infinity, gain = 0;
+  S.forEach((s, i) => { if (s.e < emin) emin = s.e; if (s.e > emax) emax = s.e; if (i) gain += Math.max(0, s.e - S[i - 1].e); });
+  // 統計與說明先寫，再量圖的大小：文字換行會改變上方的高度
+  $('profileStats').innerHTML = path?.stats || (flat ? '' : `長 <b>${len.toFixed(1)}</b> km · 最高 <b>${fmtInt(emax)}</b> m · 最低 <b>${fmtInt(emin)}</b> m · 累積爬升 <b>${fmtInt(gain)}</b> m`);
+  const los = path || flat ? null : computeLineOfSight(S); // 直線剖面：兩端看不看得到對方（雙點通視）
+  if (los && !profile.section) {
+    const losTxt = los.blocked
+      ? `雙點通視：視線於 ${los.blockSample.d.toFixed(1)} km 處受阻（海拔 ${fmtInt(los.blockSample.e)} m）`
+      : `雙點通視：兩端全線直線通視（最低餘裕 ${fmtInt(Math.abs(los.maxDiff))} m）`;
+    setProfileNote(meta?.note ? `${meta.note}（${losTxt}）` : losTxt);
+  }
   const box = $('profileChart');
   const W = box.clientWidth - 24, H = box.clientHeight - 12;
   if (W < 50 || H < 40) return;
+  if (flat) {
+    setProfileMessage('<div class="busy">這段剖面太短，無法繪製。</div>');
+    return;
+  }
   const sec = quakeSection(S);
   const L = 46, R = 8, T = 8, B = 18;
   // 有震源層時，上方約三分之一畫地形，下方畫地底震源
   const tBot = sec ? T + Math.round((H - T - B) * 0.34) : H - B;
   const dTop = tBot + 16, dBot = H - B;
-  const len = S[S.length - 1].d;
-  const path = profile.path;
-  // 只有一個點或起終點重合時沒有剖面可畫
-  if (S.length < 2 || !(len > 0.005)) {
-    $('profileStats').innerHTML = path?.stats || '';
-    setProfileMessage('<div class="busy">這段剖面太短，無法繪製。</div>');
-    return;
-  }
-  let emin = Infinity, emax = -Infinity;
-  for (const s of S) { if (s.e < emin) emin = s.e; if (s.e > emax) emax = s.e; }
   // 山區步道從最低點附近畫起；直線剖面與環島保留海平面基準
   let lo = path?.floor && emin > 60 ? emin : Math.min(0, emin), hi = Math.max(10, emax);
   const padY = (hi - lo) * 0.08;
   hi += padY; lo -= lo < 0 || path?.floor ? padY : 0;
   const x = (d) => L + ((W - L - R) * d) / len;
   const y = (e) => T + ((tBot - T) * (hi - e)) / (hi - lo);
-
-  if (path?.stats) $('profileStats').innerHTML = path.stats;
-  else {
-    let gain = 0;
-    for (let i = 1; i < S.length; i++) gain += Math.max(0, S[i].e - S[i - 1].e);
-    $('profileStats').innerHTML = `長 <b>${len.toFixed(1)}</b> km · 最高 <b>${fmtInt(emax)}</b> m · 最低 <b>${fmtInt(emin)}</b> m · 累積爬升 <b>${fmtInt(gain)}</b> m`;
-  }
 
   const top = S.map((s) => `${x(s.d).toFixed(1)},${y(s.e).toFixed(1)}`).join(' L');
   const base = y(lo);
@@ -1906,7 +1930,6 @@ function drawProfile() {
     const [r0, r1] = path.range;
     marks += `<rect x="${x(r0).toFixed(1)}" y="${T}" width="${Math.max(1, x(r1) - x(r0)).toFixed(1)}" height="${tBot - T}" fill="rgba(233,180,76,.12)"/>`;
   }
-  const meta = profile.meta;
   const markList = path?.marks || (meta?.spotDist != null ? [{ d: meta.spotDist, label: `📍 ${meta.spotLabel}`, accent: true }] : []);
   for (const m of markList) {
     const mx = x(clamp(m.d, 0, len)).toFixed(1);
@@ -1917,23 +1940,14 @@ function drawProfile() {
   }
   const endA = esc(path?.a ?? meta?.aLabel ?? 'A'), endB = esc(path?.b ?? meta?.bLabel ?? 'B');
 
-  // 直線剖面：自動計算 A↔B 雙點視線通視性（Line-of-Sight）並標出視線與最高阻擋山稜
+  // 直線剖面：標出兩端的視線與最高的阻擋山稜
   let losSvg = '';
-  if (!path) {
-    const los = computeLineOfSight(S);
-    if (los) {
-      const c = los.blocked ? '#ff7a59' : '#7fd1ae';
-      losSvg += `<line x1="${x(0).toFixed(1)}" y1="${y(los.eA).toFixed(1)}" x2="${x(len).toFixed(1)}" y2="${y(los.eB).toFixed(1)}" stroke="${c}" stroke-width="1.3" stroke-dasharray="4 3" opacity="0.9"/>`;
-      if (los.blocked && los.blockSample) {
-        const bx = x(los.blockSample.d).toFixed(1), by = y(los.blockSample.e).toFixed(1);
-        losSvg += `<circle cx="${bx}" cy="${by}" r="3.8" fill="#ff7a59" stroke="#0b0d10" stroke-width="1.4"/>`;
-      }
-      if (!profile.section) {
-        const losTxt = los.blocked
-          ? `雙點通視：視線於 ${los.blockSample.d.toFixed(1)} km 處受阻（海拔 ${fmtInt(los.blockSample.e)} m）`
-          : `雙點通視：兩端全線直線通視（最低餘裕 ${fmtInt(Math.abs(los.maxDiff))} m）`;
-        setProfileNote(meta?.note ? `${meta.note}（${losTxt}）` : losTxt);
-      }
+  if (los) {
+    const c = los.blocked ? '#ff7a59' : '#7fd1ae';
+    losSvg += `<line x1="${x(0).toFixed(1)}" y1="${y(los.eA).toFixed(1)}" x2="${x(len).toFixed(1)}" y2="${y(los.eB).toFixed(1)}" stroke="${c}" stroke-width="1.3" stroke-dasharray="4 3" opacity="0.9"/>`;
+    if (los.blocked && los.blockSample) {
+      const bx = x(los.blockSample.d).toFixed(1), by = y(los.blockSample.e).toFixed(1);
+      losSvg += `<circle cx="${bx}" cy="${by}" r="3.8" fill="#ff7a59" stroke="#0b0d10" stroke-width="1.4"/>`;
     }
   }
 
@@ -2127,7 +2141,7 @@ async function ridgeAngle(lon, lat, hObs, az) {
 // 導覽點、百岳與登山預報點兩側的稜線已用細密取樣算到 260 km，東側存在 dawn.json、西側存在 dusk.json（tools/bake-dawn.mjs）。
 // 中央山脈在 100 km 外仍高出海平線 1° 以上，澎湖與西部沿海的日出會因此晚幾分鐘；檔案讀不到、沒有這個地點或方位在範圍外時，才即時取地形（到 70 km）
 const ridgeFiles = {};
-const ridgeFile = (side) => ridgeFiles[side] ||= fetch(`./${side}.json?v=2.43.2`, { signal: AbortSignal.timeout(12000) }).then((r) => { if (!r.ok) throw Error(`${side}.json ${r.status}`); return r.json(); })
+const ridgeFile = (side) => ridgeFiles[side] ||= fetch(`./${side}.json?v=2.43.3`, { signal: AbortSignal.timeout(12000) }).then((r) => { if (!r.ok) throw Error(`${side}.json ${r.status}`); return r.json(); })
   .catch((err) => { console.warn('[ridge]', err); ridgeFiles[side] = null; return null; });
 // ocean：這個方位看出去是海平線
 async function ridgeSite(lon, lat, side = 'dawn') {
@@ -2298,11 +2312,15 @@ async function openSkyline(target) {
 function drawSkyline() {
   const sk = profile.skyline;
   if (!sk) return;
+  const { rays, visPeaks, solar, lon, lat, hObs } = sk;
+  const td = solar.today;
+  const lossTxt = td.lossHours >= 0.25 ? `（地形遮蔽 −${td.lossHours.toFixed(1)} hr）` : '';
+  $('profileStats').innerHTML = `觀測高 <b>${fmtInt(hObs)}</b> m · 可見百岳 <b>${visPeaks.length}</b> 座 · 今日見光 <b>${td.firstHm} → ${td.lastHm}</b> · 直照 <b>${td.directHours.toFixed(1)}</b> hr${lossTxt}`;
+  setProfileNote(`全年日照時窗：夏至直照 ${solar.summer.directHours.toFixed(1)} hr（${solar.summer.firstHm}–${solar.summer.lastHm}）· 春秋分 ${solar.equinox.directHours.toFixed(1)} hr · 冬至 ${solar.winter.directHours.toFixed(1)} hr。圖中三色弧線為夏至／春秋分／冬至太陽軌跡。`);
   const box = $('profileChart');
   const W = box.clientWidth - 24, H = box.clientHeight - 12;
   if (W < 50 || H < 40) return;
   const L = 38, R = 10, T = 12, B = 18;
-  const { rays, visPeaks, solar, lon, lat, hObs } = sk;
   let maxA = 14, minA = -6;
   for (const r of rays) { if (r.maxAng > maxA) maxA = r.maxAng; }
   for (const p of visPeaks) { if (p.ang > maxA) maxA = p.ang; }
@@ -2311,11 +2329,6 @@ function drawSkyline() {
   const y = (ang) => T + ((H - T - B) * (hi - clamp(ang, lo, hi))) / (hi - lo);
   const yRaw = (ang) => T + ((H - T - B) * (hi - ang)) / (hi - lo);
   const y0 = y(0), base = H - B;
-
-  const td = solar.today;
-  const lossTxt = td.lossHours >= 0.25 ? `（地形遮蔽 −${td.lossHours.toFixed(1)} hr）` : '';
-  $('profileStats').innerHTML = `觀測高 <b>${fmtInt(hObs)}</b> m · 可見百岳 <b>${visPeaks.length}</b> 座 · 今日見光 <b>${td.firstHm} → ${td.lastHm}</b> · 直照 <b>${td.directHours.toFixed(1)}</b> hr${lossTxt}`;
-  setProfileNote(`全年日照時窗：夏至直照 ${solar.summer.directHours.toFixed(1)} hr（${solar.summer.firstHm}–${solar.summer.lastHm}）· 春秋分 ${solar.equinox.directHours.toFixed(1)} hr · 冬至 ${solar.winter.directHours.toFixed(1)} hr。圖中三色弧線為夏至／春秋分／冬至太陽軌跡。`);
 
   const poly = (key) => {
     const pts = rays.map((r) => `${x(r.az).toFixed(1)},${y(r[key]).toFixed(1)}`);
@@ -2453,6 +2466,7 @@ function startRainPicking() {
   stopRide();
   profile.picking = false;
   profile.pts = [];
+  profile.samples = null; // 圖區大小一變就會重畫，不清掉的話舊剖面會蓋掉提示
   rain.picking = true;
   openProfile();
   resetPathProfile();
@@ -2471,6 +2485,7 @@ async function traceRaindrop(startLngLat) {
   $('tRain').setAttribute('aria-pressed', 'false');
   document.body.classList.remove('map-cursor-pick');
   const p0 = [startLngLat.lng ?? startLngLat[0], startLngLat.lat ?? startLngLat[1]];
+  profile.samples = null;
   openProfile();
   $('profileTitle').textContent = '落雨順流追蹤';
   $('profileStats').textContent = '解算地形梯度與集水區順流路徑中…';
@@ -2956,7 +2971,7 @@ const travelEarlyClicks = [];
 function useTravel() {
   if (!travelImport) {
     travelTries++;
-    travelImport = import(`./travel.js?v=2.43.2${travelTries > 1 ? `&retry=${travelTries}` : ''}`).then((m) => {
+    travelImport = import(`./travel.js?v=2.43.3${travelTries > 1 ? `&retry=${travelTries}` : ''}`).then((m) => {
       m.init({ maplibregl, map, $, travel, ride, profile, beacon, cardEl, esc, pathIndex, clamp, fmtInt, isMobile, withTimeout,
         mapReady, viewPadding, relayout, distanceKm, bearingTo, compassWord, nextSunrise, computeHorizonSunrise, alpinePhysics, renderAlpineAtmoHtml, renderPathGradeHtml, renderCardNow, clearSpot, closeCard, setPlayIcon, stopTour, stopOrbit,
         stopQuakes, closeProfile, profileForSpot, showPathProfile, setSheet, toast, announceCard, announce, GRADE_STOPS, DIF_COLORS, EMPTY });
@@ -2976,7 +2991,7 @@ let WX = null, wxImport = null, wxTries = 0;
 function useWeather() {
   if (!wxImport) {
     wxTries++;
-    wxImport = import(`./即時天氣.js?v=2.43.2${wxTries > 1 ? `&retry=${wxTries}` : ''}`).then(async (m) => {
+    wxImport = import(`./即時天氣.js?v=2.43.3${wxTries > 1 ? `&retry=${wxTries}` : ''}`).then(async (m) => {
       await mapReady;
       m.init({ maplibregl, map, $, esc, fmtInt, isMobile, distanceKm, compassWord, elevationAt, demTile, sunPosition, nextSunrise, nextSunset, dawnLight, duskLight, ridgeSite, SPOTS, FEATURED, relayout: settleLayout, viewPadding, selectSpot: (id) => { stopTour(); selectSpot(byId.get(id)); }, driveTimes,
         trip: { has: (id) => savedStops.includes(id), count: () => savedStops.length, open: openMine, toggle: toggleStop, ownStart, drawn: planDrawn } });
@@ -3934,7 +3949,7 @@ $('deviceStart').onclick=async()=>{
       if (!first || point.time-first.time>20000) {first=point;return;}
       if (point.time-first.time<4000) return;
       try {
-        const api=await import('./即時交通.js?v=2.43.2');
+        const api=await import('./即時交通.js?v=2.43.3');
         if (run!==deviceRun) return;
         const base={local:{reports:[]},speeds:new Map()};
         const measured=api.withDeviceSpeed(base,first,point);
@@ -4099,7 +4114,7 @@ function updateLiveMap() {
 }
 
 async function queryTraffic(ids,sort,force,token) {
-  const api=await import('./即時交通.js?v=2.43.2');
+  const api=await import('./即時交通.js?v=2.43.3');
   const round=ids.at(-1)===ids[0];
   let live=await api.traffic(force,ids.map(id=>tripPoint(placeOf(id))));
   if (token!==requestId) return;
@@ -4831,7 +4846,7 @@ function bindUI() {
   syncInert();
   mobileMQ.addEventListener('change', () => { syncInert(); relayout(0); });
   let resizeTimer = 0;
-  addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => { drawProfile(); if (fitToolPanel()) relayout(); }, 150); });
+  addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => { if (fitToolPanel()) relayout(); }, 150); });
 }
 
 // ---------------------------------------------------------------- 地圖互動

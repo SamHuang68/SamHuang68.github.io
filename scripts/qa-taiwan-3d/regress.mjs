@@ -595,4 +595,50 @@ export default async function run(browser, opts) {
         await ctx.close();
       }
     }
+
+    // 24. 剖面的統計與說明不截斷（2.43.3）：手機上標題與按鈕佔掉整列，統計曾經只剩 0–60 px 寬。面板跟著文字長高，
+    //     圖維持原本的高度、照實際大小畫滿；地圖留白與 ⓘ 照面板的實際高度讓位。橫放的手機從卡片開剖面，面板曾經只剩 38 px 寬
+    for (const [w, h] of [[320, 568], [375, 812], [812, 375]]) {
+      const { ctx, page, errors } = await open(browser, '#spot=yushan', { viewport: { width: w, height: h }, mobile: true });
+      await page.waitForSelector('#card:not([hidden])');
+      const look = () => page.evaluate(() => {
+        const $ = (i) => document.getElementById(i), P = $('profile'), box = (e) => e.getBoundingClientRect(), p = box(P), svg = document.querySelector('#profileChart > svg'), s = box(svg), vb = svg.viewBox.baseVal, x = box($('profileClose'));
+        const inside = (e) => [...e.getClientRects()].every((r) => r.left >= p.left && r.right <= p.right && r.top >= p.top && r.bottom <= box($('profileChart')).top + 1);
+        return { stats: $('profileStats').textContent, note: $('profileNote').textContent.length, clip: ['profileStats', 'profileNote'].filter((i) => { const e = $(i), c = getComputedStyle(e); return !inside(e) || (c.overflow !== 'visible' && (e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 1)); }),
+          chart: Math.round(s.height), full: Math.abs(s.width - vb.width) <= 1 && Math.abs(s.height - vb.height) <= 1, w: Math.round(p.width), more: P.scrollHeight - P.clientHeight, half: p.height <= innerHeight * 0.7,
+          info: Math.round(p.top - box(document.querySelector('.maplibregl-ctrl-attrib')).bottom), close: $('profileClose').contains(document.elementFromPoint((x.left + x.right) / 2, (x.top + x.bottom) / 2)) };
+      });
+      const fine = (s, want) => want.test(s.stats) && s.note > 0 && !s.clip.length && s.chart >= 99 && s.full && s.w >= 200 && s.more <= 1 && s.half && s.info >= 0 && s.close;
+      // 鏡頭停下、留白補到面板的實際高度、移動動畫結束，並且畫過一幀（ⓘ 的位置在出幀時才跟上，SwiftShader 一幀要好幾秒）。等不到就照當時的樣子判
+      const settled = () => waitFor(page, () => { const m = window.__tw3d.map, b = document.getElementById('profileChart'); return !m.isMoving() && !document.getAnimations().some((a) => a instanceof CSSTransition && a.playState === 'running') && m.getPadding().bottom >= document.getElementById('profile').offsetHeight && b.querySelector(':scope > svg')?.viewBox.baseVal.width === b.clientWidth - 24; }, null, 30000).catch(() => {}).then(() => page.evaluate(() => new Promise((s) => requestAnimationFrame(() => requestAnimationFrame(s)))));
+      await page.evaluate(() => document.getElementById('cardProfile').click());
+      await waitFor(page, () => /累積爬升/.test(document.getElementById('profileStats').textContent), null, 60000);
+      await settled();
+      const line = await look();
+      await page.evaluate(() => document.getElementById('cardSkyline').click());
+      await waitFor(page, () => /直照/.test(document.getElementById('profileStats').textContent), null, 60000);
+      await settled();
+      const sky = await look();
+      // 路徑剖面多一顆「飛覽」、標題又長
+      const path = await page.evaluate(() => {
+        const $ = (i) => document.getElementById(i);
+        $('profileAction').hidden = false; $('profileNote').hidden = true; $('profileTitle').textContent = '第 10 天 · 礁溪 → 福隆車站';
+        $('profileStats').innerHTML = '長 <b>108.4</b> km · 爬升 <b>12,345</b> m · 下降 <b>12,180</b> m · 最高 <b>3,952</b> m';
+        const r = [...$('profileStats').getClientRects()], p = $('profile').getBoundingClientRect(), c = $('profileChart').getBoundingClientRect();
+        return { in: r.every((q) => q.left >= p.left && q.right <= $('profileAction').getBoundingClientRect().left && q.bottom <= c.top + 1), chart: Math.round(c.height), one: [...$('profileStats').querySelectorAll('b')].every((b) => b.getClientRects().length === 1) };
+      });
+      ok(`24 ${w}×${h} 剖面：統計與說明全部看得到，圖不縮小，地圖與 ⓘ 讓開`, fine(line, /^長 .* m$/) && fine(sky, /^觀測高 .* hr/) && path.in && path.one && path.chart >= 148 && errors.length === 0, JSON.stringify({ line, sky, path, errors: errors.slice(0, 2) }));
+      // 剖面開著時改按雨滴：圖區大小跟著變，舊剖面不能重畫回來蓋掉提示
+      if (w === 375) {
+        await page.evaluate(() => { document.getElementById('cardProfile').click(); });
+        await waitFor(page, () => /累積爬升/.test(document.getElementById('profileStats').textContent), null, 60000);
+        await page.evaluate(() => document.getElementById('tRain').click());
+        await page.waitForTimeout(1500);
+        const rain = await page.evaluate(() => ({ stats: document.getElementById('profileStats').textContent, svg: !!document.querySelector('#profileChart > svg') }));
+        ok('24 剖面開著時改按雨滴：顯示雨滴的提示，不畫回舊剖面', /任意山坡點一下/.test(rain.stats) && !rain.svg, JSON.stringify(rain));
+      }
+      await page.evaluate(() => document.getElementById('profileClose').click());
+      if (w === 812) ok('24 橫放的手機關掉剖面：自動收起的探索面板展開回來', await page.evaluate(() => !document.body.classList.contains('panel-collapsed')));
+      await ctx.close();
+    }
 }
