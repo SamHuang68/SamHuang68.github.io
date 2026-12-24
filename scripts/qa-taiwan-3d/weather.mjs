@@ -1,5 +1,6 @@
-// 2.25.0：此刻天氣（氣溫、雷達、雨量、風圖層與介紹卡現況）；2.26.0：一週預報與行程沿途天氣；2.27.0：預報圖、開場與手機抽屜；2.28.0：氣溫場；2.29.0：日出時段；2.30.0：日出圖；2.31.0：日落圖；2.32.0：觀星圖；2.33.0：海況圖；2.34.0：這天去哪；2.35.0：從哪裡出發；2.36.0：行程從出發地算起；2.37.0：趕日出日落幾點出發；2.38.0：分天過夜。氣象資料全部用固定樣本，不依賴當天天氣與網路；2.39.0：沿途放行公告與開放時間；2.40.0：分享完整行程；2.41.0：行程留在瀏覽器
+// 2.25.0：此刻天氣（氣溫、雷達、雨量、風圖層與介紹卡現況）；2.26.0：一週預報與行程沿途天氣；2.27.0：預報圖、開場與手機抽屜；2.28.0：氣溫場；2.29.0：日出時段；2.30.0：日出圖；2.31.0：日落圖；2.32.0：觀星圖；2.33.0：海況圖；2.34.0：這天去哪；2.35.0：從哪裡出發；2.36.0：行程從出發地算起；2.37.0：趕日出日落幾點出發；2.38.0：分天過夜。氣象資料全部用固定樣本，不依賴當天天氣與網路；2.39.0：沿途放行公告與開放時間；2.40.0：分享完整行程；2.41.0：行程留在瀏覽器；2.42.0：行事曆檔
 // 由 scripts/qa-taiwan-3d.mjs 執行；BASE 為子站網址，OUT 為截圖目錄，ok(name, pass, detail) 記錄結果
+import { readFileSync } from 'node:fs';
 import { countyWarnings, forecastPoints, stationRain, stationWeather, swellAlerts, tidePoints, wavePoints } from '../路況服務.mjs';
 import { GATES, dayOff, dayOf, gates, leave, plan, release, shut } from '../../taiwan-3d-map/車程.js';
 import { along, readNotices, timing } from '../../taiwan-3d-map/沿途管制.js';
@@ -31,6 +32,27 @@ const hazard = (n, endsIn) => ({ info: { phenomena: n, significance: '特報' },
 const WARN = [{ locationName: '南投縣', hazardConditions: { hazards: hazard('大雨', 6) } }, { locationName: '屏東縣', hazardConditions: { hazards: [hazard('陸上強風', -0.5)] } }, { locationName: '臺北市', hazardConditions: null }];
 // 預報樣本用署方原始格式。at(i) 給第 i 個時段的 [低溫, 高溫, 降雨機率, 天氣, 風級]；降雨機率 '-' 是署方對第四天起的寫法
 const TPE = 8 * 3600e3, tpe = (ms) => new Date(ms + TPE).toISOString().slice(0, 19) + '+08:00';
+
+// 照 RFC 5545 讀回行事曆檔，不沿用產生端的程式。bad 是格式不合的地方
+function readIcs(raw) {
+  const bad = [], head = {}, events = [], bytes = Buffer.from(raw, 'utf8');
+  if (/(^|[^\r])\n|\r(?!\n)/.test(raw) || !raw.endsWith('\r\n')) bad.push('換行不是 CRLF');
+  for (let i = 0, from = 0; i < bytes.length; i++) if (bytes[i] === 13) { if (i - from > 75) bad.push(`一行 ${i - from} 位元組`); if (bytes.subarray(from, i).toString('utf8').includes('\ufffd')) bad.push('拆到半個字'); from = i + 2; }
+  const text = raw.replace(/\r\n[ \t]/g, '');
+  let e = null;
+  for (const l of text.split('\r\n').filter(Boolean)) {
+    const [, k, v] = l.match(/^([A-Z-]+)(?:;[A-Z-]+=[^:;]+)*:(.*)$/s) || [];
+    if (!k) bad.push(`看不懂 ${l.slice(0, 40)}`);
+    else if (l === 'BEGIN:VEVENT') e = {};
+    else if (l === 'END:VEVENT') { events.push(e); e = null; }
+    else if (k !== 'BEGIN' && k !== 'END') { const o = e || head; if (k in o) bad.push(`重複 ${k}`); o[k] = v; }
+  }
+  const say = (s = '') => { if (/[,;]/.test(s.replace(/\\[\\;,n]/g, '')) || /\\/.test(s.replace(/\\[\\;,n]/g, ''))) bad.push(`跳脫寫錯 ${s.slice(0, 40)}`); return s.replace(/\\([\\;,n])/g, (_, c) => (c === 'n' ? '\n' : c)); };
+  const time = (s) => { const m = /^(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)00Z$/.exec(s || ''); if (!m) bad.push(`時間寫錯 ${s}`); return m ? tpe(Date.UTC(m[1], m[2] - 1, m[3], m[4], m[5])).slice(0, 16) : ''; };
+  if (head.VERSION !== '2.0' || !head.PRODID || !/^\d{8}T\d{6}Z$/.test(events[0]?.DTSTAMP)) bad.push('缺必要欄位');
+  if (new Set(events.map((x) => x.UID)).size !== events.length) bad.push('識別碼重複');
+  return { text, bad, uids: events.map((x) => x.UID), events: events.map((x) => ({ a: time(x.DTSTART), b: time(x.DTEND), title: say(x.SUMMARY), where: say(x.LOCATION), geo: x.GEO || '', say: say(x.DESCRIPTION) })) };
+}
 const floorTo = (h, off = 0) => Math.floor((Date.now() + TPE - off * 3600e3) / (h * 3600e3)) * h * 3600e3 - TPE + off * 3600e3;
 function point(name, lon, lat, start, h, n, at) {
   const slots = [...Array(n)].map((_, i) => [start + i * h * 3600e3, start + (i + 1) * h * 3600e3, ...at(i)]);
@@ -1245,6 +1267,9 @@ export default async function run(browser, opts) {
     ok('30 沒在管制的與公告過期的分開寫，沒經過的不列', /13\.0K 夜間路段：平常有定時放行，這趟經過時沒在管制/.test(trip.roads) && /12\.0K 到期路段（登錄到 \d+\/\d+）：公告期限過了才開到/.test(trip.roads) && /13\.5K 夜封路段：有封閉公告，這趟經過時沒有封閉/.test(trip.roads) && !/旁邊路段|下期路段/.test(trip.roads), trip.roads);
     ok('30 位置標錯的公告：寫明對不上路線、沒算進等候', /台 30 線 40\.0K：有定時管制的公告，但清單裡的位置標錯/.test(trip.roads), trip.roads);
     ok('30 等候算進回到家的時間，並寫明等多久', /等放行約 8 分，約 ?13:07回到臺中車站/.test(trip.home) && trip.rows.at(-1).startsWith('13:07'), JSON.stringify(trip));
+    const cal = await calendar(page), [there, back] = [cal.events[0].say, cal.events.at(-1).say];
+    ok('30 加入行事曆：那段車程寫明幾點開到、要等到幾點；時刻含等候，不寫「明天」', cal.bad.length === 0 && /台 30 線 4\.0K 南安瀑布路段：09:07 到，正在放行，到 09:10 為止。/.test(there) && /台 30 線 4\.0K 南安瀑布路段：11:52 到，要等到 12:00。每個整點放行 10 分鐘。/.test(back) && /，約 2 小時 8 分\n含等放行約 8 分。/.test(back) && !/含等放行/.test(there) && !/明天|後天|夜間路段/.test(there + back) && cal.events.at(-1).b.slice(11) === '13:07', JSON.stringify([there, back, cal.list]));
+    ok('30 加入行事曆：說不準的也照寫，沒算進等候、過期的、位置標錯的', /8\.0K–10\.0K 卓樂路段：\d\d:\d\d 到。[^\n]+，時刻是開到 8\.0K 那一端的，抵達時間沒有算進等候。/.test(there) && /12\.0K 到期路段：公告只登錄到 \d+\/\d+，有沒有延長還不知道。/.test(there) && /台 30 線 40\.0K：有定時管制的公告，但清單裡的位置標錯/.test(there) && !/讀不到/.test(there + cal.notice), there);
     await page.click('#tripRoads li:nth-child(2) summary');
     const full = await page.evaluate(() => { const li = document.querySelector('#tripRoads li:nth-child(2)'), b = li.querySelector('b'); return { text: li.querySelector('details p').innerText, tags: li.querySelectorAll('p b').length, back: getComputedStyle(b).backgroundColor, wide: b.getBoundingClientRect().width }; });
     ok('30 公告全文照原文顯示、不當成網頁語法；路段名稱是一般文字，不是圓形編號', full.text.includes('<b>工程</b>') && full.tags === 0 && full.back === 'rgba(0, 0, 0, 0)' && full.wide > 100, JSON.stringify(full));
@@ -1255,9 +1280,10 @@ export default async function run(browser, opts) {
     net.leg = () => ({ duration: 14400, steps: [step('9', [121.7], 24.1), { ...step('8', [121.62, 121.59, 121.5, 121.4], 24.2), distance: 68e3, duration: 7200 }, step('14', [121.1], 24)] });
     await page.selectOption('#tripFrom', '花蓮車站');
     await run(page);
-    const west = await leaveAt(page, '08:00'), miss = await leaveAt(page, '13:00'), dark = await leaveAt(page, '16:00'), next = await leaveAt(page, '08:05', tpe(Date.now() + 35 * 864e5).slice(0, 10));
+    const west = await leaveAt(page, '08:00'), miss = await leaveAt(page, '13:00'), dark = await leaveAt(page, '16:00'), next = await leaveAt(page, '08:05', tpe(Date.now() + 35 * 864e5).slice(0, 10)), far = await calendar(page);
     ok('30 台 8 線的放行時段與夜間封閉改用最新的登錄', /只在 07:00–09:00、11:00–11:30、13:00–14:00 放行/.test(west.gate) && /09:30 到太魯閣口，要等到 11:00/.test(west.gate) && /每晚 19:00 到隔天 07:00 封閉/.test(dark.gate), JSON.stringify([west.gate, dark.gate]));
     ok('30 下個月才走：寫明這是目前公告的時段', /下個月的要到月底才公布/.test(next.gate) && /放行。這趟約/.test(west.gate), next.gate);
+    ok('30 加入行事曆：下個月才走的，寫明是哪一個月公告的', new RegExp(`這是 ${+tpe(Date.now()).slice(5, 7)} 月公告的時段，這一天的要再查`).test(far.events[0].say) && !/下個月/.test(far.text), far.events[0].say);
     ok('30 最後一次放行提早到 14:00：14:30 才到就過不去', /14:30–/.test(miss.gate) && /過不去/.test(miss.gate), miss.gate);
     ok('30 清單十分鐘內只讀一次，網址不帶行程', hits.events.length === 1 && /\/events$/.test(hits.events[0]), hits.events.join());
     // 讀到過之後服務斷線：6 小時內照用並寫明，太舊就不用
@@ -1267,8 +1293,10 @@ export default async function run(browser, opts) {
     const jump = (min) => page.evaluate((m) => { const now = (Date.real ||= Date.now); Date.now = () => now.call(Date) + m * 6e4; }, min), told = async (t, text) => { const x = await leaveAt(page, t); await waitFor(page, (s) => document.getElementById('tripRoads').innerText.includes(s), text); return { ...x, ...await look(page) }; };
     await jump(11);
     const kept = await told('08:20', '讀不到新的');
+    const dim = await calendar(page);
     await jump(420);
-    const lapsed = await told('08:30', '暫時讀不到，');
+    const lapsed = await told('08:30', '暫時讀不到，'), none = await calendar(page);
+    ok('30 加入行事曆：公告讀不到的，每段車程都寫明出發前要再查，畫面也說', [dim, none].every((x) => x.bad.length === 0 && /沿途施工放行的公告這次讀不到/.test(x.notice) && x.events.filter((e) => /^開車/.test(e.title)).every((e) => /警廣清單：https:/.test(e.say))) && /讀不到新的沿途施工放行公告，用的是 \d+\/\d+ \d\d:\d\d 的/.test(dim.events[0].say) && /卓樂路段/.test(dim.text) && /讀不到沿途施工放行公告，出發前/.test(none.events[0].say) && !/卓樂路段/.test(none.text), JSON.stringify([dim.events[0].say, none.events[0].say, none.notice]));
     ok('30 讀到過之後斷線：6 小時內照用並寫明是幾點的，太舊就不再算', /這裡用的是 .{0,4}\d\d:\d\d 的/.test(kept.roads) && /卓樂路段/.test(kept.roads) && !/卓樂路段/.test(lapsed.roads) && !/等放行/.test(lapsed.home), JSON.stringify([kept, lapsed]));
     ok('30 無 JS 錯誤', errors.length === 0, errors.slice(0, 3).join(' | '));
     await ctx.close();
@@ -1276,8 +1304,20 @@ export default async function run(browser, opts) {
     // 小手機；清單超過 6 小時沒更新當作讀不到，不算等候
     const small = { mobile: true, viewport: { width: 320, height: 640 } }, legs = () => { let n = 0; return () => ({ duration: 7200, steps: n++ % 2 ? [step('30', [...xs].reverse(), 23.3), step('9', [121.6], 23.5)] : [step('9', [121.6], 23.5), step('30', xs, 23.3)] }); };
     const phone = await open(browser, '#trip=sunmoonlake', { ...small, net: { service: true, cwa: true, events, leg: legs() } }), p = phone.page;
-    await start(p, '臺中車站');
-    await leaveAt(p, '08:00');
+    // 公告還沒讀完就按「加入行事曆」：等讀完、時刻重排好才存
+    let free;
+    const hold = new Promise((r) => { free = r; });
+    await p.route(/\/events(\?|$)/, async (r) => { await hold; await r.fallback(); });
+    await waitFor(p, () => document.getElementById('trip').open);
+    await p.evaluate(() => { document.getElementById('drive').open = true; });
+    await p.selectOption('#tripFrom', '臺中車站');
+    await run(p);
+    const soon = await leaveAt(p, '08:00'), saved = calendar(p);
+    await waitFor(p, () => /正在讀取沿途公告/.test(document.getElementById('tripNotice').innerText));
+    const held = await p.isDisabled('#tripIcs');
+    free();
+    const whole = await saved;
+    ok('30 公告還沒讀完就按「加入行事曆」：等讀完、時刻重排好才存', held && soon.roads === '' && whole.list.join() === cal.list.join() && /南安瀑布路段/.test(whole.events[0].say) && !(await p.isDisabled('#tripIcs')), JSON.stringify([held, soon, whole.list]));
     const box = await p.evaluate(() => { const d = document.getElementById('trip'); return { side: d.scrollWidth - d.clientWidth, tap: Math.min(...[...document.querySelectorAll('#tripRoads summary')].map((e) => e.getBoundingClientRect().height)) }; });
     ok('30 小手機：公告不左右溢出，展開的那一行好點', box.side <= 0 && box.tap >= 24, JSON.stringify(box));
     if (OUT) { await p.evaluate(() => document.getElementById('tripRoads').scrollIntoView()); await p.screenshot({ path: `${OUT}/weather-trip-roads-mobile.png` }); }
@@ -1290,7 +1330,7 @@ export default async function run(browser, opts) {
     await old.ctx.close();
   });
 
-  // 行程視窗的讀取、等待與操作，第 31、32 段共用
+  // 行程視窗的讀取、等待與操作，第 31 段起共用
   const day = (d) => tpe(Date.now() + d * 864e5).slice(0, 10), md = (d) => `${+d.slice(5, 7)}/${+d.slice(8)} 週${'日一二三四五六'[new Date(`${d}T00:00Z`).getUTCDay()]}`;
   const look = (p) => p.evaluate(() => {
     const t = (id) => { const e = document.getElementById(id); return e.hidden || !e.offsetHeight ? '' : e.innerText.replace(/\s+/g, ' ').trim(); }, v = (id) => document.getElementById(id).value;
@@ -1303,6 +1343,12 @@ export default async function run(browser, opts) {
     return look(p);
   };
   const pick = async (p, sel, value, home) => { await p.selectOption(sel, String(value)); return until(p, home); };
+  // 按「加入行事曆」，讀回存下來的檔案；list 是「日期 起–訖 標題」
+  const calendar = async (p) => {
+    const [file] = await Promise.all([p.waitForEvent('download', { timeout: 30000 }), p.click('#tripIcs')]);
+    const o = readIcs(readFileSync(await file.path(), 'utf8'));
+    return { ...o, name: file.suggestedFilename(), list: o.events.map((e) => `${e.a.slice(0, 10)} ${e.a.slice(11)}–${e.a.slice(0, 10) === e.b.slice(0, 10) ? '' : `${e.b.slice(0, 10)} `}${e.b.slice(11)} ${e.title}`), notice: await p.evaluate(() => document.getElementById('tripNotice').innerText) };
+  };
   const copy = async (p, id) => { await p.evaluate(() => { window.__copied = ''; }); await p.click(id); await waitFor(p, () => window.__copied); return p.evaluate(() => window.__copied); };
 
   // 31. 分享完整行程：連結與文字帶上時刻與過夜、出發地要勾選（換了出發地要重新勾選）、日出、途中與走完才打開、看完換回自己的、整份收下、舊連結與壞連結
@@ -1673,6 +1719,62 @@ export default async function run(browser, opts) {
     ok('33 看不懂的設定略過，不自動算，行程照樣能算', odd.every((x) => !x.asked && x.from === '屏東車站' && x.stay === '60' && x.last === '0') && plan.aim === '' && plan.depart === '' && plan.rows.length >= 3 && JSON.parse(await kept()).stay === 60, JSON.stringify([odd, plan]));
     ok('33 無 JS 錯誤', a.errors.length === 0, a.errors.slice(0, 3).join(' | '));
     await a.ctx.close();
+  });
+
+  // 34. 行事曆檔：每段車程與每一站的時刻、過夜、日出日落、出發地與我的位置、識別碼、檔案程式讀不到、別人的行程、小手機。等放行的說明在第 30 段
+  part('34', async () => {
+    const a = await keeper(), { p, store, again, compute, mine, save } = a, [one, two, three] = [2, 3, 4].map(day), [lake, snow, gorge] = STOPS;
+    await store('tw3d-from-v1', '花蓮車站');
+    await save(STOPS, { at: secOf(`${one}T08:00`), last: 20, sleep: { [lake]: true }, wake: { 2: 25200 } });
+    await again();
+    await p.route('**/travel.js*', (r) => r.abort());
+    const own = await mine('分 3 天');
+    await p.click('#tripIcs');
+    await waitFor(p, () => /匯出失敗/.test(document.getElementById('tripNotice').innerText));
+    await p.unroute('**/travel.js*');
+    const bare = await calendar(p), url = await copy(p, '#tripShare');
+    ok('34 檔案程式讀不到會說明，再按一次就好；檔名與格式正確', bare.name === '臺灣地景行程.ics' && bare.bad.length === 0, JSON.stringify([bare.name, bare.bad]));
+    const plan = (home) => [`${one} 08:00–12:00 開車到日月潭`, `${one} 12:00–13:00 日月潭，在附近過夜`, `${two} 07:00–11:00 開車到合歡山武嶺`, `${two} 11:00–12:00 合歡山武嶺`, `${two} 12:00–16:00 開車到太魯閣峽谷`, `${two} 16:00–17:00 太魯閣峽谷，在附近過夜`, `${three} 08:00–12:00 開車回${home}`];
+    ok('34 每段車程與每一站的時刻都和畫面一致，過夜的寫明', bare.list.join() === plan('出發地').join() && bare.notice.includes('共 7 件事') && own.rows.map((r) => r.match(/\d\d:\d\d/)[0]).join() === '08:00,12:00,07:00,11:00,16:00,08:00,12:00', JSON.stringify([bare.list, own.rows]));
+    ok('34 說明有從哪裡開、多久、導航與這份行程的連結；地點與座標是目的地的', /^從日月潭出發，約 4 小時\n導航：https:\/\/www\.google\.com\/maps\/dir\/\?api=1&travelmode=driving&destination=24\.137,121\.275\n行程：/.test(bare.events[2].say) && bare.events.every((e) => e.say.endsWith(`行程：${url}`)) && bare.events[2].where === '南投縣仁愛鄉合歡山武嶺' && bare.events[2].geo === '24.137;121.275' && bare.events.filter((e) => e.say.includes('車程是估算的')).length === 1, JSON.stringify(bare.events[2]));
+    ok('34 沒勾選：檔案裡沒有出發地的名字、位置與座標，並寫明', !/花蓮車站|花蓮市|23\.99|121\.60|from=/.test(bare.text) && /出發地只寫「出發地」/.test(bare.notice) && !bare.events.at(-1).where && !bare.events.at(-1).geo, JSON.stringify([bare.notice, bare.events.at(-1)]));
+    const twin = await calendar(p);
+    await p.check('#tripShareFrom');
+    const full = await calendar(p);
+    ok('34 勾選後寫出車站與回程導航', full.list.join() === plan('花蓮車站').join() && /^從花蓮車站出發/.test(full.events[0].say) && /花蓮車站$/.test(full.events.at(-1).where) && /destination=/.test(full.events.at(-1).say) && /from=/.test(full.events[0].say) && !/出發地/.test(full.notice), JSON.stringify([full.list, full.events.at(-1), full.notice]));
+    ok('34 同一份重複匯出識別碼不變；內容不同就全部換新', twin.uids.join() === bare.uids.join() && !full.uids.some((x) => bare.uids.includes(x)), JSON.stringify([bare.uids, twin.uids, full.uids]));
+
+    // 住在武嶺等隔天的日出；最後一站看日落
+    await save(STOPS.slice(0, 2), { at: secOf(`${one}T08:00`), last: 20, aim: `dawn ${snow}`, day: null });
+    await again();
+    const rise = await mine('分 2 天'), dawn = await calendar(p), sun = rise.rows.find((r) => /看日出/.test(r)).match(/(\d\d):(\d\d)/), early = tpe(Date.UTC(2026, 0, 1, +sun[1], +sun[2] - 30) - TPE).slice(11, 16);
+    const see = dawn.events.find((e) => /看日出/.test(e.title)), nap = dawn.events.find((e) => /合歡山武嶺，在附近過夜/.test(e.title));
+    ok('34 前一天先到、隔天看日出：過夜與日出各一件，日出從前 30 分鐘開始', dawn.bad.length === 0 && see.title === `合歡山武嶺看日出（${sun[0]}）` && see.a.slice(11) === early && nap && nap.a < see.a && dawn.events[dawn.events.indexOf(see) + 1].a === see.b, JSON.stringify([rise.rows, dawn.list]));
+    await p.selectOption('#tripAim', `dusk ${snow}`);
+    await waitFor(p, () => /出發.*日落|日落.*時預報|日落.*日預報/s.test(document.getElementById('tripAimNote').innerText) && !/讀取/.test(document.getElementById('tripSkyNote').innerText));
+    const fall = await look(p), dusk = await calendar(p), set = dusk.list.join().match(/看日落（(\d\d:\d\d)）/)?.[1], down = dusk.events.find((e) => /看日落/.test(e.title));
+    ok('34 看日落：標題的時刻和畫面上的相同，時段包住日落', dusk.bad.length === 0 && fall.note.includes(set) && down.title.startsWith(`合歡山武嶺看日落（${set}）`) && down.a.slice(11) < set && down.b.slice(11) > set, JSON.stringify([fall.note, dusk.list]));
+
+    // 我的位置
+    await p.selectOption('#tripFrom', 'here');
+    await compute('回到目前位置');
+    const here = await calendar(p);
+    ok('34 我的位置：檔案裡沒有自己的座標', here.bad.length === 0 && !/120\.6|24\.17|目前位置|我的位置/.test(here.text) && here.events.some((e) => /^從出發地出發/.test(e.say)) && /開車回出發地$/.test(here.list.at(-1)), JSON.stringify([here.list, here.notice]));
+
+    // 還沒算車程時沒有按鈕；別人傳來的行程也能存
+    await store('tw3d-plan-v1', '');
+    await again(`#trip=${STOPS.join()}`);
+    await waitFor(p, () => document.getElementById('trip').open);
+    ok('34 還沒算車程：沒有「加入行事曆」', !(await p.isVisible('#tripIcs')));
+    ok('34 無 JS 錯誤', a.errors.length === 0, a.errors.slice(0, 3).join(' | '));
+    await a.ctx.close();
+    const b = await open(browser, url.slice(url.indexOf('#')), { mobile: true, viewport: { width: 320, height: 640 }, net: { service: true, cwa: true, leg: () => ({ duration: 14400 }) } }), q = b.page;
+    await until(q, '一天走得完');
+    const got = await calendar(q), box = await q.evaluate(() => { const d = document.getElementById('trip'), r = document.getElementById('tripIcs').getBoundingClientRect(); return { side: d.scrollWidth - d.clientWidth, tall: r.height, right: r.right }; });
+    ok('34 小手機打開別人的行程：從第一站開始存，按鈕好點、不左右溢出', got.bad.length === 0 && got.list.join() === [...plan('').slice(2, 5), `${two} 16:00–17:00 太魯閣峽谷`].join() && !/出發地/.test(got.text + got.notice) && box.side <= 0 && box.tall >= 40 && box.right <= 320, JSON.stringify([got.list, got.notice, box]));
+    if (OUT) { await q.evaluate(() => { document.getElementById('trip').scrollTop = 0; }); await q.screenshot({ path: `${OUT}/weather-trip-calendar-mobile.png` }); }
+    ok('34 手機無 JS 錯誤', b.errors.length === 0, b.errors.slice(0, 3).join(' | '));
+    await b.ctx.close();
   });
 
   // 20. 稜線檔：每個導覽點與百岳都要有，座標或海拔改了要重烘；檔案讀不到時退回即時地形。另在手機寬度看名單

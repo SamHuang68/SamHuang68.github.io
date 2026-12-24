@@ -818,7 +818,10 @@ function gpxForSel() {
 export function downloadGpx(g) {
   if (!g) { toast('這個項目沒有可匯出的座標'); return; }
   const file = `${g.file.replace(/[\\/:*?"<>|]+/g, '').replace(/[\s→]+/g, '-')}.gpx`;
-  const url = URL.createObjectURL(new Blob([gpxXml(g)], { type: 'application/gpx+xml' }));
+  saveFile(file, gpxXml(g), 'application/gpx+xml');
+}
+export function saveFile(file, text, type) {
+  const url = URL.createObjectURL(new Blob([text], { type }));
   const a = document.createElement('a');
   a.href = url;
   a.download = file;
