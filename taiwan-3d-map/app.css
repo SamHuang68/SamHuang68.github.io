@@ -984,6 +984,13 @@ body:not(.panel-collapsed) .maplibregl-ctrl-bottom-right { left: calc(var(--inse
 #driveTotal { display:block; color:#90e2c0; font-size:18px; margin-top:12px }
 #trip #tripHome { color:var(--text); font-size:14px; margin:2px 0 8px }
 #tripHome b { margin:0 4px; color:#90e2c0; font-size:16px }
+#trip:has(#driveResult[hidden]) #tripShareRow { display:none } /* 算過車程才有時刻可以分享 */
+#tripShareRow button { flex:0 1 auto }
+#tripShareRow label { font:14px/1.5 var(--sans); min-height:40px; display:flex; align-items:center; gap:8px }
+#tripShareRow label[hidden] { display:none }
+#tripShareRow input { width:18px; height:18px; accent-color:var(--accent) }
+#driveResult { scroll-margin-top:68px }
+#trip #tripShared { margin:2px 0 10px; padding:8px 10px; border-left:3px solid var(--accent); background:rgba(233,180,76,.08); color:var(--text); font-size:14px }
 #trip #tripGate { margin:2px 0 8px; color:#ffc46b; font-size:13.5px; white-space:pre-line }
 #tripRoads { margin:2px 0 10px; font-size:13.5px }
 #tripRoads h4 { margin:0 0 4px; color:#ffc46b; font-size:14px }

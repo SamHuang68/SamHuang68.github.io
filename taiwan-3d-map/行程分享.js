@@ -1,0 +1,79 @@
+// 分享完整行程：把畫面上的時刻、過夜與要趕的日出日落寫成連結或文字，並從連結讀回來
+// plan 是 即時天氣.js 的 sharePlan()：{ stops, at, go, nights, round, set, stay, last, wake, sun, aim, day }，stops[0] 可能是出發地（識別碼以 @ 開頭）
+// from 是要帶上的車站，空字串是不帶出發地
+import { DAY_S, STARTS, TPE, dateOf, dayOf } from './車程.js?v=2.40.0';
+
+const local = (t) => new Date((t + TPE) * 1000).toISOString();
+export const hm = (t) => local(t).slice(11, 16);
+export const dateText = (day) => { const [, m, d] = local(day * DAY_S - TPE).split(/[-T]/); return `${+m}/${+d} 週${'日一二三四五六'[(((day + 4) % 7) + 7) % 7]}`; };
+const whenText = (t) => `${dateText(dayOf(t))} ${hm(t)}`;
+const SIDE = { dawn: '日出', dusk: '日落' };
+const isHome = (s) => s.id[0] === '@';
+// 有出發地而不帶上時是 1：時刻從離開第一站算起
+const cutOf = ({ stops }, from) => +(isHome(stops[0]) && !from);
+// 不帶出發地就只剩一站：沒有路程，也就沒有時刻可帶
+const alone = ({ stops, round }, cut) => cut && stops.length - round < 3;
+// 不帶出發地時，過了午夜才離開第一站、後面又要過夜：少了前一天，對方排出來會整整晚一天，連結就只帶站點
+const midnight = ({ go, nights, sun }, cut) => cut && go[1] !== undefined && hm(go[1]) < '06:00' && sun?.i !== 1 && nights[0]?.i > 1;
+
+export function packLink(plan, from) {
+  const { stops, go, nights, round, set, stay, last, wake, aim, day } = plan, cut = cutOf(plan, from), one = alone(plan, cut);
+  if ((one && !aim) || midnight(plan, cut)) return '';
+  const beds = nights.map(({ i }, k) => [i, wake[k + 2]]).filter(([i]) => i > cut).map(([i, w]) => stops[i].id + (w === undefined ? '' : `.${hm(w - TPE).replace(':', '')}`));
+  return [...set && !one ? [`at=${local(go[cut]).slice(0, 16)}`] : [], `stay=${stay}`, ...last ? [`last=${last}`] : [], ...last && beds.length ? [`sleep=${beds.join()}`] : [],
+    ...aim ? [`aim=${aim.replace(' ', '.')}.${dateOf(day * DAY_S)}`] : [], ...from ? [`from=${encodeURIComponent(from)}`] : [], ...isHome(stops[0]) && !round ? ['back=0'] : []].map((x) => `&${x}`).join('');
+}
+
+// 只有站點的舊連結回傳 null。看不懂的項目略過
+export function readLink(params, ids) {
+  if (!params.has('stay')) return null;
+  const num = (key, list) => list.find((v) => String(v) === params.get(key)) ?? list[0], text = (key) => params.get(key) || '';
+  const time = (s) => { const t = Date.parse(`${s}:00+08:00`) / 1000; return Number.isFinite(t) ? t : 0; };
+  const [side, id, date] = text('aim').split('.'), day = /^\d{4}-\d\d-\d\d$/.test(date) && time(`${date}T12:00`), aim = Object.hasOwn(SIDE, side) && ids.includes(id) && day;
+  return {
+    at: /^\d{4}-\d\d-\d\dT\d\d:\d\d$/.test(text('at')) ? time(text('at')) : 0, stay: num('stay', [60, 0, 30, 120, 180]), last: num('last', [0, 18, 20, 22]),
+    beds: text('sleep').split(',').map((x) => x.split('.')).filter(([x]) => ids.includes(x)).map(([x, w]) => ({ id: x, ...(/^([01]\d|2[0-3])[0-5]\d$/.test(w) && { wake: w.slice(0, 2) * 3600 + w.slice(2) * 60 }) })),
+    aim: aim ? `${side} ${id}` : '', day: aim ? dayOf(day) : null, from: STARTS.some(([name]) => name === text('from')) ? text('from') : '', back: text('back') !== '0',
+  };
+}
+
+// 那一天的日出、日落過了沒有：早上八點、晚上七點以後就算過了
+export const passed = (aim, day) => dayOf(Date.now() / 1000 - (aim.startsWith('dawn') ? 8 : 19) * 3600) >= day;
+
+// 要趕的那一站是第一站時，得先有出發地
+export const wishText = (short, aim, day) => `這份行程要在${short}看${passed(aim, day) ? '' : ` ${dateText(day)}的`}${SIDE[aim.split(' ')[0]]}。選自己的出發地，再計算車程，就會算出幾點要出門。`;
+
+// 複製後告訴使用者連結帶了什麼
+export function shareNote(plan, from, start) {
+  if (!plan) return '只有站點。先計算車程，才會帶上出發時間與過夜安排。';
+  const { stops, go, nights, set, aim } = plan, cut = cutOf(plan, from), sun = aim && SIDE[aim.split(' ')[0]];
+  const no = start === 'here' ? '目前位置不會帶進連結' : '沒有帶出發地';
+  if (alone(plan, cut)) return aim ? `${no}，對方選了自己的出發地，就會算出幾點出門看${sun}。` : `${no}，所以只有站點。`;
+  if (midnight(plan, cut)) return `${no}，離開${stops[1].short}時已經過了午夜，所以只有站點。完整時刻可以用文字行程傳。`;
+  if (cut) return set ? `${no}，時刻從 ${whenText(go[1])} 離開${stops[1].short}算起。` : `${no}。沒填出發時間，對方打開時從當下離開${stops[1].short}算起。`;
+  return `帶了${set ? ` ${whenText(go[0])} ` : ''}從${stops[0].short}出發${nights.length ? `、分 ${nights.length + 1} 天過夜` : ''}${aim ? `、看${sun}` : ''}的安排。${set ? '' : '沒填出發時間，對方打開時從當下算起。'}`;
+}
+
+// 每一件事一筆：{ t, i, say }。過夜的站分成前一天抵達與隔天離開
+function events(plan, from) {
+  const { stops, at, go, nights, round, sun } = plan, out = [], cut = cutOf(plan, from);
+  stops.forEach(({ short }, i) => {
+    if (i < cut || (cut && isHome(stops[i]))) return;
+    if (!i) { out.push({ t: go[0], i, say: `從${short}出發` }); return; }
+    if (round && i === stops.length - 1) { out.push({ t: at[i], i, say: `回到${short}` }); return; }
+    const see = sun?.i === i && `${hm(sun.sec)} 看${sun.dawn ? '日出' : '日落'}`, off = go[i] === undefined ? '' : `${hm(go[i])} 離開`, night = nights.find((n) => n.i === i), wait = see && night && dayOf(sun.sec) > dayOf(at[i]);
+    out.push({ t: at[i], i, say: [`到${short}`, wait ? '' : see, night ? '在附近過夜' : off].filter(Boolean).join('，') });
+    if (night && wait) out.push({ t: sun.sec, i, say: [`在${short}看${sun.dawn ? '日出' : '日落'}`, off].filter(Boolean).join('，') });
+    else if (night && off) out.push({ t: go[i], i, say: cut && round && i === stops.length - 2 ? `離開${short}，回程` : `從${short}出發` });
+  });
+  return out;
+}
+
+export function planText(plan, from, url) {
+  const list = events(plan, from), days = [...new Set(list.map(({ t }) => dayOf(t)))];
+  return [`台灣 3D 地景行程${days.length > 1 ? `（${days.length} 天）` : ''}`, ...days.map((d) => [dateText(d), ...list.filter(({ t }) => dayOf(t) === d).map(({ t, say }) => `${hm(t)} ${say}`)].join('\n')),
+    `車程是估算的，不含塞車，出發前請再看路況與公告。\n${url}`].join('\n\n');
+}
+
+// GPX 航點的說明：那一站的時刻
+export const stopNote = (plan, id) => events(plan, '').filter(({ i }) => plan.stops[i].id === id).map(({ t, say }) => `${whenText(t)} ${say}`).join('；');

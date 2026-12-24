@@ -5,8 +5,9 @@
 // 地震目錄（USGS ComCat 快照＋即時補抓）與 PB2002 板塊邊界放在 quakes.json，開啟圖層時才載入。
 // 旅遊專項（自行車環島、步道、百岳、GPX、飛覽）的程式在 travel.js，資料在三份 JSON，都在第一次用到時才載入。
 import * as maplibregl from 'https://cdn.jsdelivr.net/npm/maplibre-gl@6.14.0/dist/maplibre-gl.mjs';
-import { SPOTS, TOURS } from './data.js?v=2.39.0';
-import { MARKS, ROWS, barred, climbed, gates, setStart, slowRoads, start, startName, startOptions, startPlace } from './車程.js?v=2.39.0';
+import { SPOTS, TOURS } from './data.js?v=2.40.0';
+import { MARKS, ROWS, barred, climbed, gates, setStart, slowRoads, start, startName, startOptions, startPlace } from './車程.js?v=2.40.0';
+import { packLink, planText, readLink, shareNote, stopNote, wishText } from './行程分享.js?v=2.40.0';
 
 // ---------------------------------------------------------------- 常數
 const TERRARIUM = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png';
@@ -197,7 +198,7 @@ const demFixes = new Map(); // 除錯用：修正過的圖磚與像素數
 // 往上竄的壞值只出現在 zoom 8–12 的縮小圖磚：基隆港、清水斷崖外海、宜蘭與雲林沿海等處冒出數百到 2,587 m 的假尖峰，zoom 13 起沒有。
 // dem-fix.json 是逐格對照 zoom 13 真值的更正表（tools/scan-dem.mjs）：高過該處真實最高點 40 m 以上的格子改成真實高程。
 // 讀不到時照原樣顯示，不擋住地形
-const demFixTable = fetch('./dem-fix.json?v=2.39.0', { signal: AbortSignal.timeout(8000) }).then((r) => { if (!r.ok) throw Error(`dem-fix.json ${r.status}`); return r.json(); }).then((d) => d.tiles, (err) => { console.warn('[dem-fix]', err); return {}; });
+const demFixTable = fetch('./dem-fix.json?v=2.40.0', { signal: AbortSignal.timeout(8000) }).then((r) => { if (!r.ok) throw Error(`dem-fix.json ${r.status}`); return r.json(); }).then((d) => d.tiles, (err) => { console.warn('[dem-fix]', err); return {}; });
 
 async function fetchTerrarium(z, x, y, signal) {
   const bmp = await createImageBitmap(await fetchDemBlob(z, x, y, signal), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
@@ -2124,7 +2125,7 @@ async function ridgeAngle(lon, lat, hObs, az) {
 // 導覽點、百岳與登山預報點兩側的稜線已用細密取樣算到 260 km，東側存在 dawn.json、西側存在 dusk.json（tools/bake-dawn.mjs）。
 // 中央山脈在 100 km 外仍高出海平線 1° 以上，澎湖與西部沿海的日出會因此晚幾分鐘；檔案讀不到、沒有這個地點或方位在範圍外時，才即時取地形（到 70 km）
 const ridgeFiles = {};
-const ridgeFile = (side) => ridgeFiles[side] ||= fetch(`./${side}.json?v=2.39.0`, { signal: AbortSignal.timeout(12000) }).then((r) => { if (!r.ok) throw Error(`${side}.json ${r.status}`); return r.json(); })
+const ridgeFile = (side) => ridgeFiles[side] ||= fetch(`./${side}.json?v=2.40.0`, { signal: AbortSignal.timeout(12000) }).then((r) => { if (!r.ok) throw Error(`${side}.json ${r.status}`); return r.json(); })
   .catch((err) => { console.warn('[ridge]', err); ridgeFiles[side] = null; return null; });
 // ocean：這個方位看出去是海平線
 async function ridgeSite(lon, lat, side = 'dawn') {
@@ -2953,7 +2954,7 @@ const travelEarlyClicks = [];
 function useTravel() {
   if (!travelImport) {
     travelTries++;
-    travelImport = import(`./travel.js?v=2.39.0${travelTries > 1 ? `&retry=${travelTries}` : ''}`).then((m) => {
+    travelImport = import(`./travel.js?v=2.40.0${travelTries > 1 ? `&retry=${travelTries}` : ''}`).then((m) => {
       m.init({ maplibregl, map, $, travel, ride, profile, beacon, cardEl, esc, pathIndex, clamp, fmtInt, isMobile, withTimeout,
         mapReady, viewPadding, relayout, distanceKm, bearingTo, compassWord, nextSunrise, computeHorizonSunrise, alpinePhysics, renderAlpineAtmoHtml, renderPathGradeHtml, renderCardNow, clearSpot, closeCard, setPlayIcon, stopTour, stopOrbit,
         stopQuakes, closeProfile, profileForSpot, showPathProfile, setSheet, toast, announceCard, announce, GRADE_STOPS, DIF_COLORS, EMPTY });
@@ -2973,10 +2974,10 @@ let WX = null, wxImport = null, wxTries = 0;
 function useWeather() {
   if (!wxImport) {
     wxTries++;
-    wxImport = import(`./即時天氣.js?v=2.39.0${wxTries > 1 ? `&retry=${wxTries}` : ''}`).then(async (m) => {
+    wxImport = import(`./即時天氣.js?v=2.40.0${wxTries > 1 ? `&retry=${wxTries}` : ''}`).then(async (m) => {
       await mapReady;
       m.init({ maplibregl, map, $, esc, fmtInt, isMobile, distanceKm, compassWord, elevationAt, demTile, sunPosition, nextSunrise, nextSunset, dawnLight, duskLight, ridgeSite, SPOTS, FEATURED, relayout: settleLayout, viewPadding, selectSpot: (id) => { stopTour(); selectSpot(byId.get(id)); }, driveTimes,
-        trip: { has: (id) => savedStops.includes(id), count: () => savedStops.length, open: () => openTrip(), toggle: toggleStop } });
+        trip: { has: (id) => savedStops.includes(id), count: () => savedStops.length, open: () => openTrip(), toggle: toggleStop, ownStart } });
       WX = m;
       return m;
     });
@@ -3267,10 +3268,19 @@ function updateHudCam() {
 
 // ---------------------------------------------------------------- 自訂行程
 // 行程只保存既有導覽點識別碼。分享預覽與個人清單分開，定位結果不寫入儲存空間或網址。
+// 算過車程的，連結另外帶上時刻與過夜安排；出發地的車站要勾選才帶
 const tripKey = 'tw3d-trip-v1';
 const tripDialog = $('trip');
 const tripPoint = s => [s.lon, s.lat];
-const tripHash = ids => '#trip=' + ids.join(',');
+// lent：開著的行程從分享連結帶來的出發地（空字串是沒帶），null 是用自己選的。given：還沒套用的分享安排。mine：看分享行程時先收起來的自己那份，set 是正在看的安排
+let lent = null, given = null, mine = null;
+const fromKey = () => lent ?? start.key;
+const tripPlan = ids => $('driveResult').hidden ? null : WX?.sharePlan(ids) || null;
+const linkStart = () => $('tripShareFrom').checked && fromKey() !== 'here' ? fromKey() : '';
+const tripHash = (ids,from = linkStart()) => {
+  const plan = tripPlan(ids);
+  return '#trip=' + ids.join(',') + (plan ? packLink(plan,from) : '');
+};
 const tourHash = def => def.custom ? tripHash(def.stops) : '#tour=' + def.id;
 const validStops = ids => Array.isArray(ids) && ids.length <= SPOTS.length &&
   new Set(ids).size === ids.length && ids.every(id => byId.has(id));
@@ -3309,7 +3319,27 @@ function saveStops(ids) {
   renderTrip();
 }
 
-function openTrip(shared = null) {
+// set 是分享連結帶來的安排（只有站點的舊連結是 null）：用它的出發地與時刻，看完再換回自己的
+function swapPlan(shared, set) {
+  if (!mine && !set && (!shared || lent === null)) return;
+  mine ??= {lent,back:$('tripReturn').checked,ticked:$('tripShareFrom').checked,state:WX?.tripState()};
+  mine.set = given = set;
+  lent = set ? set.from : shared ? null : mine.lent;
+  $('tripReturn').checked = set ? set.back : mine.back;
+  $('tripShareFrom').checked = set ? !!set.from : !shared && mine.ticked;
+  if (!set) WX?.putTrip(mine.state);
+  if (!shared) mine = null;
+}
+// 自己選了出發地：不再用連結帶來的，要不要帶進連結也重新勾選
+function ownStart() {
+  lent = null;
+  if (mine) Object.assign(mine,{lent:null,ticked:false});
+  $('tripShareFrom').checked = false;
+}
+$('tripShareFrom').checked = false; // 重新整理時不沿用瀏覽器還原的勾選
+
+function openTrip(shared = null, set = null) {
+  if (shared !== sharedStops || set) swapPlan(shared,set);
   endPreview();
   pauseTour();
   pauseRide();
@@ -3323,6 +3353,12 @@ function openTrip(shared = null) {
   if (!tripDialog.open) tripDialog.showModal();
   tripDialog.scrollTop = 0;
   resumeTraffic();
+  if (!set) return;
+  // 完整的行程直接算出來；還沒往下捲的話，帶到時刻那裡
+  $('drive').open = true;
+  if (driveCount() > 1) queryDrive(false).then(() => {
+    if (sharedStops === shared && !tripDialog.scrollTop) $('driveResult').scrollIntoView();
+  });
 }
 
 function tripRow(s, caption, number) {
@@ -3359,21 +3395,25 @@ function rowAction(row, text, label, disabled, click) {
 }
 
 function renderTrip() {
-  $('tripFrom').value = start.key;
-  $('tripReturnRow').hidden = !start.key;
+  const from = fromKey();
+  $('tripFrom').value = from;
+  $('tripReturnRow').hidden = $('tripShareFromRow').hidden = !from;
+  $('tripShareFrom').disabled = from === 'here';
+  $('tripShareFromText').textContent = from === 'here' ? '目前位置不會帶進連結' : '帶上出發地（' + from + '）';
   resetDrive();
   const ids = sharedStops || savedStops;
   $('tripTitle').textContent = sharedStops ? '分享的行程' : '我的行程';
   $('tripMerge').hidden = !sharedStops;
   $('tripFind').hidden = !!sharedStops;
-  $('tripNotice').textContent = sharedStops ? '預覽不會更動你的行程。加入時只會附加未重複的站點。' : storageWarning || '自動儲存在此瀏覽器。點選地名可查看地景。';
+  $('tripNotice').textContent = !sharedStops ? storageWarning || '自動儲存在此瀏覽器。點選地名可查看地景。' :
+    !mine?.set || savedStops.length ? '預覽不會更動你的行程。加入時只會附加未重複的站點。' : '預覽不會更動你的行程。加入後，時刻與過夜安排留到關閉網頁為止。';
   for (const id of ['tripMap','tripPlay','tripGpx','tripShare']) $(id).disabled = !ids.length;
   let total = 0;
   $('tripStops').replaceChildren(...ids.map((id, i) => {
     const s = byId.get(id);
     const km = i ? distanceKm(tripPoint(byId.get(ids[i-1])), tripPoint(s)) : 0;
     total += km;
-    const row = tripRow(s, i ? '距前站 ' + km.toFixed(1) + ' 公里' : start.key ? '第一站' : '起點', i+1);
+    const row = tripRow(s, i ? '距前站 ' + km.toFixed(1) + ' 公里' : from ? '第一站' : '起點', i+1);
     if (!sharedStops) {
       const change = (to, action) => {
         const next = ids.slice();
@@ -3422,9 +3462,11 @@ $('tripAdd').onclick = () => {
 };
 $('tripQuery').oninput = renderMatches;
 $('tripMerge').onclick = () => {
-  const merged = [...new Set([...savedStops,...sharedStops])];
+  const merged = [...new Set([...savedStops,...sharedStops])], whole = mine?.set && !savedStops.length;
+  if (whole) sharedStops = mine = null; // 自己還沒有行程：時刻與過夜一起留下
   openTrip();
   saveStops(merged);
+  if (whole && driveCount() > 1) queryDrive(false);
   $('tripClose').focus();
 };
 $('tripCenter').onclick = () => {
@@ -3458,21 +3500,23 @@ function locateNearby() {
 }
 $('tripLocate').onclick = locateNearby;
 $('tripNear').onclick = () => { openTrip(); locateNearby(); };
-$('tripShare').onclick = async () => {
-  const url = location.origin + location.pathname + tripHash(sharedStops || savedStops);
+async function copyTrip(what,make) {
+  const ids = sharedStops || savedStops, plan = tripPlan(ids), text = make(location.origin + location.pathname + tripHash(ids),plan);
   try {
-    await navigator.clipboard.writeText(url);
-    $('tripNotice').textContent = '已複製行程連結。' + storageWarning;
-  } catch { prompt('請複製行程連結',url); }
-};
+    await navigator.clipboard.writeText(text);
+    $('tripNotice').textContent = '已複製' + what + '，' + shareNote(plan,linkStart(),fromKey()) + storageWarning;
+  } catch { prompt('請複製' + what,text); }
+}
+$('tripShare').onclick = () => copyTrip('行程連結',url => url);
+$('tripText').onclick = () => copyTrip('文字行程與連結',(url,plan) => plan ? planText(plan,linkStart(),url) : url);
 $('tripGpx').onclick = async () => {
-  const ids = sharedStops || savedStops;
+  const ids = sharedStops || savedStops, plan = tripPlan(ids);
   try {
     const m = await useTravel();
-    m.downloadGpx({mode:'trip',name:'我的行程',file:'臺灣地景行程',hash:tripHash(ids),trks:[],
+    m.downloadGpx({mode:'trip',name:'我的行程',file:'臺灣地景行程',hash:tripHash(ids,''),trks:[],
       wpts:ids.map((id,i) => {
         const s = byId.get(id);
-        return {p:tripPoint(s),e:s.elev,name:(i+1) + '. ' + s.short,desc:s.name};
+        return {p:tripPoint(s),e:s.elev,name:(i+1) + '. ' + s.short,desc:s.name + (plan ? '。' + stopNote(plan,id) : '')};
       })});
   } catch { $('tripNotice').textContent = '匯出失敗，請確認網路後重試。'; }
 };
@@ -3546,10 +3590,10 @@ function driveOrder(times, lock, back) {
 }
 
 const driveIds = () => sharedStops || savedStops;
-// 出發地排在站序最前面（算回程時也排在最後），識別碼以 @ 開頭。只留在這一頁，不進清單、連結或 GPX
+// 出發地排在站序最前面（算回程時也排在最後），識別碼以 @ 開頭。不進清單與 GPX，車站要勾選才進連結
 let home = null;
 const placeOf = id => id === home?.id ? home : byId.get(id);
-const driveCount = () => driveIds().length && driveIds().length + Number(!!start.key);
+const driveCount = () => driveIds().length && driveIds().length + Number(!!fromKey());
 const driveTime = seconds => {
   const mins = Math.ceil(seconds/60);
   return (mins >= 60 ? Math.floor(mins/60) + ' 小時 ' : '') + mins%60 + ' 分';
@@ -3586,7 +3630,7 @@ function selectDestination() {
 function resetDrive() {
   const ids = driveIds();
   const count = driveCount();
-  const key = [ids,!!sharedStops,start.key,$('tripReturn').checked].join();
+  const key = [ids,!!sharedStops,fromKey(),$('tripReturn').checked].join();
   if (key === driveKey) return;
   driveKey = key;
   invalidateDrive();
@@ -3599,10 +3643,10 @@ function resetDrive() {
   drivePath = proposal = null;
   $('drive').hidden = !ids.length;
   $('driveResult').hidden = $('driveApply').hidden = true;
-  $('driveMessage').textContent = count < 2 ? '選出發地，或加入第二站，就能估算車程。' :
-    sharedStops ? '若要調整順序，請先加入我的行程。' : (start.key ? '從' + startName() + '出發' : '固定起點') + '，依道路預估時間排序。';
+  $('driveMessage').textContent = count < 2 ? given?.aim ? wishText(byId.get(given.aim.split(' ')[1]).short,given.aim,given.day) : '選出發地，或加入第二站，就能估算車程。' :
+    sharedStops ? '若要調整順序，請先加入我的行程。' : (fromKey() ? '從' + startName(fromKey()) + '出發' : '固定起點') + '，依道路預估時間排序。';
   $('driveRoute').disabled = count < 2;
-  $('lockText').textContent = start.key ? '固定最後一站' : '固定終點（起點一律固定）';
+  $('lockText').textContent = fromKey() ? '固定最後一站' : '固定終點（起點一律固定）';
   $('driveSort').hidden = $('driveLock').hidden = !!sharedStops;
   $('driveSort').disabled = count < 3;
   setTraffic(false);
@@ -3767,7 +3811,7 @@ function renderDriveRoute(ids,route) {
     text.append(info);
     const link = document.createElement('a');
     link.className = 'btn';
-    link.href = directions + drivePoint(ids[i+1]) + (start.key === 'here' && !i ? '' : '&origin=' + drivePoint(ids[i])); // 不帶起點時 Google 用目前位置
+    link.href = directions + drivePoint(ids[i+1]) + (fromKey() === 'here' && !i ? '' : '&origin=' + drivePoint(ids[i])); // 不帶起點時 Google 用目前位置
     link.target = '_blank';
     link.rel = 'noopener noreferrer';
     link.textContent = '路線 ↗';
@@ -3781,7 +3825,13 @@ function renderDriveRoute(ids,route) {
     return row;
   }));
   $('driveResult').hidden=false;
-  useWeather().then((m) => m.renderTrip(ids.map(placeOf), route.legs.map((l) => ({ s: l.duration, gates: gates(l), steps: l.steps })), round), (err) => {
+  const key = driveKey, stops = ids.map(placeOf);
+  useWeather().then((m) => {
+    if (key !== driveKey) return; // 等模組載入時換了行程或出發地
+    const link = given;
+    given = null;
+    m.renderTrip(stops, route.legs.map((l) => ({ s: l.duration, gates: gates(l), steps: l.steps })), round, link);
+  }, (err) => {
     console.warn('[weather]', err);
     $('tripSkyNote').textContent = '沿途預報暫時讀不到。';
   });
@@ -3816,7 +3866,7 @@ $('deviceStart').onclick=async()=>{
       if (!first || point.time-first.time>20000) {first=point;return;}
       if (point.time-first.time<4000) return;
       try {
-        const api=await import('./即時交通.js?v=2.39.0');
+        const api=await import('./即時交通.js?v=2.40.0');
         if (run!==deviceRun) return;
         const base={local:{reports:[]},speeds:new Map()};
         const measured=api.withDeviceSpeed(base,first,point);
@@ -3981,7 +4031,7 @@ function updateLiveMap() {
 }
 
 async function queryTraffic(ids,sort,force,token) {
-  const api=await import('./即時交通.js?v=2.39.0');
+  const api=await import('./即時交通.js?v=2.40.0');
   const round=ids.at(-1)===ids[0];
   let live=await api.traffic(force,ids.map(id=>tripPoint(placeOf(id))));
   if (token!==requestId) return;
@@ -4033,9 +4083,9 @@ async function queryDrive(sort,force=false) {
   $('driveRoute').disabled = $('driveSort').disabled = true;
   $('driveApply').hidden = true;
   proposal = null;
-  if (start.key === 'here') status.textContent = '定位中…';
+  if (fromKey() === 'here') status.textContent = '定位中…';
   try {
-    home = start.key ? await startPlace() : null;
+    home = fromKey() ? await startPlace(fromKey()) : null;
     if (!active()) return;
     status.textContent = sort ? '正在比較各站之間的行車時間…' : '正在取得汽車路線…';
     const ids = [...home ? [home.id] : [],...driveIds()], stops = ids.length, round = !!home && $('tripReturn').checked;
@@ -4113,6 +4163,7 @@ async function queryDrive(sort,force=false) {
 }
 $('tripFrom').innerHTML = '<option value="">不設，從第一站算起</option><option value="here">我的位置</option>' + startOptions;
 $('tripFrom').onchange = () => {
+  ownStart();
   setStart($('tripFrom').value);
   WX?.followStart();
   renderTrip();
@@ -4169,7 +4220,7 @@ function previewTrip(path) {
     element.textContent = i+1;
     tripPins.push(new maplibregl.Marker({element}).setLngLat(point).addTo(map));
   });
-  if (path && start.key) {
+  if (path && fromKey()) {
     const element = document.createElement('div');
     element.className = 'trip-pin start';
     element.textContent = '起';
@@ -4795,7 +4846,7 @@ function applyHash() {
   if (h.has('wx')) setWeather(h.get('wx')); // 天氣圖層可與其他狀態並存，不影響後面的飛行
   if (h.has('trip')) {
     const ids = h.get('trip').split(',');
-    if (validStops(ids)) { openTrip(ids); return true; }
+    if (validStops(ids)) { openTrip(ids,readLink(h,ids)); return true; }
     toast('行程連結含有重複或未知的站點');
   }
   if (h.has('spot') && byId.has(h.get('spot'))) { selectSpot(byId.get(h.get('spot'))); return true; }

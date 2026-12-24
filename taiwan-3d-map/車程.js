@@ -13,7 +13,7 @@ export function setStart(key) {
   spot = null;
   try { if (key && key !== 'here') localStorage.setItem(KEY, key); else localStorage.removeItem(KEY); } catch { /* 存不了就只留在這一頁 */ }
 }
-export const startName = () => (start.key === 'here' ? '目前位置' : start.key);
+export const startName = (key = start.key) => (key === 'here' ? '目前位置' : key);
 
 // 目前位置只取到 0.01 度（約 1 公里），估車程夠用，也不把精確位置交給車程服務
 const here = () => new Promise((done, fail) => {
@@ -23,8 +23,8 @@ const here = () => new Promise((done, fail) => {
   setTimeout(no, 30000); // 一直沒回應權限詢問時也要有結果
 });
 // 出發地當成一個地點。識別碼以 @ 開頭，和導覽點分得開
-export async function startPlace() {
-  const short = startName(), [, lon, lat, town] = start.key === 'here' ? ['', ...(spot ??= await here())] : STARTS.find(([name]) => name === start.key);
+export async function startPlace(key = start.key) {
+  const short = startName(key), [, lon, lat, town] = key === 'here' ? ['', ...(spot ??= await here())] : STARTS.find(([name]) => name === key);
   return { id: `@${lon},${lat}`, short, lon, lat, town };
 }
 

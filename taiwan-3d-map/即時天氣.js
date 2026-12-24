@@ -1,8 +1,9 @@
 // 天氣：雷達回波、測站氣溫、雨量、風、一週預報，日出、日落、觀星地點、海況與「這天去哪」總覽貼在 3D 地形上；介紹卡顯示最近測站的現況與一週預報；行程顯示各站抵達時的預報。
 // app.js 第一次用到時才以 import() 載入。資料是中央氣象署開放資料（AWS 公開資料集 cwaopendata，免金鑰、允許跨來源讀取）。
 // 兩份測站檔合計約 2 MB，先取交通服務瘦身後的 /weather、/rain（各約 27 KB）；服務失聯時在瀏覽器用同一個函式直接讀署方檔案。
-import { DAY_S, GATES, TPE, EARLY, blocked, clockAt, crewed, dateOf, dayOf, digging, hourAt, leave, nightly, plan, release, setStart, shut, start, startName, startOptions, startPlace, travel } from './車程.js?v=2.39.0';
-import { along, astray, readNotices, renew, timing } from './沿途管制.js?v=2.39.0';
+import { DAY_S, GATES, TPE, EARLY, blocked, clockAt, crewed, dateOf, dayOf, digging, hourAt, leave, nightly, plan, release, setStart, shut, start, startName, startOptions, startPlace, travel } from './車程.js?v=2.40.0';
+import { along, astray, readNotices, renew, timing } from './沿途管制.js?v=2.40.0';
+import { dateText, passed, wishText } from './行程分享.js?v=2.40.0';
 
 const CWA = 'https://cwaopendata.s3.ap-northeast-1.amazonaws.com/';
 const SERVICE = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname) ? '/traffic' : 'https://taiwan-3d-traffic.samhuang68.workers.dev';
@@ -81,7 +82,7 @@ async function read(kind) {
     data = await r.json();
   } catch (err) {
     if (alone) throw err;
-    const m = await import('../scripts/路況服務.mjs?v=2.39.0');
+    const m = await import('../scripts/路況服務.mjs?v=2.40.0');
     const signal = AbortSignal.timeout(20000);
     data = await (isForecast(kind) ? m.forecast(`/${kind}`, signal) : m[kind === 'weather' ? 'currentWeather' : 'currentRain'](signal));
   }
@@ -801,7 +802,7 @@ const STAR_HUE = '#b9c8ff';
 
 let glowJob = null;
 const loadGlow = () => glowJob ||= (async () => {
-  const r = await fetch('./sky.png?v=2.39.0', { signal: AbortSignal.timeout(12000) });
+  const r = await fetch('./sky.png?v=2.40.0', { signal: AbortSignal.timeout(12000) });
   if (!r.ok) throw Error(`sky.png ${r.status}`);
   const img = await createImageBitmap(await r.blob(), { colorSpaceConversion: 'none' }), { width: w, height: h } = img;
   const cv = Object.assign(document.createElement('canvas'), { width: w, height: h }), g = cv.getContext('2d', { willReadFrequently: true });
@@ -1117,7 +1118,7 @@ export function followStart() {
   S.from = start.key ? { key: start.key } : null;
   redrawGo();
 }
-const setFrom = (key) => { setStart(key); followStart(); };
+const setFrom = (key) => { C.trip.ownStart(); setStart(key); followStart(); };
 
 // 選了出發地而還沒有車程時才去問；換了出發地，晚到的結果不採用
 async function askDrive(from) {
@@ -1149,8 +1150,8 @@ export function markTrip() {
 // 從名單打開行程：還沒填出發時間時，先填選的那天早上八點，沿途天氣才對得上
 function openTripOn(day) {
   const at = day * DAY_S - TPE + 8 * 3600;
-  if (!$('tripDepart').value && at > Date.now() / 1000) { $('tripDepart').value = localInput(at); trip.clock = 8 * 3600; }
   C.trip.open();
+  if (!$('tripDepart').value && at > Date.now() / 1000) { $('tripDepart').value = localInput(at); trip.clock = 8 * 3600; }
   if (start.key) $('drive').open = true;
 }
 
@@ -1233,12 +1234,14 @@ function seaClick(box) {
 
 // ---------------------------------------------------------------- 行程沿途天氣
 // clock：自訂的出發時刻（當日秒數），換日比較時沿用。aim：要趕的「日出或日落 站點」；day：從哪一天起找；sun：那一站的順序與那一刻
-// sleep、wake：分天時自己改的過夜地點與各天出發時刻。typed：分天趕日出、日落時，出發時間是自己填的
-const trip = { stops: null, legs: null, go: [], round: false, token: 0, clock: null, aim: '', day: null, sun: null, sleep: {}, wake: {}, typed: false };
+// sleep、wake：分天時自己改的過夜地點與各天出發時刻。typed：分天趕日出、日落時，出發時間是自己填的（link 是照分享連結的，只趕連結寫的那一天）
+// began：分享的行程已經在路上，照原本的出發時刻。want：要趕的那一站現在是第一站，有了出發地才趕得到。tell：給開連結的人看的說明。shown：畫面上這一份的時刻與設定
+const blank = () => ({ stops: null, legs: null, go: [], round: false, token: 0, clock: null, aim: '', day: null, sun: null, sleep: {}, wake: {}, typed: false, began: 0, want: null, tell: '', shown: null });
+const trip = blank();
 const localInput = (sec) => new Date((sec + TPE) * 1000).toISOString().slice(0, 16); // datetime-local 一律當作臺灣時間
 const departAt = () => {
   const v = $('tripDepart').value, now = Math.floor(Date.now() / 1000), t = v ? Date.parse(`${v}:00+08:00`) / 1000 : now;
-  return Number.isFinite(t) && t > now ? t : now;
+  return Number.isFinite(t) && (t > now || t === trip.began) ? t : now;
 };
 const nextEight = () => { const now = Date.now() / 1000, t = clockAt(dayOf(now), 8 * 3600); return t > now ? t : t + DAY_S; };
 // 各站抵達與離開的時刻；停留時間只算中途站，出發地與最後一站不算。趕日出、日落的那一站從那一刻起算停留
@@ -1246,9 +1249,9 @@ const options = () => ({ stay: +$('tripStay').value * 60, last: +$('tripLast').v
 const timetable = (from) => plan(trip.legs, { ...options(), from });
 // 接下來七天，那一站的日出或日落（有山稜時是見到太陽或太陽隱入山後）是幾點。一天都見不到時是空的
 async function aimTimes(K, i) {
-  const p = trip.stops[i], out = [];
+  const p = trip.stops[i], out = [], first = Math.min(departAt() * 1000, Date.now());
   for (let k = 0; k < 7; k++) {
-    const { sea, date } = await K.light(p.lat, p.lon, Math.max(0, p.elev), new Date(Date.now() + k * DAY_S * 1000), K.limit);
+    const { sea, date } = await K.light(p.lat, p.lon, Math.max(0, p.elev), new Date(first + k * DAY_S * 1000), K.limit);
     if (!date) continue;
     const flat = minute(sea.date), late = minute(date), sec = Math.abs(late - flat) < LATE ? flat : late;
     out.push({ day: dayOf(sec), sec, sun: { i, sec, dawn: K === SUN.dawn }, word: sec === flat ? K.name : K.ridge });
@@ -1259,7 +1262,7 @@ async function aimTimes(K, i) {
 function aimFor(list, sleep = trip.sleep) {
   const now = Date.now() / 1000, own = departAt(), opt = { ...options(), sleep };
   const aims = list.map((a) => { const from = leave(trip.legs, { ...opt, sun: a.sun }, now); return { ...a, from: from > now ? from : 0 }; }), ready = aims.filter((a) => a.from);
-  const kept = trip.typed && aims.find((a) => plan(trip.legs, { ...opt, sun: a.sun, from: own }).at[a.sun.i] <= a.sec - EARLY);
+  const kept = trip.typed && aims.find((a) => (trip.typed !== 'link' || a.day === trip.day) && plan(trip.legs, { ...opt, sun: a.sun, from: own }).at[a.sun.i] <= a.sec - EARLY + 1);
   if (kept) kept.from = own;
   const day = trip.day ?? (opt.last ? ready.find((a) => dayOf(a.from) >= dayOf(own))?.day ?? 0 : dayOf(own));
   return { aims, day: kept ? kept.day : day, pick: trip.typed ? kept : ready.find((a) => a.day >= day) || ready[0] };
@@ -1345,12 +1348,12 @@ function split() {
   return drawTrip();
 }
 function bindTrip() {
-  $('tripAim').addEventListener('change', () => { Object.assign(trip, { aim: $('tripAim').value, day: null, typed: false }); drawTrip(); });
+  $('tripAim').addEventListener('change', () => { Object.assign(trip, { aim: $('tripAim').value, day: null, typed: false, want: null, tell: '' }); drawTrip(); });
   $('tripDepart').addEventListener('change', () => {
     const v = $('tripDepart').value.slice(11, 16).split(':').map(Number);
     trip.clock = v.length === 2 ? v[0] * 3600 + v[1] * 60 : null;
     // 自己填了出發時間，就不再往回推。分天時，照新的時間出門仍趕得上的就繼續趕
-    trip.typed = !!trip.aim && !!+$('tripLast').value;
+    Object.assign(trip, { typed: !!trip.aim && !!+$('tripLast').value, began: 0, tell: '' });
     if (!trip.typed) trip.aim = $('tripAim').value = '';
     drawTrip();
   });
@@ -1365,6 +1368,7 @@ function bindTrip() {
   $('tripDays').addEventListener('click', (e) => {
     const b = e.target.closest('button');
     if (!b) return;
+    Object.assign(trip, { began: 0, tell: '' });
     if (b.dataset.day) Object.assign(trip, { day: +b.dataset.day, typed: false });
     else $('tripDepart').value = b.dataset.at ? localInput(+b.dataset.at) : '';
     drawTrip().then(() => $('tripDays').querySelector('[aria-pressed=true]')?.focus());
@@ -1378,20 +1382,55 @@ function bindTrip() {
   });
 }
 
-// round：最後一段是回到出發地
-export function renderTrip(stops, legs, round) {
+// 分享用：畫面上的時刻。ids 是現在的站點，和算的時候不同就不是這一份了
+export const sharePlan = (ids) => (trip.shown && trip.stops.filter((s) => s.id[0] !== '@').map((s) => s.id).join() === ids.join() ? { ...trip.shown, stops: trip.stops, round: trip.round } : null);
+// 看分享的行程前記下自己這份的設定，看完放回來
+const BOXES = ['tripDepart', 'tripStay', 'tripLast'];
+export const tripState = () => ({ trip: { ...trip }, boxes: BOXES.map((id) => $(id).value) });
+export function putTrip(state = { trip: blank(), boxes: ['', '60', '0'] }) {
+  Object.assign(trip, state.trip, { token: trip.token + 1 });
+  BOXES.forEach((id, i) => { $(id).value = state.boxes[i]; });
+}
+// 套用分享連結帶來的安排。過夜的站全部寫明，對方看到的才會是同一份。已經出發的照原本的時刻列；整趟走完超過兩小時的，改成下一個同一時刻
+function take({ at, stay, last, beds, aim, day }) {
+  const now = Date.now() / 1000, on = beds.map((b) => [trip.stops.findIndex((s) => s.id === b.id), b.wake]).filter(([i]) => i > 0).sort((a, b) => a[0] - b[0]);
+  $('tripStay').value = stay;
+  $('tripLast').value = last;
+  Object.assign(trip, { aim, day, typed: at && aim ? 'link' : false, began: 0, want: null, tell: '',
+    sleep: last ? Object.fromEntries(trip.legs.slice(1).map((_, k) => [k + 1, on.some(([i]) => i === k + 1)])) : {}, wake: Object.fromEntries(on.map(([, w], k) => [k + 2, w]).filter(([, w]) => w !== undefined)) });
+  let from = at;
+  if (at && at <= now) {
+    // 住下來等的日出、日落還沒過，就算人已經到了也還沒走完。要趕的是第一站時，離開那裡以後就不用趕了
+    const was = `這份行程 ${dateText(dayOf(at))} ${hm(at)} 出發`, chase = aim && aim.split(' ')[1] !== trip.stops[0].id;
+    if ((chase && !passed(aim, day)) || plan(trip.legs, { ...options(), sun: null, from: at }).at.at(-1) + 7200 > now) Object.assign(trip, { began: at, tell: `${was}，已經在路上，照原本的時刻列出。` });
+    else {
+      from = at + Math.ceil((now - at) / DAY_S) * DAY_S;
+      Object.assign(trip, { typed: false, tell: `${was}，已經走完了。${chase ? `下面改排最近趕得上的${SUN[aim.split(' ')[0]].name}。` : `下面改成 ${dateText(dayOf(from))} 同一時刻出發。`}` });
+    }
+  }
+  $('tripDepart').value = from ? localInput(from) : '';
+  trip.clock = from ? (from + TPE) % DAY_S : null;
+}
+
+// round：最後一段是回到出發地。link：從分享連結帶來的安排，只在第一次套用
+export function renderTrip(stops, legs, round, link) {
   const same = trip.stops && trip.stops.map((s) => s.id).join() === stops.map((s) => s.id).join();
-  Object.assign(trip, { stops, legs, round }, !same && { sleep: {}, wake: {}, typed: false }); // 即時重算換路不換站，自己改的過夜地點留著
+  if (!same && trip.began) $('tripDepart').value = '';
+  Object.assign(trip, { stops, legs, round, shown: null }, !same && { sleep: {}, wake: {}, typed: false, began: 0, tell: '' }); // 即時重算換路不換站，自己改的過夜地點留著
   setHolds();
+  if (link) take(link);
   const now = Date.now() / 1000;
-  $('tripDepart').min = localInput(now);
+  $('tripDepart').min = localInput(trip.began || now);
   $('tripDepart').max = localInput(now + 6 * DAY_S);
   // 行程從第一站（或出發地）開始，那裡不用趕
   const views = stops.slice(1, round ? -1 : undefined).filter((s) => isView(s) && !HIKE.has(s.id));
   $('tripAim').innerHTML = `<option value="">不用</option>${views.flatMap((s) => Object.entries(SUN).map(([side, K]) => `<option value="${side} ${s.id}">${C.esc(s.short)}${K.name}</option>`)).join('')}`;
   $('tripAimRow').hidden = !views.length;
+  const has = (aim) => [...$('tripAim').options].some((o) => o.value === aim);
+  if (trip.want && has(trip.want.aim)) Object.assign(trip, trip.want, { want: null, typed: false });
+  if (link && !has(trip.aim) && trip.aim.endsWith(` ${stops[0].id}`)) Object.assign(trip, { want: { aim: trip.aim, day: trip.day }, tell: trip.began ? trip.tell : trip.tell + wishText(stops[0].short, trip.aim, trip.tell ? 0 : trip.day) });
+  if (!has(trip.aim)) Object.assign(trip, { aim: '', typed: false });
   $('tripAim').value = trip.aim;
-  if ($('tripAim').selectedIndex < 0) trip.aim = $('tripAim').value = '';
   return drawTrip();
 }
 
@@ -1447,7 +1486,7 @@ async function drawTrip() {
     if (list) ({ aims, pick, day: trip.day } = aimFor(list));
     // 照自己填的時間出門，七天內都來不及：不趕了
     if (list && trip.typed && !pick) {
-      Object.assign(trip, { aim: $('tripAim').value = '', typed: false });
+      Object.assign(trip, trip.typed !== 'link' && { aim: $('tripAim').value = '' }, { typed: false, began: 0, tell: '' }); // 照連結的時刻趕不上那一天了：重新往回推
       return drawTrip();
     }
     note.className = side;
@@ -1470,8 +1509,12 @@ async function drawTrip() {
   $('tripDepartHint').textContent = !pick ? '留空為現在出發。抵達時間用上面的車程估算。'
     : ahead ? `${wait ? '前一天先到那一站住下來' : `那一天比${word}早半小時到`}，停留從${word}算起。可以改第一天的出發時間，趕不上時就不再趕${K.name}。${K.care}` : `比${word}早半小時到，那一站的停留從那時算起。自己改出發時間就不再往回推。${K.care}`;
   $('tripDays').setAttribute('aria-label', pick ? `比較未來七天的${K.name}` : '比較未來七天同一時間出發');
-  const from = departAt(), table = timetable(from), { at: times, go, nights } = table, clock = trip.clock ?? (now + TPE) % DAY_S, end = trip.stops.at(-1);
-  trip.go = go;
+  const from = departAt();
+  if (trip.began && from !== trip.began) Object.assign(trip, { began: 0, tell: '' });
+  const table = timetable(from), { at: times, go, nights } = table, clock = trip.clock ?? (now + TPE) % DAY_S, end = trip.stops.at(-1);
+  Object.assign(trip, { go, shown: { ...table, set: !!$('tripDepart').value, stay: +stay.value, last: last / 3600, wake: { ...trip.wake }, sun: trip.sun, aim: pick ? trip.aim : '', day: pick?.day } });
+  $('tripShared').hidden = !trip.tell;
+  $('tripShared').textContent = trip.tell;
   paintGate();
   // 公告讀到後，有改變沿途的等候才重排
   const rules = () => JSON.stringify([GATES[8], trip.legs.map((l) => l.holds.map(({ n, sec }) => [n.id, n.stamp, sec]))]), was = rules();
@@ -1487,7 +1530,7 @@ async function drawTrip() {
       const f = list[j], s = trip.stops[i], base = dayOf(nights.length ? go[nights[n - 2]?.i ?? 0] ?? t : from), day = dayOf(t) === base ? '' : `${relDay(dayOf(t))} `, fresh = nights.length && n !== seen[j - 1]?.n;
       return (fresh && n > 1 ? beds[n - 2] : '') + (fresh ? dayHead(table, n) : '')
         + `<li${rough(f) ? ' class="rough"' : ''}><time>${day}${hm(t)}</time><span><b>${C.esc(s.short)}</b><small>${what}${arrive && i !== spot && dark(s, t) ? ' · 天黑後' : ''}${f ? ` · ${C.esc(f.text)}${f.bf === null ? '' : ` · 風 ${f.bf} 級`}${f.hours > 12 ? ' · 全日預報' : f.hours > 3 ? ' · 半日預報' : ''}` : ''}</small></span>`
-        + (f ? `${skyIcon(f.text)}<span class="sky-t">${range(f.lo, f.hi)}<small>降雨 ${rainText(f.pop)}</small></span>` : points ? `<small>${points[i] ? '超出預報範圍' : '沒有預報點'}</small>` : '') + '</li>';
+        + (f ? `${skyIcon(f.text)}<span class="sky-t">${range(f.lo, f.hi)}<small>降雨 ${rainText(f.pop)}</small></span>` : points ? `<small>${!points[i] ? '沒有預報點' : t < now ? '時刻已過' : '超出預報範圍'}</small>` : '') + '</li>';
     }).join('');
   };
   if (!$('tripSky').childElementCount) {

@@ -1,4 +1,4 @@
-// 2.25.0：此刻天氣（氣溫、雷達、雨量、風圖層與介紹卡現況）；2.26.0：一週預報與行程沿途天氣；2.27.0：預報圖、開場與手機抽屜；2.28.0：氣溫場；2.29.0：日出時段；2.30.0：日出圖；2.31.0：日落圖；2.32.0：觀星圖；2.33.0：海況圖；2.34.0：這天去哪；2.35.0：從哪裡出發；2.36.0：行程從出發地算起；2.37.0：趕日出日落幾點出發；2.38.0：分天過夜。氣象資料全部用固定樣本，不依賴當天天氣與網路；2.39.0：沿途放行公告與開放時間
+// 2.25.0：此刻天氣（氣溫、雷達、雨量、風圖層與介紹卡現況）；2.26.0：一週預報與行程沿途天氣；2.27.0：預報圖、開場與手機抽屜；2.28.0：氣溫場；2.29.0：日出時段；2.30.0：日出圖；2.31.0：日落圖；2.32.0：觀星圖；2.33.0：海況圖；2.34.0：這天去哪；2.35.0：從哪裡出發；2.36.0：行程從出發地算起；2.37.0：趕日出日落幾點出發；2.38.0：分天過夜。氣象資料全部用固定樣本，不依賴當天天氣與網路；2.39.0：沿途放行公告與開放時間；2.40.0：分享完整行程
 // 由 scripts/qa-taiwan-3d.mjs 執行；BASE 為子站網址，OUT 為截圖目錄，ok(name, pass, detail) 記錄結果
 import { countyWarnings, forecastPoints, stationRain, stationWeather, swellAlerts, tidePoints, wavePoints } from '../路況服務.mjs';
 import { GATES, dayOff, dayOf, gates, leave, plan, release, shut } from '../../taiwan-3d-map/車程.js';
@@ -1288,6 +1288,194 @@ export default async function run(browser, opts) {
     const stale = await leaveAt(old.page, '08:00');
     ok('30 清單太久沒更新：寫明讀不到，不拿舊公告算等候', /公告暫時讀不到/.test(stale.roads) && /13:00回到臺中車站/.test(stale.home) && !/等放行/.test(stale.home), JSON.stringify(stale));
     await old.ctx.close();
+  });
+
+  // 31. 分享完整行程：連結與文字帶上時刻與過夜、出發地要勾選（換了出發地要重新勾選）、日出、途中與走完才打開、看完換回自己的、整份收下、舊連結與壞連結
+  part('31', async () => {
+    const HOPS = ['sunmoonlake', 'hehuanshan_snow', 'taroko_gorge'], net = () => ({ service: true, cwa: true, leg: () => ({ duration: 14400 }) }), TRIP = `#trip=${HOPS.join()}`;
+    const day = (d) => tpe(Date.now() + d * 864e5).slice(0, 10), md = (d) => `${+d.slice(5, 7)}/${+d.slice(8)} 週${'日一二三四五六'[new Date(`${d}T00:00Z`).getUTCDay()]}`, two = day(2), three = day(3);
+    const look = (p) => p.evaluate(() => {
+      const t = (id) => { const e = document.getElementById(id); return e.hidden || !e.offsetHeight ? '' : e.innerText.replace(/\s+/g, ' ').trim(); }, v = (id) => document.getElementById(id).value;
+      return { title: t('tripTitle'), notice: t('tripNotice'), row: t('tripShareRow'), tick: document.getElementById('tripShareFrom').checked, from: v('tripFrom'), own: localStorage.getItem('tw3d-from-v1'), list: localStorage.getItem('tw3d-trip-v1'), shared: t('tripShared'), msg: t('driveMessage'), depart: v('tripDepart'), stay: v('tripStay'), last: v('tripLast'), aim: v('tripAim'), home: t('tripHome'), note: t('tripAimNote'), top: document.getElementById('trip').scrollTop,
+        nights: [...document.querySelectorAll('#tripSky .night select')].map((e) => e.selectedOptions[0].text), rows: [...document.querySelectorAll('#tripSky li:not(.day,.night)')].map((e) => e.innerText.replace(/\s+/g, ' ')) };
+    });
+    // 等車程算完、摘要出現指定的字、沿途列到摘要的最後一刻
+    const until = async (p, home) => {
+      await waitFor(p, (h) => { const t = document.getElementById('tripHome').innerText, end = [...document.querySelectorAll('#tripSky time')].at(-1)?.innerText.slice(-5); return !document.getElementById('driveRoute').disabled && t.includes(h) && !/讀取/.test(document.getElementById('tripSkyNote').innerText) && end && t.includes(end); }, home);
+      return look(p);
+    };
+    const pick = async (p, sel, value, home) => { await p.selectOption(sel, String(value)); return until(p, home); };
+    const copy = async (p, id) => { await p.evaluate(() => { window.__copied = ''; }); await p.click(id); await waitFor(p, () => window.__copied); return p.evaluate(() => window.__copied); };
+    const clock = (rows) => rows.map((r) => r.match(/\d\d:\d\d/)[0]).join(), hash = (url) => url.slice(url.indexOf('#'));
+
+    // 排一份：12:00 日月潭、改住日月潭、第二天 07:00 出發，11:00 合歡山、16:00 太魯閣；隔天 08:00 回家
+    const a = await open(browser, TRIP, { net: net() }), p = a.page;
+    await waitFor(p, () => document.getElementById('trip').open);
+    const plain = await look(p), bare = await copy(p, '#tripShare');
+    ok('31 舊連結照舊：不自動算車程，也沒有時刻可以分享', !a.hits.route.length && !plain.row && hash(bare) === TRIP && /只有站點。先計算車程/.test((await look(p)).notice), JSON.stringify([plain, bare]));
+    await p.evaluate(() => { document.getElementById('drive').open = true; });
+    await p.selectOption('#tripFrom', '臺中車站');
+    await p.click('#driveRoute');
+    await waitFor(p, () => document.getElementById('tripLong').innerText);
+    await p.fill('#tripDepart', `${two}T08:00`);
+    await pick(p, '#tripLast', 20, '分 2 天');
+    await pick(p, '[data-night="0"]', 1, '分 3 天');
+    const mine = await pick(p, '[data-wake="2"]', 7 * 3600, '12:00');
+    const cut = await copy(p, '#tripShare'), cutNote = (await look(p)).notice, cutText = await copy(p, '#tripText');
+    ok('31 沒勾選就不帶出發地，並說明時刻從哪裡算起', !/from|%E|back/.test(cut) && hash(cut) === `${TRIP}&at=${three}T07:00&stay=60&last=20&sleep=taroko_gorge` && cutNote.includes(`沒有帶出發地，時刻從 ${md(three)} 07:00 離開日月潭算起`), JSON.stringify([cut, cutNote, mine]));
+    ok('31 文字行程沒勾選時從到第一站寫起，不提出發地', !/臺中/.test(cutText) && cutText.startsWith(`台灣 3D 地景行程（3 天）\n\n${md(two)}\n12:00 到日月潭，在附近過夜\n\n${md(three)}\n07:00 從日月潭出發\n11:00 到合歡山武嶺，12:00 離開\n16:00 到太魯閣峽谷，在附近過夜\n\n${md(day(4))}\n08:00 離開太魯閣峽谷，回程\n\n`) && cutText.endsWith(cut), cutText);
+    await p.check('#tripShareFrom');
+    const full = await copy(p, '#tripShare'), fullNote = (await look(p)).notice, fullText = await copy(p, '#tripText');
+    ok('31 勾選後帶上車站，寫明帶了什麼', hash(full) === `${TRIP}&at=${two}T08:00&stay=60&last=20&sleep=sunmoonlake.0700,taroko_gorge&from=${encodeURIComponent('臺中車站')}` && fullNote.includes(`帶了 ${md(two)} 08:00 從臺中車站出發、分 3 天過夜的安排`), JSON.stringify([full, fullNote]));
+    ok('31 文字行程勾選後有出門與回到家', fullText.includes(`${md(two)}\n08:00 從臺中車站出發\n12:00 到日月潭`) && /08:00 從太魯閣峽谷出發\n12:00 回到臺中車站/.test(fullText), fullText);
+    const [file] = await Promise.all([p.waitForEvent('download', { timeout: 20000 }), p.click('#tripGpx')]), gpx = await (await import('fs')).promises.readFile(await file.path(), 'utf8');
+    ok('31 GPX 航點寫上各站時刻，不含出發地的航點', gpx.includes(`${md(three)} 11:00 到合歡山武嶺，12:00 離開`) && (gpx.match(/<wpt /g) || []).length === 3 && !/臺中|from=/.test(gpx), gpx.slice(0, 900));
+    ok('31 分享端無 JS 錯誤', a.errors.length === 0, a.errors.slice(0, 3).join(' | '));
+
+    // 另一個人打開
+    const b = await open(browser, hash(full), { net: net() }), q = b.page, seen = await until(q, '分 3 天');
+    await waitFor(q, () => document.getElementById('trip').scrollTop > 0);
+    ok('31 打開就算出同一份：出發地、時刻、過夜、第二天的出發時間都一樣', seen.rows.join() === mine.rows.join() && seen.nights.join() === '日月潭,太魯閣峽谷' && seen.from === '臺中車站' && seen.depart === `${two}T08:00` && seen.last === '20' && seen.home === mine.home && seen.tick && !seen.shared, JSON.stringify([mine, seen]));
+    ok('31 不改對方記住的出發地與行程', seen.own === null && seen.list === null, JSON.stringify([seen.own, seen.list]));
+    ok('31 對方再分享，得到同一個連結', await copy(q, '#tripShare') === full);
+    // 整份收下
+    await q.click('#tripMerge');
+    const taken = await until(q, '分 3 天');
+    ok('31 自己還沒有行程時加入：時刻與過夜一起留下', taken.title === '我的行程' && taken.rows.join() === mine.rows.join() && taken.list === JSON.stringify(HOPS) && taken.own === null, JSON.stringify(taken));
+    await q.click('#tripClose');
+    await q.click('#tripOpen');
+    ok('31 關掉再打開仍在', (await until(q, '分 3 天')).rows.join() === mine.rows.join());
+
+    // 「去哪」改了出發地：不再用連結帶來的車站，也不沿用勾選
+    await q.click('#tripClose');
+    await q.evaluate(() => { const e = document.getElementById('goFrom'); e.value = '屏東車站'; e.dispatchEvent(new Event('change', { bubbles: true })); });
+    await q.click('#tripOpen');
+    const moved = await look(q);
+    ok('31 在「去哪」改了出發地，行程跟著換，勾選取消', moved.from === '屏東車站' && moved.own === '屏東車站' && !moved.tick, JSON.stringify(moved));
+
+    // 自己有行程時看別人的，看完換回來
+    await q.selectOption('#tripFrom', '花蓮車站');
+    await q.click('#driveRoute');
+    await until(q, '花蓮車站');
+    await q.fill('#tripDepart', `${three}T09:00`);
+    await until(q, '09:00');
+    const before = await pick(q, '[data-night="0"]', 1, '分 3 天');
+    await q.evaluate((h) => { location.hash = h; }, `#trip=${HOPS[1]},${HOPS[0]}&at=${two}T10:00&stay=0`);
+    const other = await until(q, '10:00 出發，不停留');
+    ok('31 看別人的行程用別人的設定；沒帶出發地的從第一站算起', other.from === '' && other.rows.length === 2 && clock(other.rows) === '10:00,14:00' && other.own === '花蓮車站' && /只會附加未重複的站點/.test(other.notice) && !other.tick, JSON.stringify(other));
+    await q.click('#tripClose');
+    await q.click('#tripOpen');
+    const back = await look(q);
+    await q.click('#driveRoute');
+    const again = await until(q, '分 3 天');
+    ok('31 回到自己的行程：出發地、時刻與改過的過夜都還在', back.title === '我的行程' && back.from === '花蓮車站' && again.depart === `${three}T09:00` && again.stay === '60' && again.rows.join() === before.rows.join() && again.nights.join() === before.nights.join(), JSON.stringify([before, back, again]));
+
+    // 已經在路上、已經走完、看不懂的
+    const ago = (h) => tpe(Date.now() - h * 36e5).slice(0, 16), go = (h) => q.evaluate((x) => { location.hash = x; }, h);
+    await go(`${TRIP}&at=${ago(3)}&stay=60`);
+    const road = await until(q, ago(3).slice(11));
+    ok('31 已經出發的行程照原本的時刻列出，過了的站寫明', road.depart === ago(3) && /已經在路上，照原本的時刻列出/.test(road.shared) && road.rows[0].includes(ago(3).slice(11)) && /時刻已過|°C/.test(road.rows[0]), JSON.stringify(road));
+    await go(`${TRIP}&at=${ago(240)}&stay=60&last=20&sleep=${HOPS[1]}.0700`);
+    const over = await until(q, '出發，');
+    ok('31 走完的行程改成下一個同一時刻，並寫明原本是哪一天', over.depart > ago(0) && over.depart < ago(-25) && over.depart.slice(11) === ago(240).slice(11) && over.shared.includes(`這份行程 ${md(ago(240).slice(0, 10))} ${ago(240).slice(11)} 出發，已經走完了`) && over.nights.join() === '合歡山武嶺', JSON.stringify(over));
+    await q.fill('#tripDepart', `${three}T07:00`);
+    ok('31 自己改了出發時間，那句說明就收起來', (await until(q, '07:00 出發')).shared === '');
+    await go(`${TRIP}&at=2026-99-99T08:00&stay=7&last=99&sleep=nope,${HOPS[1]}.9999&aim=dawn.nope.2026-01-01&from=${encodeURIComponent('火星')}&back=0`);
+    const odd = await until(q, '出發，每站停留 1 小時') .catch(() => null) || await look(q);
+    await go(`${TRIP}&at=${two}T08:00&stay=&last=&aim=constructor.${HOPS[0]}.${two}`);
+    const empty = await until(q, '出發，');
+    ok('31 空白的停留時間用預設，不是日出日落的項目略過', empty.stay === '60' && empty.last === '0' && empty.aim === '' && empty.shared === '', JSON.stringify(empty));
+    ok('31 看不懂的項目略過，站點照樣能看', odd.stay === '60' && odd.last === '0' && odd.aim === '' && odd.from === '' && odd.depart === '' && odd.rows.length === 3, JSON.stringify(odd));
+    // 住下來等明天的日出：人已經到了，還沒走完。改了分天就不是原本那一份
+    const left = ago(8);
+    await go(`#trip=${HOPS[0]},${HOPS[1]}&at=${left}&stay=60&last=20&sleep=${HOPS[1]}&aim=dawn.${HOPS[1]}.${day(1)}`);
+    await waitFor(q, () => /時預報|日預報/.test(document.getElementById('tripAimNote').innerText) && !/讀取/.test(document.getElementById('tripSkyNote').innerText)); // 沿途列的最後一刻是日出，不是抵達
+    const nap = await look(q);
+    ok('31 在最後一站等明天的日出，前一天打開算在路上', nap.depart === left && /已經在路上/.test(nap.shared) && nap.aim === `dawn ${HOPS[1]}`, JSON.stringify(nap));
+    const redo = await pick(q, '#tripLast', 0, '出發，');
+    ok('31 在路上的行程改了分天、換了出發時間，那句說明收起來', redo.depart !== left && redo.shared === '', JSON.stringify(redo));
+    await go(`#trip=${HOPS[1]},${HOPS[2]}&at=${ago(240)}&stay=60&aim=dawn.${HOPS[1]}.${day(-10)}`);
+    const late = await until(q, '出發，');
+    ok('31 走完的行程，第一站的日出也還是請對方選出發地，不寫過了的日期', /已經走完了。下面改成 .+ 同一時刻出發。這份行程要在合歡山武嶺看日出。選自己的出發地/.test(late.shared), JSON.stringify(late));
+    await go(TRIP);
+    await waitFor(q, () => document.querySelectorAll('#tripStops li').length === 3);
+    const old = await look(q);
+    ok('31 看過完整的再看舊連結：用自己的出發地', old.title === '分享的行程' && old.from === '花蓮車站' && !old.row, JSON.stringify(old));
+    ok('31 收到端無 JS 錯誤', b.errors.length === 0, b.errors.slice(0, 3).join(' | '));
+    await b.ctx.close();
+
+    // 新分頁直接打開連結，自己原本就有行程與出發地
+    const d = await open(browser, '', { net: net() }), n = d.page;
+    await n.evaluate((l) => { localStorage.setItem('tw3d-trip-v1', JSON.stringify(l)); localStorage.setItem('tw3d-from-v1', '花蓮車站'); }, [HOPS[2], HOPS[1]]);
+    await n.goto(n.url().split('#')[0] + hash(full));
+    await n.reload();
+    const guest = await until(n, '分 3 天');
+    await n.click('#tripClose');
+    await n.click('#tripOpen');
+    const host = await look(n);
+    ok('31 新分頁看完連結，回到自己的行程是自己的設定', guest.tick && guest.rows.join() === mine.rows.join() && host.title === '我的行程' && host.from === '花蓮車站' && host.depart === '' && host.stay === '60' && host.last === '0' && !host.tick, JSON.stringify([guest, host]));
+    await n.evaluate((x) => { location.hash = x; }, hash(full));
+    await until(n, '分 3 天');
+    await n.selectOption('#tripFrom', '屏東車站');
+    const swap = await look(n);
+    await n.click('#driveRoute');
+    await until(n, '屏東車站');
+    const safe = await copy(n, '#tripShare');
+    ok('31 對方改選自己的出發地：要自己再勾選，不會跟著帶出去', !swap.tick && swap.own === '屏東車站' && !/from=/.test(safe) && /沒有帶出發地/.test((await look(n)).notice), JSON.stringify([swap, safe]));
+    ok('31 新分頁無 JS 錯誤', d.errors.length === 0, d.errors.slice(0, 3).join(' | '));
+    await d.ctx.close();
+
+    // 日出：帶出發地時照同一天；要趕的是第一站又沒帶出發地時，請對方選自己的
+    await p.evaluate((h) => { location.hash = h; }, `#trip=${HOPS[1]},${HOPS[2]}`);
+    await waitFor(p, () => document.querySelectorAll('#tripStops li').length === 2);
+    await p.click('#driveRoute');
+    await waitFor(p, () => !document.getElementById('driveRoute').disabled && document.getElementById('tripAim').options.length > 1);
+    await pick(p, '#tripLast', 0, '出發，');
+    await p.selectOption('#tripAim', `dawn ${HOPS[1]}`);
+    await waitFor(p, () => /時預報|日預報/.test(document.getElementById('tripAimNote').innerText));
+    await p.click('#tripDays button:nth-child(3)');
+    await waitFor(p, () => document.querySelector('#tripDays button:nth-child(3)')?.getAttribute('aria-pressed') === 'true' && !/讀取/.test(document.getElementById('tripSkyNote').innerText));
+    const rise = await look(p), sunrise = await copy(p, '#tripShare'), sunCut = (await p.uncheck('#tripShareFrom'), await copy(p, '#tripShare')), want = (await look(p)).notice, sunText = await copy(p, '#tripText');
+    const c = await open(browser, hash(sunrise), { mobile: true, viewport: { width: 320, height: 640 }, net: net() }), r = c.page;
+    await waitFor(r, () => /時預報|日預報/.test(document.getElementById('tripAimNote').innerText));
+    const same = await until(r, '出發，');
+    ok('31 一起分享要趕的日出：對方看到同一天、同一個出發時刻', /&aim=dawn\.hehuanshan_snow\.\d{4}-\d\d-\d\d&from=/.test(sunrise) && same.aim === rise.aim && same.depart === rise.depart && same.rows.join() === rise.rows.join() && same.note === rise.note, JSON.stringify([sunrise, rise, same]));
+    const box = await r.evaluate(() => { const d = document.getElementById('trip'), l = document.getElementById('tripShareFromRow').getBoundingClientRect(), e = document.getElementById('tripText').getBoundingClientRect(); return { side: d.scrollWidth - d.clientWidth, tall: Math.min(l.height, e.height) }; });
+    ok('31 小手機：分享那一列不左右溢出、好點', box.side <= 0 && box.tall >= 40, JSON.stringify(box));
+    if (OUT) { await r.evaluate(() => { document.getElementById('trip').scrollTop = 0; }); await r.screenshot({ path: `${OUT}/weather-trip-share-mobile.png` }); }
+    const date = rise.note.match(/\d+\/\d+ 週./)?.[0];
+    ok('31 沒帶出發地：說明對方要選自己的出發地；文字仍寫幾點看日出', /&aim=dawn\.hehuanshan_snow\./.test(sunCut) && !/from/.test(sunCut) && /\d\d:\d\d 到合歡山武嶺，\d\d:\d\d 看日出，\d\d:\d\d 離開/.test(sunText) && /沒有帶出發地，時刻從 .+ 離開合歡山武嶺算起/.test(want), JSON.stringify([sunCut, want, sunText]));
+    await r.evaluate((h) => { location.hash = h; }, hash(sunCut));
+    await waitFor(r, () => !document.getElementById('tripShared').hidden);
+    const wish = await until(r, '出發，');
+    await r.selectOption('#tripFrom', '屏東車站');
+    await r.click('#driveRoute');
+    await waitFor(r, () => /時預報|日預報/.test(document.getElementById('tripAimNote').innerText));
+    const go2 = await until(r, '屏東車站');
+    ok('31 對方選了自己的出發地，就改成趕同一天的日出', wish.shared.includes(`要在合歡山武嶺看 ${date}的日出`) && wish.aim === '' && go2.aim === `dawn ${HOPS[1]}` && go2.note.includes(`${date}日出`) && go2.shared === '' && go2.own === '屏東車站', JSON.stringify([date, wish, go2]));
+    await r.click('#tripMerge');
+    const kept = await until(r, '屏東車站');
+    ok('31 選了自己的出發地再加入：日出的安排留著', kept.title === '我的行程' && kept.aim === go2.aim && kept.depart === go2.depart && kept.rows.join() === go2.rows.join(), JSON.stringify([go2, kept]));
+    // 只有一站、沒帶出發地：還不能算車程，直接說明
+    await r.evaluate((h) => { location.hash = h; }, `#trip=${HOPS[1]}&stay=60&aim=dawn.${HOPS[1]}.${day(2)}`);
+    await waitFor(r, () => document.querySelectorAll('#tripStops li').length === 1);
+    const single = await look(r);
+    ok('31 只有一站的日出：請對方選出發地', single.from === '' && single.msg.includes(`看 ${md(day(2))}的日出。選自己的出發地`), JSON.stringify(single));
+    ok('31 手機無 JS 錯誤', c.errors.length === 0, c.errors.slice(0, 3).join(' | '));
+    await c.ctx.close();
+    await a.ctx.close();
+
+    // 我的位置：不能勾選，連結與文字都沒有座標
+    const h = await open(browser, TRIP, { net: net(), geo: { longitude: 120.64781, latitude: 24.17862 } }), w = h.page;
+    await waitFor(w, () => document.getElementById('trip').open);
+    await w.evaluate(() => { document.getElementById('drive').open = true; });
+    await w.selectOption('#tripFrom', 'here');
+    await w.click('#driveRoute');
+    await until(w, '回到目前位置');
+    const here = [await copy(w, '#tripShare'), await copy(w, '#tripText'), (await look(w)).notice, (await look(w)).row], off = await w.isDisabled('#tripShareFrom');
+    ok('31 我的位置：不能勾選，連結與文字都不含座標', off && /目前位置不會帶進連結/.test(here[3]) && /目前位置不會帶進連結/.test(here[2]) && !/120\.6|24\.1|目前位置|from/.test(here[0] + here[1]), JSON.stringify(here));
+    ok('31 我的位置無 JS 錯誤', h.errors.length === 0, h.errors.slice(0, 3).join(' | '));
+    await h.ctx.close();
   });
 
   // 20. 稜線檔：每個導覽點與百岳都要有，座標或海拔改了要重烘；檔案讀不到時退回即時地形。另在手機寬度看名單
