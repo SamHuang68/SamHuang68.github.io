@@ -51,6 +51,7 @@ const feeds = new Map([
   ['/mountain-hours', [weatherData+'Forecast/F-B0053-035.json', 1800, '']],
   ['/tides', [weatherData+'Forecast/F-A0021-001.json', 10800, '']],
   ['/waves', [weatherData+'Model/M-B0078-001.json', 900, '']],
+  ['/fuel', ['https://vipmbr.cpc.com.tw/opendata/getstationinfo', 21600, '營業時間']],
 ]);
 // 鄉鎮預報每縣市兩檔，編號依署方順序：未來三天逐 3 小時（001、005…085）與一週逐 12 小時（003、007…087）
 for (let n=1;n<=85;n+=4) for (const [kind,k] of [['hours',n],['week',n+2]]) {
@@ -576,6 +577,7 @@ async function load(path,feed) {
       const data=path==='/matsu-works'?matsuWorks(body):await kinmenNotices(body,controller.signal);
       return {body:JSON.stringify(data),type:'application/json',ttl,at:Date.now()};
     }
+    if (path==='/fuel') return {body:JSON.stringify({rows:fuelStations(JSON.parse(body))}),type:'application/json',ttl,at:Date.now()};
     if (path==='/incident-page') return {body:JSON.stringify(roadBulletins(body)),type:'application/json',ttl,at:Date.now()};
     const dispatch=fireAreas.has(path);
     if (dispatch) body=JSON.stringify(incidents(path,body));
@@ -586,6 +588,17 @@ async function load(path,feed) {
   } finally {
     clearTimeout(timer);
   }
+}
+
+// 中油體系（含加盟）賣汽油、營業中的站：[站名, 經度, 緯度, 營業時間, 不賣哪些油, 備註]。備註（午休、公休）寫在地址後面的括號裡，照原文給
+// 國道服務區從平面道路進不去；整修、籌備中、只賣柴油的不列
+export function fuelStations(list) {
+  const rows=list.filter(s=>s.營業中==='1' && (s.無鉛92||s.無鉛95||s.無鉛98) && s.經度>118 && s.緯度>21 && /^\d\d:\d\d-\d\d:\d\d$/.test(s.營業時間)
+    && !/服務區|整修|籌備|\d\/\d+暫停營業|暫時停止發油|限加柴油/.test(s.站名+s.地址))
+    .map(s=>[s.站名.trim(),+s.經度.toFixed(5),+s.緯度.toFixed(5),s.營業時間,[['95',s.無鉛95],['98',s.無鉛98],['柴油',s.超柴]].filter(([,has])=>!has).map(([k])=>k).join('、'),
+      s.地址.match(/[(（]([^()（）]*(?:[(（][^()（）]*[)）])?[^()（）]*)[)）]+\s*$/)?.[1].replace(/^備?註[:：]/,'')||'']);
+  if (rows.length<1500) throw Error('資料格式不符');
+  return rows;
 }
 
 // 同一執行個體的同時請求共用一次擷取。本機開發伺服器也遵守公路局擷取間隔。
