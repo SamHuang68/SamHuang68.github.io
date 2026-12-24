@@ -1,7 +1,8 @@
 // 天氣：雷達回波、測站氣溫、雨量、風、一週預報，日出、日落、觀星地點、海況與「這天去哪」總覽貼在 3D 地形上；介紹卡顯示最近測站的現況與一週預報；行程顯示各站抵達時的預報。
 // app.js 第一次用到時才以 import() 載入。資料是中央氣象署開放資料（AWS 公開資料集 cwaopendata，免金鑰、允許跨來源讀取）。
 // 兩份測站檔合計約 2 MB，先取交通服務瘦身後的 /weather、/rain（各約 27 KB）；服務失聯時在瀏覽器用同一個函式直接讀署方檔案。
-import { DAY_S, GATES, TPE, EARLY, blocked, clockAt, crewed, dayOf, digging, leave, plan, release, setStart, shut, start, startName, startOptions, startPlace } from './車程.js?v=2.38.0';
+import { DAY_S, GATES, TPE, EARLY, blocked, clockAt, crewed, dateOf, dayOf, digging, hourAt, leave, nightly, plan, release, setStart, shut, start, startName, startOptions, startPlace, travel } from './車程.js?v=2.39.0';
+import { along, astray, readNotices, renew, timing } from './沿途管制.js?v=2.39.0';
 
 const CWA = 'https://cwaopendata.s3.ap-northeast-1.amazonaws.com/';
 const SERVICE = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname) ? '/traffic' : 'https://taiwan-3d-traffic.samhuang68.workers.dev';
@@ -80,7 +81,7 @@ async function read(kind) {
     data = await r.json();
   } catch (err) {
     if (alone) throw err;
-    const m = await import('../scripts/路況服務.mjs?v=2.38.0');
+    const m = await import('../scripts/路況服務.mjs?v=2.39.0');
     const signal = AbortSignal.timeout(20000);
     data = await (isForecast(kind) ? m.forecast(`/${kind}`, signal) : m[kind === 'weather' ? 'currentWeather' : 'currentRain'](signal));
   }
@@ -800,7 +801,7 @@ const STAR_HUE = '#b9c8ff';
 
 let glowJob = null;
 const loadGlow = () => glowJob ||= (async () => {
-  const r = await fetch('./sky.png?v=2.38.0', { signal: AbortSignal.timeout(12000) });
+  const r = await fetch('./sky.png?v=2.39.0', { signal: AbortSignal.timeout(12000) });
   if (!r.ok) throw Error(`sky.png ${r.status}`);
   const img = await createImageBitmap(await r.blob(), { colorSpaceConversion: 'none' }), { width: w, height: h } = img;
   const cv = Object.assign(document.createElement('canvas'), { width: w, height: h }), g = cv.getContext('2d', { willReadFrequently: true });
@@ -1233,7 +1234,7 @@ function seaClick(box) {
 // ---------------------------------------------------------------- 行程沿途天氣
 // clock：自訂的出發時刻（當日秒數），換日比較時沿用。aim：要趕的「日出或日落 站點」；day：從哪一天起找；sun：那一站的順序與那一刻
 // sleep、wake：分天時自己改的過夜地點與各天出發時刻。typed：分天趕日出、日落時，出發時間是自己填的
-const trip = { stops: null, legs: null, round: false, token: 0, clock: null, aim: '', day: null, sun: null, sleep: {}, wake: {}, typed: false };
+const trip = { stops: null, legs: null, go: [], round: false, token: 0, clock: null, aim: '', day: null, sun: null, sleep: {}, wake: {}, typed: false };
 const localInput = (sec) => new Date((sec + TPE) * 1000).toISOString().slice(0, 16); // datetime-local 一律當作臺灣時間
 const departAt = () => {
   const v = $('tripDepart').value, now = Math.floor(Date.now() / 1000), t = v ? Date.parse(`${v}:00+08:00`) / 1000 : now;
@@ -1263,22 +1264,72 @@ function aimFor(list, sleep = trip.sleep) {
   const day = trip.day ?? (opt.last ? ready.find((a) => dayOf(a.from) >= dayOf(own))?.day ?? 0 : dayOf(own));
   return { aims, day: kept ? kept.day : day, pick: trip.typed ? kept : ready.find((a) => a.day >= day) || ready[0] };
 }
+const nearDay = (t) => `${dayOf(t) === dayOf(Date.now() / 1000) ? '' : `${relDay(dayOf(t))} `}${hm(t)}`;
 // 會在封閉時段開到的山路，以及要等放行的。months：只有這幾個月才需要提醒
-function gateNotes({ go }) {
-  const met = {}, waits = [], crew = [], today = dayOf(Date.now() / 1000), when = (t) => `${dayOf(t) === today ? '' : `${relDay(dayOf(t))} `}${hm(t)}`;
+function gateNotes(go) {
+  const met = {}, waits = [], turns = [], crew = [], once = {}, when = nearDay;
   trip.legs.forEach((leg, i) => {
-    const bad = shut(leg.gates, go[i]);
-    for (const g of leg.gates) {
+    const { gates } = travel(leg, go[i]), bad = shut(gates, go[i]);
+    for (const g of gates) {
       const { months } = GATES[g.key], t = go[i] + g.a, wait = !bad.includes(g) && release(g, go[i]);
       if (bad.includes(g) && !(months && !months.includes(+dayName(dayOf(t)).date.split('/')[0]))) (met[g.key] ||= []).push(`${when(t)}–${hm(go[i] + g.b)}`);
-      if (wait) waits.push(`${when(wait.t)} 到${wait.at}${wait.until ? `，要等到 ${hm(wait.until)}` : ''}`);
+      if (wait && (!g.way || wait.until || wait.end)) (g.way ? turns : waits).push(`${when(wait.t)} 到${wait.at}${wait.until ? `，要等到 ${hm(wait.until)}` : wait.end ? `，${hm(wait.end)} 前要通過` : ''}`);
       if (crewed(g, go[i])) crew.push(when(t));
+      const [until, say] = GATES[g.key].once?.[dateOf(t)] || [];
+      if (hourAt(t) < until) (once[say] ||= []).push(when(t));
     }
   });
   return [...Object.entries(met).map(([key, list]) => `${GATES[key].text}。這趟經過的時間：${list.join('、')}，${GATES[key].then}。`),
-    ...waits.length ? [`台 8 線天祥到太魯閣口白天只在 ${GATES[8].release.map((r) => r.map((h) => hm(Math.round(h * 3600) - TPE)).join('–')).join('、')} 放行，車程不含等候。這趟約${waits.join('；')}。`] : [],
-    ...trip.legs.some((leg, i) => leg.gates.some((g) => digging(g, go[i]))) ? ['台 8 線關原到天祥白天有施工路段，整點才放行約 10 分鐘（連續假期不施工），車程不含等候。'] : [],
+    ...waits.length ? [`台 8 線天祥到太魯閣口白天只在 ${GATES[8].release.map((r) => r.map((h) => hm(Math.round(h * 3600) - TPE)).join('–')).join('、')} 放行。這趟約${waits.join('；')}。${go.some((t) => dateOf(t).slice(0, 7) > dateOf(road.at || Date.now() / 1000).slice(0, 7)) ? '這是目前公告的時段，下個月的要到月底才公布，連假也可能不管制。' : ''}`] : [],
+    ...turns.length ? [`司馬庫斯產業道路單線管制，12:40–15:00 不能上山，14:00–16:20 不能下山。這趟${turns.join('；')}。`] : [],
+    ...!road.notes && trip.legs.some((leg, i) => travel(leg, go[i]).gates.some((g) => digging(g, go[i]))) ? ['台 8 線關原到天祥白天有施工路段，整點才放行約 10 分鐘（連續假期不施工），抵達時間沒有算進這段的等候。'] : [],
+    ...Object.entries(once).map(([say, list]) => `${say}。這趟${list.join('、')} 開到那裡。`),
     ...crew.length ? [`台 14 甲線翠峰到大禹嶺在週六、日與三天以上連假的 00:00–08:00 只讓 3 人以上的小客車進去。這趟${crew.join('、')} 開到那裡，不到 3 人請改日子或晚點到。`] : []];
+}
+// 沿途定時放行與封閉的公路局登錄，10 分鐘內共用一份
+const road = { notes: null, lost: [], at: 0, tried: 0, failed: false, pending: null, html: '' };
+const ROADS = 'https://www.pbs.gov.tw/pbs-road';
+function askRoads() {
+  if (Date.now() - road.tried < 600000) return Promise.resolve();
+  return road.pending ||= fetch(`${SERVICE}/events`, { signal: AbortSignal.timeout(16000) }).then((r) => { if (!r.ok) throw Error('路況服務沒有回應'); return r.json(); }).then(({ result }) => {
+    const at = Date.parse(`${result.reduce((a, r) => (r.modDttm > a ? r.modDttm : a), '').slice(0, 19).replace(' ', 'T')}+08:00`) / 1000;
+    if (!(Date.now() / 1000 - at < 6 * 3600)) throw Error('警廣清單逾時');
+    const { notes, lost, gorge } = readNotices(result);
+    Object.assign(road, { notes, lost, at, tried: Date.now(), failed: false });
+    if (gorge) renew(gorge);
+  }).finally(() => { road.pending = null; });
+}
+// 把讀到的公告排進各段路，等候才算得進抵達時間
+function setHolds() {
+  for (const leg of trip.legs) leg.holds = along({ steps: leg.steps, duration: leg.s }, road.notes || []).map(({ n, sec }) => ({ n, sec, until: (t) => timing(n, t)?.until }));
+}
+// 每一處這趟幾點開到、要不要等。去回各經過一次的寫在同一列；開到時沒在管制的只列名字，還沒開始的與已經換成新登錄的不提
+function roadNotes(go) {
+  const met = new Map(), name = (n) => `台 ${n.ref} 線 ${num(n.km)}K${n.end ? `–${num(n.end)}K` : ''}${n.place ? ` ${n.place}` : ''}`;
+  trip.legs.forEach((leg, i) => { for (const { n, at } of travel(leg, go[i]).met) met.set(n, [...met.get(n) || [], at]); });
+  const on = [], off = [], over = [], open = [], counted = [false, false];
+  for (const [n, times] of met) {
+    const busy = times.map((t) => [t, timing(n, t)]).filter(([, w]) => w);
+    if (busy.length) counted[+!!n.open] = true;
+    if (busy.length) on.push(`<li><b>${C.esc(name(n))}</b><span>${busy.map(([t, w]) => `${nearDay(t)} 到${w.until ? `，要等到 ${hm(w.until)}` : w.open ? `，正在放行，到 ${hm(w.open)} 為止` : ''}`).join('；')}</span><small>${n.say}${n.shut ? '，改走哪裡看公告' : ''}${n.end ? `，時刻是開到 ${num(n.km)}K 那一端的` : ''}</small><details><summary>公告全文</summary><p>${C.esc(n.raw)}</p></details></li>`);
+    else if (times.every((t) => dateOf(t) < n.from)) continue;
+    else if (n.to && times.some((t) => dateOf(t) > n.to)) { if (!n.next) over.push(`${name(n)}（登錄到 ${+n.to.slice(5, 7)}/${+n.to.slice(8)}）`); } else (n.shut ? open : off).push(name(n));
+  }
+  const lost = astray(trip.legs, road.lost, dateOf(go[0])).map((n) => `台 ${n.ref} 線 ${num(n.km)}K`);
+  return (on.length ? `<h4>沿途定時放行或封閉 ${on.length} 處</h4><ul>${on.join('')}</ul>` : '')
+    + (off.length ? `<p>${C.esc(off.join('、'))}：平常有定時放行，這趟經過時沒在管制。</p>` : '')
+    + (open.length ? `<p>${C.esc(open.join('、'))}：有封閉公告，這趟經過時沒有封閉。</p>` : '')
+    + (over.length ? `<p>${C.esc(over.join('、'))}：公告期限過了才開到，有沒有延長還不知道，出發前請再看清單。</p>` : '')
+    + (lost.length ? `<p>${C.esc(lost.join('、'))}：有定時管制的公告，但清單裡的位置標錯，看不出這趟會不會開到，也沒有算進等候。</p>` : '')
+    + (on.length + off.length + open.length + over.length + lost.length ? `<p>${counted[1] ? `抵達時間已算進${counted[0] ? '有寫明幾點放行的' : ''}等候。` : on.length ? '抵達時間沒有算進等候。' : ''}公路局登錄，<a href="${ROADS}" target="_blank" rel="noopener noreferrer">警廣清單 ↗</a> ${nearDay(road.at)} 更新。</p>` : '');
+}
+// failed：公告讀不到；先前讀到過、還在 6 小時內的照樣用，並寫明
+function paintGate() {
+  const gate = gateNotes(trip.go).join('\n'), html = (road.notes ? roadNotes(trip.go) : '') + (road.failed ? `<p>沿途施工放行的公告暫時讀不到${road.notes ? `新的，這裡用的是 ${nearDay(road.at)} 的` : ''}，出發前請看<a href="${ROADS}" target="_blank" rel="noopener noreferrer">警廣清單 ↗</a>。</p>` : '');
+  $('tripGate').hidden = !gate;
+  if ($('tripGate').textContent !== gate) $('tripGate').textContent = gate;
+  $('tripRoads').hidden = !html;
+  if (road.html !== html) $('tripRoads').innerHTML = road.html = html; // 沒變就不重畫，展開的公告留著
 }
 const rough = (f) => f && ((f.pop ?? 0) >= 60 || /雷|雪|大雨|豪雨/.test(f.text) || (f.bf ?? 0) >= 6);
 // 看風景的站，日落 20 分鐘後到隔天日出前 20 分鐘之間抵達就看不到了：那時下一次日出比下一次日落早
@@ -1331,6 +1382,7 @@ function bindTrip() {
 export function renderTrip(stops, legs, round) {
   const same = trip.stops && trip.stops.map((s) => s.id).join() === stops.map((s) => s.id).join();
   Object.assign(trip, { stops, legs, round }, !same && { sleep: {}, wake: {}, typed: false }); // 即時重算換路不換站，自己改的過夜地點留著
+  setHolds();
   const now = Date.now() / 1000;
   $('tripDepart').min = localInput(now);
   $('tripDepart').max = localInput(now + 6 * DAY_S);
@@ -1418,11 +1470,15 @@ async function drawTrip() {
   $('tripDepartHint').textContent = !pick ? '留空為現在出發。抵達時間用上面的車程估算。'
     : ahead ? `${wait ? '前一天先到那一站住下來' : `那一天比${word}早半小時到`}，停留從${word}算起。可以改第一天的出發時間，趕不上時就不再趕${K.name}。${K.care}` : `比${word}早半小時到，那一站的停留從那時算起。自己改出發時間就不再往回推。${K.care}`;
   $('tripDays').setAttribute('aria-label', pick ? `比較未來七天的${K.name}` : '比較未來七天同一時間出發');
-  const from = departAt(), table = timetable(from), { at: times, go, nights } = table, clock = trip.clock ?? (now + TPE) % DAY_S, gate = gateNotes(table), end = trip.stops.at(-1);
-  $('tripGate').hidden = !gate.length;
-  $('tripGate').textContent = gate.join('\n');
-  $('tripHome').hidden = !trip.round && !last;
-  $('tripHome').innerHTML = `${!last ? '' : nights.length ? `分 ${nights.length + 1} 天，` : dayOf(times.at(-1)) === dayOf(from) ? '一天走得完，' : '不過夜，'}${when(from, today)} 出發，${+stay.value ? `每站停留 ${stay.selectedOptions[0].text}` : '不停留'}，約<b>${when(times.at(-1), dayOf(from))}</b>${trip.round ? `回到${C.esc(trip.stops[0].short)}` : `到${C.esc(end.short)}`}`;
+  const from = departAt(), table = timetable(from), { at: times, go, nights } = table, clock = trip.clock ?? (now + TPE) % DAY_S, end = trip.stops.at(-1);
+  trip.go = go;
+  paintGate();
+  // 公告讀到後，有改變沿途的等候才重排
+  const rules = () => JSON.stringify([GATES[8], trip.legs.map((l) => l.holds.map(({ n, sec }) => [n.id, n.stamp, sec]))]), was = rules();
+  askRoads().catch((err) => { console.warn('[weather]', err); road.failed = true; if (Date.now() / 1000 - road.at > 6 * 3600) road.notes = null; }).then(() => { if (token !== trip.token) return; setHolds(); if (rules() === was) paintGate(); else drawTrip(); });
+  $('tripHome').hidden = !trip.round && !last && !trip.legs.some((l, i) => times[i + 1] - go[i] - l.s >= 60);
+  const queue = Math.round(trip.legs.reduce((n, l, i) => n + times[i + 1] - go[i] - l.s, 0) / 60);
+  $('tripHome').innerHTML = `${!last ? '' : nights.length ? `分 ${nights.length + 1} 天，` : dayOf(times.at(-1)) === dayOf(from) ? '一天走得完，' : '不過夜，'}${when(from, today)} 出發，${+stay.value ? `每站停留 ${stay.selectedOptions[0].text}` : '不停留'}${queue ? `，等放行${driveText(queue)}` : ''}，約<b>${when(times.at(-1), dayOf(from))}</b>${trip.round ? `回到${C.esc(trip.stops[0].short)}` : `到${C.esc(end.short)}`}`;
   $('tripLong').innerHTML = last ? `${overdue(table, last)}${Object.keys(trip.sleep).length ? ' <button type="button" class="btn">恢復自動安排過夜</button>' : ''}` : askSplit(pick);
   $('tripLong').hidden = !$('tripLong').innerHTML;
   // 讀不到預報時 points 是空的；分天仍列出每天的時刻
@@ -1484,6 +1540,6 @@ function askSplit(pick) {
   const set = $('tripDepart').value, from = set ? departAt() : nextEight(), { at, go } = timetable(from), end = at.at(-1);
   const opt = { ...options(), last: 20 * 3600 }, start = pick ? leave(trip.legs, opt, Date.now() / 1000) : from, days = start && plan(trip.legs, { ...opt, from: start });
   if (!days?.nights.length) return '';
-  const why = dayOf(end) > dayOf(from) ? (set ? `一路開完要到${relDay(dayOf(end))} ${hm(end)}。` : `全程約 ${Math.round((end - from) / 3600)} 小時，一天走不完。`) : pick && from < clockAt(dayOf(from), 3 * 3600) ? `要 ${hm(from)} 就出發。` : blocked(trip.legs, go) > blocked(trip.legs, days.go) ? '會碰到封閉的台 8 線。' : '';
+  const why = dayOf(end) > dayOf(from) ? (set ? `一路開完要到${relDay(dayOf(end))} ${hm(end)}。` : `全程約 ${Math.round((end - from) / 3600)} 小時，一天走不完。`) : pick && from < clockAt(dayOf(from), 3 * 3600) ? `要 ${hm(from)} 就出發。` : blocked(trip.legs, go) > blocked(trip.legs, days.go) ? `會碰到封閉的${[...new Set(trip.legs.flatMap((l, i) => nightly(travel(l, go[i]).gates, go[i]).map(({ key }) => GATES[key].name)))].join('、')}。` : '';
   return why && `${why} <button type="button" class="btn">改成分天過夜</button>`;
 }

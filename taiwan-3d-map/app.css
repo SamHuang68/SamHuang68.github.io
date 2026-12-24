@@ -985,6 +985,15 @@ body:not(.panel-collapsed) .maplibregl-ctrl-bottom-right { left: calc(var(--inse
 #trip #tripHome { color:var(--text); font-size:14px; margin:2px 0 8px }
 #tripHome b { margin:0 4px; color:#90e2c0; font-size:16px }
 #trip #tripGate { margin:2px 0 8px; color:#ffc46b; font-size:13.5px; white-space:pre-line }
+#tripRoads { margin:2px 0 10px; font-size:13.5px }
+#tripRoads h4 { margin:0 0 4px; color:#ffc46b; font-size:14px }
+#tripRoads ul { margin:0; padding:0; list-style:none }
+#tripRoads li { display:block; padding:6px 0; border-top:1px solid var(--line) }
+#tripRoads li > * { display:block; overflow-wrap:anywhere }
+#trip #tripRoads li b { display:block; width:auto; height:auto; background:none; color:var(--text); font:600 14px/1.5 var(--sans) }
+#trip #tripRoads small { margin:0; font-size:12.5px; line-height:1.5 }
+#drive #tripRoads summary { padding:4px 0; font-size:12.5px; font-weight:400 }
+#trip #tripRoads p { margin:4px 0; font-size:12.5px; white-space:pre-line }
 #trip #tripLong { margin:2px 0 8px; color:var(--text); font-size:14px }
 #driveLegs li { font-size:14px; justify-content:space-between }
 #driveLegs span { min-width:0; overflow-wrap:anywhere }

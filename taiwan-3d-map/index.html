@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>台灣 3D 地景</title>
   <meta name="description" content="在 3D 地球上飛覽台灣：即時串流衛星影像與實測地形，88 處導覽點、附近探索、自訂行程、行車估時與即時路況、14 條主題路線、日照與海平面模擬、地形剖面、半世紀地震目錄與隱沒帶震源剖面、中央氣象署即時氣溫雷達雨量與風，以及自行車環島、健行步道與百岳旅遊專項。">
-  <meta name="app-version" content="2.38.0">
+  <meta name="app-version" content="2.39.0">
   <meta name="theme-color" content="#0b0d10">
   <meta property="og:type" content="website">
   <meta property="og:title" content="台灣 3D 地景">
@@ -18,7 +18,7 @@
   <link rel="preconnect" href="https://tiles.openfreemap.org" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Serif+TC:wght@600;700&display=swap">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@6.14.0/dist/maplibre-gl.css">
-  <link rel="stylesheet" href="app.css?v=2.38.0">
+  <link rel="stylesheet" href="app.css?v=2.39.0">
 </head>
 <body>
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -490,8 +490,9 @@
       <li><b>這天去哪</b>：「天氣」→「去哪」選一天，看哪些導覽點條件最好。五項條件沿用各張圖的標準：晴或多雲（逐日預報）、日出與日落見得到太陽、晚上適合觀星、白天浪高不到 1.5 公尺（只算海邊 12 km 內有波浪預報點的地方）。符合 3 項以上的列入名單並在地圖標亮，其餘照樣畫出，顏色較淡；同樣項數先列降雨機率低的。風 6 級以上或有長浪的照樣列入，名稱旁加註。沒有車路、要走一天以上的山另成一組。只列一般遊客到得了的導覽點：翡翠水庫、德基水庫、鹿林天文台與彭佳嶼漁場不列，龜山島只在 3 月到 11 月開放登島時列入，太魯閣峽谷註明通行管制，都是 2026-12-23 查得。其他地方的開放時間、門票與臨時封閉沒有逐一核對，出發前請查官方公告。</li>
       <li><b>從哪裡出發</b>：「去哪」名單上方選出發地（本島各縣市的主要車站、南投縣政府，或我的位置），名單改依車程分組；加號把地點加入「我的行程」。車程由 <a href="https://routing.openstreetmap.de/about.html" target="_blank" rel="noopener">OSRM</a> 依 OpenStreetMap 路網估算到離導覽點最近的道路，取到 5 分鐘，不含塞車、停車與步行。平地與國道的估算接近平常：高公局 ETC 在 2026-12-19 與 12-22 白天的平均時速是國 1、國 3 約 80–110 公里、國 5 約 63–94 公里，估算用 87 與 69 公里。山區省道在路網裡多半沒有標速限，直接估算會太快，因此上山與翻過合歡山的車程改用「到山腳的估算加上管理單位公布的時間」；翻山比走蘇花或南迴慢時，改估沿海的走法：<a href="https://www.ali-nsa.net/zh-tw/explore/must-do" target="_blank" rel="noopener">阿里山</a>（石棹起約 1 小時）、<a href="https://hehuanline.forest.gov.tw/basic/?node=10203" target="_blank" rel="noopener">合歡山</a>（埔里起約 1 小時 40 分，太魯閣起約 2.5 小時）、<a href="https://www.wuling-farm.com.tw/tw/stay/traffic.php" target="_blank" rel="noopener">武陵農場</a>與七家灣溪（由臺北起約 3.5 小時推得）、<a href="https://smangus.org/map.html" target="_blank" rel="noopener">司馬庫斯</a>（內灣起 2.5–3 小時）、<a href="https://tps.forest.gov.tw/TPSWeb/wSite/ct?xItem=2972&amp;ctNode=288&amp;mp=1" target="_blank" rel="noopener">翠峰湖</a>（太平山莊起約 40 分）。北橫（台 7 線）大曼路段從 2026 年 11 月 9 日起一天只開 08:00、12:00、17:30 各半小時，下雨就不開（公路局公告，<a href="https://www.cna.com.tw/news/aloc/202611040285.aspx" target="_blank" rel="noopener">中央社報導</a>），會經過那裡的一律改估走雪山隧道或坪林。拿武陵農場公布的時間驗算：花蓮 4.5 小時差 10 分鐘；臺中 5 小時、高雄 7 小時因為不走北橫，估算各多不到半小時。棲蘭到合歡山沒有公布的時間，用同樣的車速換算；其他山路沒有公布的時間可核對，可能偏快。離道路 1 公里以上、要搭船或搭飛機的另成一組；要走台 8 線翻過大禹嶺的，註明管制。選車站時，選擇記在這台裝置；選「我的位置」時，座標先取到 0.01 度（約 1 公里）才送給 OSRM，不儲存。</li>
       <li><b>行程從出發地算起</b>：「我的行程」的開車規劃可選同一個出發地，一站也能估，並算出幾點回到家。各段車程照實際走的道路計算，這幾條山路用上面那些公布時間反推的平均時速：台 7 甲線與台 14 甲線 30 公里、台 8 線 34 公里、台 18 線 38 公里、竹 60 線 28 公里、翠峰景觀道路 25 公里。路網挑的山路如果比從另一個山腳上去、或改走蘇花或南迴慢 10 分鐘以上，改走快的那條（例如臺北到合歡山走埔里，不繞宜蘭）。即時重算在沒有觀測車速的路段也用同樣的時速，並把改走的那條列為候選。出發地不寫進分享連結與 GPX。</li>
-      <li><b>趕日出或日落</b>：行程算出車程後，選一站的日出或日落，就從那一刻往回推幾點出發，比那一刻早半小時到，出發時間取到 5 分鐘。隔著山稜的地方，日出算到見光、日落算到太陽隱入山後，用的是「日出圖」「日落圖」同一套地形計算；日出後一小時內、日落前半小時內都被山稜擋住的站不推時間。七天的圖示是那一刻的天氣。車程不含塞車，也沒有逐一核對園區幾點開門。定時開放的山路會提醒：台 8 線大禹嶺到太魯閣每晚 18:30 到隔天 06:30 封閉，往西最晚 15:00 過太魯閣口，往東最晚 17:00 到天祥；白天天祥到太魯閣口只放行 5 次，行程寫出幾點到管制口、要等到幾點，車程不含等候（<a href="https://www.thb.gov.tw/News_Content_Table.aspx?n=7839&amp;s=310228" target="_blank" rel="noopener">公路局 2026 年 12 月公告</a>，12 月 25 到 27 日白天不管制，每月下旬公布下個月的）。關原到天祥白天有施工路段，整點才放行約 10 分鐘，連續假期不施工（<a href="https://www.pbs.gov.tw/pbs-road" target="_blank" rel="noopener">警廣路況清單</a>，公路局登錄到 2027 年 4 月 30 日）。台 14 甲線翠峰到大禹嶺在結冰或積雪時傍晚 5 時到隔天早上封閉（12 月到 3 月提醒）；每週六、日與三天以上連假的 0 到 8 點只讓 3 人以上的小客車進去（<a href="https://www.motc.gov.tw/ch/app/news_list/view?id=14&amp;module=news&amp;serno=45b26b17-eb7d-4aaf-a9e1-5f3b0fb94c9f" target="_blank" rel="noopener">交通部 2026 年 11 月 3 日</a>）。這些時間寫在程式裡，不會自動更新，出發前請查公路局。</li>
-      <li><b>分天過夜</b>：設定每天最晚幾點到，行程就自動拆成幾天：下一站來不及在那之前到，或開到時台 8 線已經封閉，就先在前一站附近過夜，隔天預設早上 8 點出發，並依新的日期重查天氣。過夜的站與第二天起的出發時間都可以改，也可以選不住、繼續開，或恢復自動安排；比設定的時間晚到就寫出來。只能在導覽點附近過夜，兩站之間太遠時不會自動加站。一起趕日出時，前一天先到那一站住下來等，或算出那天幾點出門；自己改第一天的出發時間，就改趕第一個來得及的日出。沒有查附近有沒有住宿或空房，「找住宿」會開 Google 地圖搜尋。分天的設定不寫進分享連結與 GPX。</li>
+      <li><b>趕日出或日落</b>：行程算出車程後，選一站的日出或日落，就從那一刻往回推幾點出發，比那一刻早半小時到，出發時間取到 5 分鐘。隔著山稜的地方，日出算到見光、日落算到太陽隱入山後，用的是「日出圖」「日落圖」同一套地形計算；日出後一小時內、日落前半小時內都被山稜擋住的站不推時間。七天的圖示是那一刻的天氣。車程不含塞車；沿途要等放行的時間會一起往回推。山路的開放時間見下一項，其他園區幾點開門沒有逐一核對。</li>
+      <li><b>山路管制與開放時間</b>：行程算出車程後，讀<a href="https://www.pbs.gov.tw/pbs-road" target="_blank" rel="noopener">警廣路況清單</a>裡公路局自己的登錄（經路況服務轉送，10 分鐘內重算用同一份，不傳行程座標），列出沿途定時放行與封閉的地方，寫明幾點開到、要等到幾點。公告寫明放行時刻的，等候算進抵達時間；只寫「每 20 分鐘放行一次」這類的不算。放行時刻由公告文字判讀，每一處都附公告全文供核對。有里程區間的，時刻是開到公告寫的第一個里程的，實際在哪一端攔車要看現場。單線雙向、機動管制等不必久等的，以及寫法認不出來的不列；縣道與產業道路沒有這種公開清單，也不在內。台 8 線大禹嶺到太魯閣每晚 18:30 到隔天 06:30 封閉，往西最晚 15:00 過太魯閣口，往東最晚 17:00 到天祥；白天天祥到太魯閣口只放行 5 次（<a href="https://www.thb.gov.tw/News_Content_Table.aspx?n=7839&amp;s=310228" target="_blank" rel="noopener">公路局 2026 年 12 月公告</a>，12 月 25 到 27 日白天不管制，每月下旬公布下個月的）；讀得到清單時，改用上面最新的登錄，最晚幾點也跟著推算。關原到天祥白天有施工路段，整點才放行約 10 分鐘，連續假期不施工（公路局登錄到 2027 年 4 月 30 日）。台 14 甲線翠峰到大禹嶺在結冰或積雪時傍晚 5 時到隔天早上封閉（12 月到 3 月提醒）；每週六、日與三天以上連假的 0 到 8 點只讓 3 人以上的小客車進去（<a href="https://www.motc.gov.tw/ch/app/news_list/view?id=14&amp;module=news&amp;serno=45b26b17-eb7d-4aaf-a9e1-5f3b0fb94c9f" target="_blank" rel="noopener">交通部 2026 年 11 月 3 日</a>）。太平山入口平日 06:00、假日 04:00 開，18:00 停止入園，20:00 關閉；翠峰景觀道路 4 到 9 月 04:00–16:00、其餘月份 05:00–16:00（<a href="https://tps.forest.gov.tw/TPSWeb/wSite/ct?xItem=2971&amp;ctNode=295&amp;mp=1" target="_blank" rel="noopener">林業署宜蘭分署</a>），2027 年<a href="https://tps.forest.gov.tw/TPSWeb/wSite/ct?xItem=7111&amp;ctNode=251&amp;mp=1" target="_blank" rel="noopener">元旦</a>與<a href="https://tps.forest.gov.tw/TPSWeb/wSite/ct?xItem=7113&amp;ctNode=251&amp;mp=1" target="_blank" rel="noopener">春節</a>照公告另計。曾文水庫道路每天 08:00–17:00（<a href="https://web.wra.gov.tw/wrasbtrip//News_toggle.aspx?n=9539&amp;sms=13600" target="_blank" rel="noopener">南區水資源分署</a>）。司馬庫斯產業道路單線管制，上山限 12:40 前或 15:00 後，下山限 14:00 前或 16:20 後（<a href="https://smangus.org/travel.html" target="_blank" rel="noopener">部落官網</a>）。台 14 甲線、太平山、翠峰、曾文水庫與司馬庫斯的時間寫在程式裡，2026-12-24 查得，不會自動更新。清單讀不到時會寫明，出發前請查公路局與各管理單位。</li>
+      <li><b>分天過夜</b>：設定每天最晚幾點到，行程就自動拆成幾天：下一站來不及在那之前到，或開到時山路已經封閉（台 8 線、太平山、翠峰與曾文水庫），就先在前一站附近過夜，隔天預設早上 8 點出發，並依新的日期重查天氣。過夜的站與第二天起的出發時間都可以改，也可以選不住、繼續開，或恢復自動安排；比設定的時間晚到就寫出來。只能在導覽點附近過夜，兩站之間太遠時不會自動加站。一起趕日出時，前一天先到那一站住下來等，或算出那天幾點出門；自己改第一天的出發時間，就改趕第一個來得及的日出。沒有查附近有沒有住宿或空房，「找住宿」會開 Google 地圖搜尋。分天的設定不寫進分享連結與 GPX。</li>
       <li><b>雙點通視與落雨順流追蹤</b>：直線剖面自動解算 A↔B 視線通視性（Line-of-Sight）與最高遮擋山稜；落雨順流追蹤（快捷鍵 R）依 DEM 最陡梯度追蹤雨水從山坡匯入溪谷至出海口的 3D 水路與落差剖面。</li>
       <li><b>個人 GPX 匯入與高山雲海模擬</b>：支援拖曳或選取個人 GPX 軌跡檔貼合 3D 地形、坡度著色與沿線飛覽；高山雲海滑桿依逆溫層高程門檻模擬山谷雲海與百岳破雲景觀。</li>
       <li><b>山谷見光時窗與三節氣太陽軌跡</b>：耦合 360° DEM 實測天際線與 NOAA 太陽方程，解算山谷／峰頂東稜見光至西稜入影之實際直照時數，並於環景圖疊加夏至、春秋分、冬至全年太陽軌跡包絡線。</li>
@@ -560,6 +561,7 @@
         <p id="tripHome" role="status" hidden></p>
         <p id="tripLong" role="status" hidden></p>
         <p id="tripGate" role="status" hidden></p>
+        <div id="tripRoads" hidden></div>
         <ol id="driveLegs" aria-label="各段車程"></ol>
         <button class="btn" id="driveMap">在地圖查看道路</button>
         <section id="tripWx" aria-labelledby="tripWxTitle">
@@ -622,6 +624,6 @@
     </div>
   </section>
   <button class="btn" id="tripBack" hidden>返回行程</button>
-  <script type="module" src="app.js?v=2.38.0"></script>
+  <script type="module" src="app.js?v=2.39.0"></script>
 </body>
 </html>
