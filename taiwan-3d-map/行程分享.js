@@ -1,7 +1,7 @@
 // 分享完整行程：把畫面上的時刻、過夜與要趕的日出日落寫成連結、文字或行事曆檔，並從連結讀回來
 // plan 是 即時天氣.js 的 sharePlan()：{ stops, at, go, nights, round, set, stay, last, wake, sun, aim, day }，stops[0] 可能是出發地（識別碼以 @ 開頭）
 // from 是要帶上的車站，空字串是不帶出發地
-import { DAY_S, EARLY, STARTS, TPE, dateOf, dayOf } from './車程.js?v=2.43.0';
+import { DAY_S, EARLY, STARTS, TPE, dateOf, dayOf } from './車程.js?v=2.43.1';
 
 const local = (t) => new Date((t + TPE) * 1000).toISOString();
 export const hm = (t) => local(t).slice(11, 16);

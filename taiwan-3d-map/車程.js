@@ -81,13 +81,19 @@ export const GATES = {
 };
 const openAt = (key, day) => { const { open } = GATES[key]; return typeof open === 'function' ? open(day) : open; };
 const TIANXIANG = 121.494; // 天祥的經度
+// 折線上每一點是開了這一截的幾分之幾，照長度算：山路用固定車速換算，本來就和長度成正比；折線的點在彎路上比較密，不能照點數分
+export function shares(line) {
+  let sum = 0;
+  const at = line.map((p, i) => (sum += i ? Math.hypot((p[0] - line[i - 1][0]) * 101.7, (p[1] - line[i - 1][1]) * 111.2) : 0));
+  return at.map((x) => x / (sum || 1));
+}
 // 一段路會經過哪些：a、b 是出發後第幾秒開進去、開出來。台 8 線往東在天祥、往西在太魯閣口（at）等放行，c 是開到那裡的秒數，by 是最晚的鐘點，或 GATES 裡 by 的哪一項
 export function gates({ steps = [], duration }) {
   const total = steps.reduce((n, s) => n + s.duration, 0) || 1, met = {};
   let t = 0;
   for (const s of steps) {
-    const key = !/國道|高速公路/.test(s.name) && [...(s.ref || '').split(/;\s*/), s.name].find((k) => GATES[k]), line = key ? s.geometry?.coordinates || [] : [];
-    line.forEach((p, i) => { if (GATES[key].in(p)) (met[key] ||= []).push([p[0], ...[i, i + 1].map((n) => (t + s.duration * n / line.length) * duration / total)]); });
+    const key = !/國道|高速公路/.test(s.name) && [...(s.ref || '').split(/;\s*/), s.name].find((k) => GATES[k]), line = key ? s.geometry?.coordinates || [] : [], at = shares(line);
+    line.forEach((p, i) => { if (GATES[key].in(p)) (met[key] ||= []).push([p[0], ...[at[i], at[i + 1] ?? 1].map((n) => (t + s.duration * n) * duration / total)]); });
     t += s.duration;
   }
   return Object.entries(met).filter(([key, [[, a]]]) => key !== '曾文水庫道路' || a > 120).map(([key, path]) => { // 曾文水庫晚上只管制進入，從裡面出來的不算

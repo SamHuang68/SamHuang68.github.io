@@ -1,6 +1,6 @@
 // 沿途加油站：整趟路上有 40 公里以上沒有開著的站時，提醒先在哪裡加。站點是路況服務的 /fuel（台灣中油開放資料，含加盟站）
 // 台塑石化體系的站沒有公開座標，不在裡面，所以只說「中油站」
-import { hourAt, travel } from './車程.js?v=2.43.0';
+import { hourAt, shares, travel } from './車程.js?v=2.43.1';
 
 export const DRY = 40; // 公里
 const NEAR = 1, SPARE = 0.25; // 離路線幾公里內才算；打烊前 15 分鐘內才到的當作趕不上
@@ -22,15 +22,14 @@ export function beside({ steps = [], duration }, stations) {
     const line = s.geometry?.coordinates || [], far = s.distance / 1000;
     if (/國道|高速公路|快速[公道]路/.test(s.name)) fast.push([km, km + far]);
     else if (line.length > 1) {
-      const ends = line.map((p, i) => (i ? Math.hypot((p[0] - line[i - 1][0]) * 101.7, (p[1] - line[i - 1][1]) * 111.2) : 0)), long = ends.reduce((a, b) => a + b, 0) || 1; // 每一小截多長
-      const xs = line.map((p) => p[0]), ys = line.map((p) => p[1]), [w, e, b, n] = [Math.min(...xs) - pad, Math.max(...xs) + pad, Math.min(...ys) - pad, Math.max(...ys) + pad];
+      const at = shares(line), xs = line.map((p) => p[0]), ys = line.map((p) => p[1]), [w, e, b, n] = [Math.min(...xs) - pad, Math.max(...xs) + pad, Math.min(...ys) - pad, Math.max(...ys) + pad];
       for (const one of stations) {
         const [, lon, lat] = one;
         if (lon < w || lon > e || lat < b || lat > n) continue;
         const best = by.get(one) || { off: NEAR };
-        for (let i = 1, gone = 0; i < line.length; gone += ends[i++]) {
+        for (let i = 1; i < line.length; i++) {
           const [x, y] = [line[i - 1], line[i]].map((p) => [(p[0] - lon) * 101.7, (p[1] - lat) * 111.2]), dx = y[0] - x[0], dy = y[1] - x[1];
-          const f = Math.max(0, Math.min(1, -(x[0] * dx + x[1] * dy) / (dx * dx + dy * dy || 1))), off = Math.hypot(x[0] + f * dx, x[1] + f * dy), part = (gone + ends[i] * f) / long;
+          const f = Math.max(0, Math.min(1, -(x[0] * dx + x[1] * dy) / (dx * dx + dy * dy || 1))), off = Math.hypot(x[0] + f * dx, x[1] + f * dy), part = at[i - 1] + (at[i] - at[i - 1]) * f;
           if (off < best.off) by.set(one, Object.assign(best, { one, off, km: km + far * part, sec: (t + s.duration * part) * duration / total }));
         }
       }

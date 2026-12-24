@@ -1,4 +1,4 @@
-// 2.25.0：此刻天氣（氣溫、雷達、雨量、風圖層與介紹卡現況）；2.26.0：一週預報與行程沿途天氣；2.27.0：預報圖、開場與手機抽屜；2.28.0：氣溫場；2.29.0：日出時段；2.30.0：日出圖；2.31.0：日落圖；2.32.0：觀星圖；2.33.0：海況圖；2.34.0：這天去哪；2.35.0：從哪裡出發；2.36.0：行程從出發地算起；2.37.0：趕日出日落幾點出發；2.38.0：分天過夜。氣象資料全部用固定樣本，不依賴當天天氣與網路；2.39.0：沿途放行公告與開放時間；2.40.0：分享完整行程；2.41.0：行程留在瀏覽器；2.42.0：行事曆檔；2.43.0：沿途加油站
+// 2.25.0：此刻天氣（氣溫、雷達、雨量、風圖層與介紹卡現況）；2.26.0：一週預報與行程沿途天氣；2.27.0：預報圖、開場與手機抽屜；2.28.0：氣溫場；2.29.0：日出時段；2.30.0：日出圖；2.31.0：日落圖；2.32.0：觀星圖；2.33.0：海況圖；2.34.0：這天去哪；2.35.0：從哪裡出發；2.36.0：行程從出發地算起；2.37.0：趕日出日落幾點出發；2.38.0：分天過夜。氣象資料全部用固定樣本，不依賴當天天氣與網路；2.39.0：沿途放行公告與開放時間；2.40.0：分享完整行程；2.41.0：行程留在瀏覽器；2.42.0：行事曆檔；2.43.0：沿途加油站；2.43.1：沿途時刻照長度推算
 // 由 scripts/qa-taiwan-3d.mjs 執行；BASE 為子站網址，OUT 為截圖目錄，ok(name, pass, detail) 記錄結果
 import { readFileSync } from 'node:fs';
 import { countyWarnings, forecastPoints, fuelStations, stationRain, stationWeather, swellAlerts, tidePoints, wavePoints } from '../路況服務.mjs';
@@ -1032,7 +1032,7 @@ export default async function run(browser, opts) {
 
     // 台 8 線晚上封閉。每段 4 小時：國道 8 號 1 小時、台 8 線 2 小時（時速 34 公里，中間一半在封閉路段）、台 9 線 1 小時
     const step = (name, ref, duration, xs) => ({ name, ref, distance: duration * 34 / 3.6, duration, geometry: { coordinates: xs.map((x) => [x, 24.2]) } });
-    net.leg = () => ({ duration: 14400, steps: [step('國道8號', '8', 3600, [121.4]), step('', '8', 7200, [121.3, 121.4, 121.5, 121.62]), step('', '9', 3600, [121.5])] });
+    net.leg = () => ({ duration: 14400, steps: [step('國道8號', '8', 3600, [121.4]), step('', '8', 7200, [121.28, 121.39, 121.5, 121.61, 121.72]), step('', '9', 3600, [121.5])] });
     await page.selectOption('#tripFrom', '花蓮車站');
     await run();
     // 挑白天照常放行的日子（連假白天不管制）
@@ -1043,7 +1043,7 @@ export default async function run(browser, opts) {
     ok('28 趕在封閉前開完的那一段不列', !/15:30–/.test(edge) && /21:30–22:30/.test(edge), edge);
     // 往東：09:00 到天祥，要等 10:00 那一次；第二段因此順延，15:00 到天祥，剛好趕上 15:00–15:05
     ok('28 白天走台 8 線：不寫封閉，寫出放行時刻與要等到幾點', !/封閉/.test(day) && /06:30–08:00、10:00–10:05、12:00–13:00、15:00–15:05、17:00–18:00 放行/.test(day) && /09:00 到天祥，要等到 10:00/.test(day) && /15:00 到天祥，15:05 前要通過/.test(day), day);
-    const west = () => ({ duration: 14400, steps: [step('', '9', 3600, [121.7]), step('', '8', 7200, [121.62, 121.59, 121.5, 121.4]), step('', '14', 3600, [121.1])] });
+    const west = () => ({ duration: 14400, steps: [step('', '9', 3600, [121.7]), step('', '8', 7200, [121.66, 121.59, 121.52, 121.45, 121.38]), step('', '14', 3600, [121.1])] });
     net.leg = west;
     await page.check('#tripReturn');
     await run();
@@ -1116,7 +1116,7 @@ export default async function run(browser, opts) {
     // 台 8 線晚上封閉：10:00 日月潭、15:00 合歡山，16:00 出發的話 18:00 以後還在封閉路段，19:54 才到
     const step = (ref, h, xs) => ({ name: '', ref, distance: h * 34e3, duration: h * 3600, geometry: { coordinates: xs.map((x) => [x, 24.2]) } });
     Object.assign(hours, { 1: 2, 2: 4, 3: 3.9 });
-    roads[3] = [step('14', 1.9, [121.3]), step('8', 2, [121.4, 121.45, 121.55, 121.59])];
+    roads[3] = [step('14', 1.9, [121.3]), step('8', 2, [121.41, 121.455, 121.5, 121.545, 121.59])];
     await page.uncheck('#tripReturn');
     await run();
     const calm = [2, 3, 4, 5, 6].map((d) => tpe(Date.now() + d * 864e5).slice(0, 10)).find((d) => !GATES[8].free.includes(d));
@@ -1125,14 +1125,14 @@ export default async function run(browser, opts) {
     ok('29 晚上碰到封閉的山路也問要不要分天', /^會碰到封閉的台 8 線。/.test(shutOff.long) && /每晚 18:30 到隔天 06:30 封閉/.test(shutOff.gate), JSON.stringify(shutOff));
     // 16:00 到天祥、等到 17:00，18:36 才開出去
     Object.assign(hours, { 1: 1, 2: 2, 3: 4.6 });
-    roads[3] = [step('14', 1.4, [121.3]), step('8', 3.2, [121.4, 121.45, 121.55, 121.59])];
+    roads[3] = [step('14', 1.4, [121.3]), step('8', 3.2, [121.41, 121.455, 121.5, 121.545, 121.59])];
     await page.selectOption('#tripFrom', '南投縣政府');
     await run();
     await page.fill('#tripDepart', `${calm}T08:00`);
     const queued = await until('18:36');
     ok('29 等放行之後才碰到封閉：寫得出是哪條路', /^會碰到封閉的台 8 線。/.test(queued.long), JSON.stringify(queued));
     Object.assign(hours, { 1: 2, 2: 4, 3: 3.9 });
-    roads[3] = [step('14', 1.9, [121.3]), step('8', 2, [121.4, 121.45, 121.55, 121.59])];
+    roads[3] = [step('14', 1.9, [121.3]), step('8', 2, [121.41, 121.455, 121.5, 121.545, 121.59])];
     await page.selectOption('#tripFrom', HOPS[0]);
     await run();
     await page.fill('#tripDepart', `${calm}T08:00`);
@@ -1142,7 +1142,7 @@ export default async function run(browser, opts) {
     ok('29 公告清單讀不到：改寫施工路段整點才放行，並請人看清單', /白天有施工路段，整點才放行/.test(clear.gate) === calm < GATES[8].works && /公告暫時讀不到/.test(await page.locator('#tripRoads').innerText()) && await page.locator('#tripRoads a').getAttribute('href') === 'https://www.pbs.gov.tw/pbs-road', clear.gate);
     // 週六清晨上合歡山。算過的路會留著，換路要換出發地
     const sat = [1, 2, 3, 4, 5, 6].map((d) => tpe(Date.now() + d * 864e5).slice(0, 10)).find((d) => new Date(`${d}T00:00Z`).getUTCDay() === 6) || calm;
-    roads[2] = [step('14甲', 4, [121.1, 121.21, 121.25, 121.27])];
+    roads[2] = [step('14甲', 4, [121.16, 121.21, 121.26, 121.31, 121.36])];
     await page.selectOption('#tripFrom', '屏東車站');
     await run();
     const crowd = async (t) => { await page.fill('#tripDepart', `${sat}T${t}`); await waitFor(page, (v) => document.querySelector('#tripSky time')?.innerText === v, t); return (await look()).gate; };
@@ -1239,6 +1239,10 @@ export default async function run(browser, opts) {
     ok('30 只管一個方向的，看開往哪邊', way([23.81, 23.79]) === 1 && way([23.79, 23.81]) === 0);
     ok('30 只列路線真的會開到的：同一條省道、150 公尺內', Math.round(along(...line([23.29175, 23.31175]))[0]?.sec) === 300 && !along(...line([23.29175, 23.31175], 121.3)).length && !along(...line([23.2, 23.21])).length);
 
+    // 折線的點在彎路上比較密：同一條路多插幾個點，開到的時刻不能跟著變
+    const bends = [121.3, 121.301, 121.302, 121.303, 121.304, 121.4], spot = [{ ref: '8', lon: 121.35, lat: 24.2 }], when8 = (list) => { const leg = { duration: 3600, steps: [{ name: '', ref: '8', duration: 3600, geometry: { coordinates: list.map((x) => [x, 24.2]) } }] }; return [along(leg, spot)[0].sec, gates({ ...leg, steps: [{ ...leg.steps[0], geometry: { coordinates: [...list, 121.5, 121.7].map((x) => [x, 24.2]) } }] })[0].a].map(Math.round).join(); };
+    ok('30 開到的時刻照長度算，不受折線的點疏密影響', when8([121.3, 121.4]) === '1800,900' && when8(bends) === '1800,900', JSON.stringify([when8([121.3, 121.4]), when8(bends)]));
+
     // 開放時間
     const road = (name, pts) => gates({ duration: 600, steps: [{ name: '', duration: 300, geometry: { coordinates: [[121, 24]] } }, { name, duration: 300, geometry: { coordinates: pts } }] });
     const up = road('司馬庫斯產業道路', [[121.3, 24.6], [121.33, 24.58]]), down = road('司馬庫斯產業道路', [[121.33, 24.58], [121.3, 24.6]]), wait = (list, t) => { const r = release(list[0], T(t) - list[0].c); return r.until ? hm(r.until) : ''; };
@@ -1251,7 +1255,7 @@ export default async function run(browser, opts) {
     const day = [2, 3, 4, 5, 6, 7, 8, 9, 10].map((d) => tpe(Date.now() + d * 864e5).slice(0, 10)).find((d) => !dayOff(dayOf(T(`${d}T12:00`)))), roc = (d) => { const x = tpe(T(`${day}T12:00`) * 1000 + d * 864e5); return `${x.slice(0, 4) - 1911}年${+x.slice(5, 7)}月${+x.slice(8, 10)}日`; };
     const span = (to) => `，自${roc(-30)}至${roc(to)}止，`, r30 = (id, km, lon, text, lat = 23.3) => notice(id, '山風長濱-台30線', km, lon, lat, text);
     const gorge = (open, windows) => notice('G', '(中橫公路)-台８線', 167.7, 121.489, 24.1856, `(天祥至太魯閣閣口路段)災害路段，原則上每日07:00~18:00開放通行，${open}實施夜間封閉。\n放行時段：${windows}`);
-    const events = [r30('a', 4, 121.26, `(南安瀑布路段)上邊坡工程${span(30)}每日08:00至17:00，每整點放行10分鐘(12:00~13:00不管制)。`), r30('b', 8, 121.3, `到10公里之間(卓樂路段)<b>工程</b>${span(30)}每日08:00至17:00，採一小時放行一次。`),
+    const events = [r30('a', 4, 121.2625, `(南安瀑布路段)上邊坡工程${span(30)}每日08:00至17:00，每整點放行10分鐘(12:00~13:00不管制)。`), r30('b', 8, 121.3125, `到10公里之間(卓樂路段)<b>工程</b>${span(30)}每日08:00至17:00，採一小時放行一次。`),
       r30('c', 11, 121.33, `(旁邊路段)工程${span(30)}每日08:00至17:00，採一小時放行一次。`, 23.32), r30('d', 13, 121.345, `(夜間路段)工程${span(30)}每日22:00至翌日5:00，採一小時放行一次。`), r30('e', 12, 121.335, `(到期路段)工程${span(-1)}每日08:00至17:00，採一小時放行一次。`),
       r30('f', 14, 121.348, `(下期路段)工程，自${roc(20)}至${roc(40)}止，每日08:00至17:00，採一小時放行一次。`), r30('h', 13.5, 121.347, `(夜封路段)工程${span(30)}每日20:00至翌日06:00，封閉全車道。`), r30('i', 40, 120.2, `(錯置路段)工程${span(30)}每日08:00至17:00，採一小時放行一次。`, 23),
       gorge('19:00至翌日07:00', '07:00~09:00、11:00~11:30、13:00~14:00')];
@@ -1279,7 +1283,7 @@ export default async function run(browser, opts) {
     ok('30 改出發時間：等候重新算', /09:17 到，要等到 10:00/.test(later.roads) && /等放行約 (?!8 分)/.test(later.home), JSON.stringify(later));
 
     // 台 8 線的放行時段改用最新的登錄
-    net.leg = () => ({ duration: 14400, steps: [step('9', [121.7], 24.1), { ...step('8', [121.62, 121.59, 121.5, 121.4], 24.2), distance: 68e3, duration: 7200 }, step('14', [121.1], 24)] });
+    net.leg = () => ({ duration: 14400, steps: [step('9', [121.7], 24.1), { ...step('8', [121.66, 121.59, 121.52, 121.45, 121.38], 24.2), distance: 68e3, duration: 7200 }, step('14', [121.1], 24)] });
     await page.selectOption('#tripFrom', '花蓮車站');
     await run(page);
     const west = await leaveAt(page, '08:00'), miss = await leaveAt(page, '13:00'), dark = await leaveAt(page, '16:00'), next = await leaveAt(page, '08:05', tpe(Date.now() + 35 * 864e5).slice(0, 10)), far = await calendar(page);

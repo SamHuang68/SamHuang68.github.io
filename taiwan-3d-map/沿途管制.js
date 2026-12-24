@@ -1,6 +1,6 @@
 // 沿途的定時放行與封閉：讀警廣公開清單裡公路局的登錄（路況服務的 /events，和即時重算同一份），找出路線會經過、開到時正在管制的。
 // 登錄是人寫的文字，只認得幾種固定寫法。認不出放行時間的照樣列出，請人看公告全文；單線雙向、機動管制這類不必久等的不列
-import { DAY_S, GATES, TPE, dateOf, dayOf, dayOff, hourAt, longOff } from './車程.js?v=2.43.0';
+import { DAY_S, GATES, TPE, dateOf, dayOf, dayOff, hourAt, longOff, shares } from './車程.js?v=2.43.1';
 
 const pad = (n) => String(n).padStart(2, '0');
 const hours = (s) => { const [h, m] = s.split(':').map(Number); return h + m / 60; };
@@ -113,15 +113,17 @@ export function along({ steps = [], duration }, notes) {
   let t = 0;
   for (const s of steps) {
     const refs = /國道|高速公路/.test(s.name) ? [] : (s.ref || '').split(/;\s*/), line = s.geometry?.coordinates || [];
+    let at;
     for (const n of notes) {
       if (!refs.includes(n.ref)) continue;
+      at ||= shares(line);
       const ends = met.get(n) || { gap: 0.15, head: line[0] };
       ends.tail = line.at(-1);
       met.set(n, ends);
       for (let i = 1; i < line.length; i++) {
         const [x, y] = [line[i - 1], line[i]].map(([lon, lat]) => [(lon - n.lon) * 101.7, (lat - n.lat) * 111.2]), dx = y[0] - x[0], dy = y[1] - x[1];
         const f = Math.max(0, Math.min(1, -(x[0] * dx + x[1] * dy) / (dx * dx + dy * dy || 1))), gap = Math.hypot(x[0] + f * dx, x[1] + f * dy);
-        if (gap < ends.gap) Object.assign(ends, { gap, sec: (t + s.duration * (i - 1 + f) / (line.length - 1)) * duration / total });
+        if (gap < ends.gap) Object.assign(ends, { gap, sec: (t + s.duration * (at[i - 1] + (at[i] - at[i - 1]) * f)) * duration / total });
       }
     }
     t += s.duration;
