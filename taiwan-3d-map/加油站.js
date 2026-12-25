@@ -1,6 +1,6 @@
 // 沿途加油站：整趟路上有 40 公里以上沒有開著的站時，提醒先在哪裡加。站點是路況服務的 /fuel（台灣中油開放資料，含加盟站）
 // 台塑石化體系的站沒有公開座標，不在裡面，所以只說「中油站」
-import { hourAt, shares, travel } from './車程.js?v=2.43.6';
+import { hourAt, shares, travel } from './車程.js?v=2.43.7';
 
 export const DRY = 40; // 公里
 const NEAR = 1, SPARE = 0.25; // 離路線幾公里內才算；打烊前 15 分鐘內才到的當作趕不上

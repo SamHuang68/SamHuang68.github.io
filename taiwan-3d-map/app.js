@@ -5,9 +5,9 @@
 // 地震目錄（USGS ComCat 快照＋即時補抓）與 PB2002 板塊邊界放在 quakes.json，開啟圖層時才載入。
 // 旅遊專項（自行車環島、步道、百岳、GPX、飛覽）的程式在 travel.js，資料在三份 JSON，都在第一次用到時才載入。
 import * as maplibregl from 'https://cdn.jsdelivr.net/npm/maplibre-gl@6.14.0/dist/maplibre-gl.mjs';
-import { SPOTS, TOURS } from './data.js?v=2.43.6';
-import { MARKS, ROWS, barred, climbed, gates, setStart, slowRoads, start, startName, startOptions, startPlace } from './車程.js?v=2.43.6';
-import { packLink, planIcs, planText, readLink, readPlan, shareNote, stopNote, wishText } from './行程分享.js?v=2.43.6';
+import { SPOTS, TOURS } from './data.js?v=2.43.7';
+import { MARKS, ROWS, barred, climbed, gates, setStart, slowRoads, start, startName, startOptions, startPlace } from './車程.js?v=2.43.7';
+import { packLink, planIcs, planText, readLink, readPlan, shareNote, stopNote, wishText } from './行程分享.js?v=2.43.7';
 
 // ---------------------------------------------------------------- 常數
 const TERRARIUM = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png';
@@ -198,7 +198,7 @@ const demFixes = new Map(); // 除錯用：修正過的圖磚與像素數
 // 往上竄的壞值只出現在 zoom 8–12 的縮小圖磚：基隆港、清水斷崖外海、宜蘭與雲林沿海等處冒出數百到 2,587 m 的假尖峰，zoom 13 起沒有。
 // dem-fix.json 是逐格對照 zoom 13 真值的更正表（tools/scan-dem.mjs）：高過該處真實最高點 40 m 以上的格子改成真實高程。
 // 讀不到時照原樣顯示，不擋住地形
-const demFixTable = fetch('./dem-fix.json?v=2.43.6', { signal: AbortSignal.timeout(8000) }).then((r) => { if (!r.ok) throw Error(`dem-fix.json ${r.status}`); return r.json(); }).then((d) => d.tiles, (err) => { console.warn('[dem-fix]', err); return {}; });
+const demFixTable = fetch('./dem-fix.json?v=2.43.7', { signal: AbortSignal.timeout(8000) }).then((r) => { if (!r.ok) throw Error(`dem-fix.json ${r.status}`); return r.json(); }).then((d) => d.tiles, (err) => { console.warn('[dem-fix]', err); return {}; });
 
 async function fetchTerrarium(z, x, y, signal) {
   const bmp = await createImageBitmap(await fetchDemBlob(z, x, y, signal), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
@@ -1888,6 +1888,26 @@ function layRows(items, W) {
   return rows.length;
 }
 
+// 游標說明：放在游標線右邊或左邊，不超出面板。texts 是同一段話的幾種排法（一行、分兩行、分三行），取第一個不超過半張圖寬的，
+// 這樣不管游標在哪裡，總有一邊放得下。topOf(h) 回傳說明框的上緣
+function placeTip(g, W, px, py, topOf, texts) {
+  const wide = (l) => Math.ceil(Math.max(...l.map((s) => labelWidth(s, true))) * 1.1) + 12; // 說明的字是 11 px
+  const l = texts.find((t) => wide(t) <= W / 2) || texts.at(-1), tw = wide(l), h = 6 + 14 * l.length, ty = topOf(h);
+  const a = clamp(px + tw + 12 > W ? px - tw - 8 : px + 4, -8, Math.max(-8, W + 8 - tw));
+  const set = (sel, o) => { for (const k in o) g.querySelector(sel).setAttribute(k, o[k]); };
+  g.setAttribute('visibility', 'visible');
+  set('line', { x1: px, x2: px }); set('circle', { cx: px, cy: py });
+  set('rect', { x: a, y: ty, width: tw, height: h });
+  g.querySelector('text').innerHTML = l.map((s, i) => `<tspan x="${a + 6}" y="${ty + 14 * (i + 1)}">${esc(s)}</tspan>`).join('');
+}
+
+// 滑鼠移過、手指點或橫著拖都會動游標。手指放開後說明留著（手指擋住的地方才看得到），滑鼠移開才收起
+function bindCursor(hit, move, hide) {
+  hit.addEventListener('pointermove', move);
+  hit.addEventListener('pointerdown', move);
+  hit.addEventListener('pointerleave', (ev) => { if (ev.pointerType !== 'touch') hide(); });
+}
+
 function drawProfile() {
   if (profile.skyline) { drawSkyline(); return; }
   const S = profile.samples;
@@ -1929,6 +1949,8 @@ function drawProfile() {
   const dTop = tBot + 16, dBot = H - B;
   // 山區步道從最低點附近畫起；直線剖面與環島保留海平面基準
   let lo = path?.floor && emin > 60 ? emin : Math.min(0, emin), hi = Math.max(10, emax);
+  // 高低差不到 10 m 的步道：縱軸至少 10 m，平路不畫成山；完全沒有高低差時原本會除以 0，整張圖空白
+  if (hi - lo < 10) { lo = (lo + hi) / 2 - 5; hi = lo + 10; }
   const padY = (hi - lo) * 0.08;
   hi += padY; lo -= lo < 0 || path?.floor ? padY : 0;
   const y = (e) => T + ((tBot - T) * (hi - e)) / (hi - lo);
@@ -1942,8 +1964,9 @@ function drawProfile() {
   for (let v = Math.ceil(lo / ys) * ys; v <= hi; v += ys) {
     grid += `<line class="grid" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/><text class="axis" x="${L - 6}" y="${y(v) + 3}" text-anchor="end">${fmtInt(v)}</text>`;
   }
+  const xd = Math.max(1, -Math.floor(Math.log10(xs) + 1e-9)); // 很短的步道，刻度間隔不到 0.1 km，小數要多幾位
   for (let v = 0; v <= len + 1e-6; v += xs) {
-    grid += `<text class="axis" x="${x(v)}" y="${H - 4}" text-anchor="middle">${+v.toFixed(1)} km</text>`;
+    grid += `<text class="axis" x="${x(v)}" y="${H - 4}" text-anchor="middle">${+v.toFixed(xd)} km</text>`;
   }
 
   let deep = '';
@@ -2029,17 +2052,6 @@ function drawProfile() {
 
   const g = box.querySelector('#pgHover');
   const hit = box.querySelector('#pgHit');
-  const dot = g.querySelector('circle'), tipBg = g.querySelector('rect'), tip = g.querySelector('text');
-  const showTip = (px, py, ty, label) => {
-    g.setAttribute('visibility', 'visible');
-    g.querySelector('line').setAttribute('x1', px); g.querySelector('line').setAttribute('x2', px);
-    dot.setAttribute('cx', px); dot.setAttribute('cy', py);
-    tip.textContent = label;
-    const tw = Math.ceil(tip.getComputedTextLength?.() || label.length * 7) + 12;
-    const tx = px + tw + 12 > W ? px - tw - 4 : px + 8;
-    tipBg.setAttribute('x', tx - 4); tipBg.setAttribute('y', ty); tipBg.setAttribute('width', tw);
-    tip.setAttribute('x', tx + 2); tip.setAttribute('y', ty + 14);
-  };
   const move = (ev) => {
     const r = hit.getBoundingClientRect();
     const sx = L + ((ev.clientX - r.left) / r.width) * (W - L - R);
@@ -2053,7 +2065,8 @@ function drawProfile() {
       }
       if (best) {
         const q = best.q;
-        showTip(x(best.d), dy(q.d), clamp(dy(q.d) - 26, dTop + 2, dBot - 22), `${quakeTime(q.t).slice(0, 10)} · M${q.m.toFixed(1)} · 深 ${fmtInt(q.d)} km${q.fx ? '（定值）' : ''}`);
+        const when = `${quakeTime(q.t).slice(0, 10)} · M${q.m.toFixed(1)}`, deepTxt = `深 ${fmtInt(q.d)} km${q.fx ? '（定值）' : ''}`;
+        placeTip(g, W, x(best.d), dy(q.d), (h) => clamp(dy(q.d) - 6 - h, dTop + 2, dBot - 2 - h), [[`${when} · ${deepTxt}`], [when, deepTxt]]);
         map.getSource('cursor').setData({ type: 'Feature', geometry: { type: 'Point', coordinates: [q.lon, q.lat] } });
         return;
       }
@@ -2061,10 +2074,11 @@ function drawProfile() {
     showAt(clamp(((sx - L) / (W - L - R)) * len, 0, len));
   };
   // 路徑剖面若是整條路線中的一段（offset：從第幾公里開始），另外標出全線里程
-  const at = (s) => (path?.offset ? `${s.d.toFixed(1)} km（全線 ${(s.d + path.offset).toFixed(1)} km）` : `${s.d.toFixed(1)} km`);
+  const dp = kmDigits(len), whole = (s) => `全線 ${(s.d + path.offset).toFixed(1)} km`;
+  const at = (s) => (path?.offset ? `${s.d.toFixed(1)} km（${whole(s)}）` : `${s.d.toFixed(dp)} km`);
   const setValue = (i) => {
     const s = S[i];
-    box.setAttribute('aria-valuenow', s.d.toFixed(1));
+    box.setAttribute('aria-valuenow', s.d.toFixed(dp));
     box.setAttribute('aria-valuetext', `${at(s)}，${s.e < 0 ? `水深 ${fmtInt(-s.e)}` : `海拔 ${fmtInt(s.e)}`} m`);
   };
   // i 是樣本索引。user：滑鼠或鍵盤指定的位置，也就是 slider 的值（profile.keyI）。
@@ -2072,7 +2086,8 @@ function drawProfile() {
   const showIdx = (i, user = true) => {
     const j = clamp(i, 0, S.length - 1), s = S[j];
     if (!user && profile.keyI != null && document.activeElement === box) return s;
-    showTip(x(s.d), y(s.e), T + 2, `${at(s)} · ${s.e < 0 ? '水深 ' + fmtInt(-s.e) : fmtInt(s.e)} m`);
+    const m = `${s.e < 0 ? '水深 ' + fmtInt(-s.e) : fmtInt(s.e)} m`;
+    placeTip(g, W, x(s.d), y(s.e), () => T + 2, [[`${at(s)} · ${m}`], ...(path?.offset ? [[`${s.d.toFixed(1)} km · ${m}`, whole(s)]] : [])]);
     map.getSource('cursor').setData({ type: 'Feature', geometry: { type: 'Point', coordinates: s.p } });
     if (user) { profile.keyI = j; setValue(j); }
     return s;
@@ -2095,12 +2110,10 @@ function drawProfile() {
   box.setAttribute('role', 'slider');
   box.setAttribute('aria-label', `剖面位置：${title}`);
   box.setAttribute('aria-valuemin', '0');
-  box.setAttribute('aria-valuemax', len.toFixed(1));
+  box.setAttribute('aria-valuemax', len.toFixed(dp));
   if (profile.keyI != null) showIdx(profile.keyI); else setValue(0);
   setProfileSummary(profileSummaryText(S, title, sec));
-  hit.addEventListener('pointermove', move);
-  hit.addEventListener('pointerdown', move);
-  hit.addEventListener('pointerleave', hide);
+  bindCursor(hit, move, hide);
   if (path?.onPick) {
     hit.style.cursor = 'pointer';
     hit.addEventListener('click', (ev) => {
@@ -2110,14 +2123,17 @@ function drawProfile() {
   }
 }
 
+// 全長不到 1 km 的步道，里程多標一位小數
+const kmDigits = (len) => (len < 1 ? 2 : 1);
+
 // 剖面的文字摘要：長度、起終點、最高與最低點的位置（累積爬升在畫面上的統計列，算法依剖面種類不同，這裡不重算）
 function profileSummaryText(S, title, sec) {
   const len = S[S.length - 1].d;
   let hiS = S[0], loS = S[0];
   for (const s of S) { if (s.e > hiS.e) hiS = s; if (s.e < loS.e) loS = s; }
-  const m = (e) => (e < 0 ? `水深 ${fmtInt(-e)} m` : `海拔 ${fmtInt(e)} m`);
-  return `${title}，全長 ${len.toFixed(1)} km。起點${m(S[0].e)}，終點${m(S[S.length - 1].e)}；`
-    + `最高點${m(hiS.e)}，在 ${hiS.d.toFixed(1)} km 處；最低點${m(loS.e)}，在 ${loS.d.toFixed(1)} km 處。`
+  const m = (e) => (e < 0 ? `水深 ${fmtInt(-e)} m` : `海拔 ${fmtInt(e)} m`), dp = kmDigits(len);
+  return `${title}，全長 ${len.toFixed(dp)} km。起點${m(S[0].e)}，終點${m(S[S.length - 1].e)}；`
+    + `最高點${m(hiS.e)}，在 ${hiS.d.toFixed(dp)} km 處；最低點${m(loS.e)}，在 ${loS.d.toFixed(dp)} km 處。`
     + (sec ? `下方標出線兩側 ${sec.half} km 內的 ${fmtInt(sec.pts.length)} 筆震源。` : '')
     + `聚焦剖面後可用左右鍵移動游標${!profile.path?.onPick ? '' : profile.path.ride === 'hike' ? '，飛覽中按 Enter 跳到該處' : '，按 Enter 等同點選該處'}。`;
 }
@@ -2189,7 +2205,7 @@ async function ridgeAngle(lon, lat, hObs, az) {
 // 導覽點、百岳與登山預報點兩側的稜線已用細密取樣算到 260 km，東側存在 dawn.json、西側存在 dusk.json（tools/bake-dawn.mjs）。
 // 中央山脈在 100 km 外仍高出海平線 1° 以上，澎湖與西部沿海的日出會因此晚幾分鐘；檔案讀不到、沒有這個地點或方位在範圍外時，才即時取地形（到 70 km）
 const ridgeFiles = {};
-const ridgeFile = (side) => ridgeFiles[side] ||= fetch(`./${side}.json?v=2.43.6`, { signal: AbortSignal.timeout(12000) }).then((r) => { if (!r.ok) throw Error(`${side}.json ${r.status}`); return r.json(); })
+const ridgeFile = (side) => ridgeFiles[side] ||= fetch(`./${side}.json?v=2.43.7`, { signal: AbortSignal.timeout(12000) }).then((r) => { if (!r.ok) throw Error(`${side}.json ${r.status}`); return r.json(); })
   .catch((err) => { console.warn('[ridge]', err); ridgeFiles[side] = null; return null; });
 // ocean：這個方位看出去是海平線
 async function ridgeSite(lon, lat, side = 'dawn') {
@@ -2487,23 +2503,16 @@ function drawSkyline() {
   </svg>`;
 
   const g = box.querySelector('#pgHover'), hit = box.querySelector('#pgHit');
-  const dot = g.querySelector('circle'), tipBg = g.querySelector('rect'), tip = g.querySelector('text');
   const showIdx = (i, user = true) => {
     const j = ((i % rays.length) + rays.length) % rays.length;
     const r = rays[j];
     const nearPeak = visPeaks.find((p) => Math.abs(p.az - r.az) <= 3.5);
-    const px = x(r.az), py = y(nearPeak ? nearPeak.ang : r.maxAng);
-    const label = nearPeak
-      ? `方位 ${r.az}°（${compassWord(r.az)}）· ${nearPeak.name} ${fmtInt(nearPeak.h)} m（距 ${nearPeak.d.toFixed(1)} km）`
-      : `方位 ${r.az}°（${compassWord(r.az)}）· 稜線仰角 ${r.maxAng >= 0 ? '+' : ''}${r.maxAng.toFixed(1)}°（距 ${r.maxDist.toFixed(1)} km · ${fmtInt(r.maxElev)} m）`;
-    g.setAttribute('visibility', 'visible');
-    g.querySelector('line').setAttribute('x1', px); g.querySelector('line').setAttribute('x2', px);
-    dot.setAttribute('cx', px); dot.setAttribute('cy', py);
-    tip.textContent = label;
-    const tw = Math.ceil(tip.getComputedTextLength?.() || label.length * 7) + 12;
-    const tx = px + tw + 12 > W ? px - tw - 4 : px + 8;
-    tipBg.setAttribute('x', tx - 4); tipBg.setAttribute('y', T + 2); tipBg.setAttribute('width', tw);
-    tip.setAttribute('x', tx + 2); tip.setAttribute('y', T + 16);
+    const dir = `方位 ${r.az}°（${compassWord(r.az)}）`;
+    const [what, far] = nearPeak
+      ? [`${nearPeak.name} ${fmtInt(nearPeak.h)} m`, `距 ${nearPeak.d.toFixed(1)} km`]
+      : [`稜線仰角 ${r.maxAng >= 0 ? '+' : ''}${r.maxAng.toFixed(1)}°`, `距 ${r.maxDist.toFixed(1)} km · ${fmtInt(r.maxElev)} m`];
+    const label = `${dir}· ${what}（${far}）`;
+    placeTip(g, W, x(r.az), y(nearPeak ? nearPeak.ang : r.maxAng), () => T + 2, [[label], [dir, `${what}（${far}）`], [dir, what, far]]);
 
     map.getSource('skyline').setData({ type: 'Feature', geometry: { type: 'LineString', coordinates: [[lon, lat], r.maxCoord] } });
     map.getSource('cursor').setData({ type: 'Feature', geometry: { type: 'Point', coordinates: r.maxCoord } });
@@ -2525,12 +2534,11 @@ function drawSkyline() {
   box.setAttribute('aria-valuemax', '357');
   box.setAttribute('aria-valuenow', '90');
   setProfileSummary(`360度環景稜線，觀測高度 ${fmtInt(hObs)} 公尺，視線內可見 ${visPeaks.length} 座百岳。今日破稜見光時窗 ${td.firstHm} 至 ${td.lastHm}，實際直照 ${td.directHours.toFixed(1)} 小時。`);
-  hit.addEventListener('pointermove', (ev) => {
+  bindCursor(hit, (ev) => {
     const rect = hit.getBoundingClientRect();
     const az = clamp(((ev.clientX - rect.left) / rect.width) * 360, 0, 359.9);
     showIdx(Math.floor(az / sk.stepAz));
-  });
-  hit.addEventListener('pointerleave', hide);
+  }, hide);
 }
 
 // ---------------------------------------------------------------- 落雨順流追蹤（Raindrop Hydrology Steepest-Descent Trace）
@@ -3045,7 +3053,7 @@ const travelEarlyClicks = [];
 function useTravel() {
   if (!travelImport) {
     travelTries++;
-    travelImport = import(`./travel.js?v=2.43.6${travelTries > 1 ? `&retry=${travelTries}` : ''}`).then((m) => {
+    travelImport = import(`./travel.js?v=2.43.7${travelTries > 1 ? `&retry=${travelTries}` : ''}`).then((m) => {
       m.init({ maplibregl, map, $, travel, ride, profile, beacon, cardEl, esc, pathIndex, clamp, fmtInt, isMobile, withTimeout,
         mapReady, viewPadding, relayout, distanceKm, bearingTo, compassWord, nextSunrise, computeHorizonSunrise, alpinePhysics, renderAlpineAtmoHtml, renderPathGradeHtml, renderCardNow, clearSpot, closeCard, setPlayIcon, stopTour, stopOrbit,
         stopQuakes, closeProfile, profileForSpot, showPathProfile, setSheet, toast, announceCard, announce, GRADE_STOPS, DIF_COLORS, EMPTY });
@@ -3065,7 +3073,7 @@ let WX = null, wxImport = null, wxTries = 0;
 function useWeather() {
   if (!wxImport) {
     wxTries++;
-    wxImport = import(`./即時天氣.js?v=2.43.6${wxTries > 1 ? `&retry=${wxTries}` : ''}`).then(async (m) => {
+    wxImport = import(`./即時天氣.js?v=2.43.7${wxTries > 1 ? `&retry=${wxTries}` : ''}`).then(async (m) => {
       await mapReady;
       m.init({ maplibregl, map, $, esc, fmtInt, isMobile, distanceKm, compassWord, elevationAt, demTile, sunPosition, nextSunrise, nextSunset, dawnLight, duskLight, ridgeSite, SPOTS, FEATURED, relayout: settleLayout, viewPadding, selectSpot: (id) => { stopTour(); selectSpot(byId.get(id)); }, driveTimes,
         trip: { has: (id) => savedStops.includes(id), count: () => savedStops.length, open: openMine, toggle: toggleStop, ownStart, drawn: planDrawn } });
@@ -4023,7 +4031,7 @@ $('deviceStart').onclick=async()=>{
       if (!first || point.time-first.time>20000) {first=point;return;}
       if (point.time-first.time<4000) return;
       try {
-        const api=await import('./即時交通.js?v=2.43.6');
+        const api=await import('./即時交通.js?v=2.43.7');
         if (run!==deviceRun) return;
         const base={local:{reports:[]},speeds:new Map()};
         const measured=api.withDeviceSpeed(base,first,point);
@@ -4188,7 +4196,7 @@ function updateLiveMap() {
 }
 
 async function queryTraffic(ids,sort,force,token) {
-  const api=await import('./即時交通.js?v=2.43.6');
+  const api=await import('./即時交通.js?v=2.43.7');
   const round=ids.at(-1)===ids[0];
   let live=await api.traffic(force,ids.map(id=>tripPoint(placeOf(id))));
   if (token!==requestId) return;

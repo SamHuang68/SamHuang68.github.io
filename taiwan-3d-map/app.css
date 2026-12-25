@@ -660,6 +660,7 @@ body.profile-open .player { bottom: calc(var(--gap) + var(--profile-now) + 36px 
 .profile-chart .place { paint-order: stroke; stroke: rgba(10, 12, 15, .85); stroke-width: 3px; stroke-linejoin: round; }
 .profile-chart .grid { stroke: rgba(255, 255, 255, .06); }
 .profile-chart .sea { stroke: rgba(94, 194, 230, .5); stroke-dasharray: 3 3; }
+.profile-chart > svg { touch-action: pan-y; } /* 手指橫著拖是移動游標，直著拖照樣捲動面板 */
 .profile-chart .tip { font: 600 11px var(--mono); fill: var(--text); }
 .profile-chart .tip-bg { fill: rgba(10, 12, 15, .85); }
 .profile-chart .busy { position: absolute; inset: 0; display: grid; place-items: center; color: var(--text-dim); font-size: 12px; }

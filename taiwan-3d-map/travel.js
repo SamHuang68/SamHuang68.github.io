@@ -462,7 +462,7 @@ function climbProfile(i) {
   const P = travel.plan.m.path;
   const a = pathIndex(P, Math.max(0, c.d0 - 3)), b = pathIndex(P, Math.min(travel.plan.m.total, c.d1 + 3));
   showPathProfile(subPath(P, a, b), {
-    title: `爬坡 · ${c.name}`, offset: P[a].d, range: [c.d0 - P[a].d, c.d1 - P[a].d], plan: true,
+    title: `爬坡 · ${c.name}`, a: `全線 ${P[a].d.toFixed(0)} km`, b: `全線 ${P[b].d.toFixed(0)} km`, offset: P[a].d, range: [c.d0 - P[a].d, c.d1 - P[a].d], plan: true,
     stats: `爬升 <b>${fmtInt(c.gain)}</b> m · 長 <b>${c.km.toFixed(1)}</b> km · 平均 <b>${c.grade.toFixed(1)}</b>% · 頂點 <b>${fmtInt(c.top)}</b> m`,
   });
 }
@@ -541,12 +541,12 @@ function selectTrail(t) {
   if (!t) return;
   setTravelSel({ mode: 'hike', kind: 'trail', id: t.id });
   const tr = t.track;
-  const mismatch = tr && t.len && Math.abs(tr.main.km - t.len) / t.len > 0.3 ? `軌跡主線 ${tr.main.km.toFixed(1)} km，與公告長度不同，軌跡檔可能只含部分路段，或公告長度另計支線與往返。` : '';
+  const mismatch = tr && t.len && Math.abs(tr.main.km - t.len) / t.len > 0.3 ? `軌跡主線 ${kmText(tr.main.km)} km，與公告長度不同，軌跡檔可能只含部分路段，或公告長度另計支線與往返。` : '';
   const parts = tr && tr.parts > 1 ? `（另有 ${tr.parts - 1} 段支線或分段，軌跡合計 ${tr.km.toFixed(1)} km）` : '';
   showTravelCard({
     tag: '健行步道', color: DIF_COLORS[t.dif] || '#ccc', index: `難度 ${t.dif} 級（0–6）`, title: t.name, badge: [t.sys, t.sub].filter(Boolean).join('・') || t.pos,
     f1: ['長度', t.lenText || '—'], f2: ['海拔', t.alt ? `約 ${fmtInt(+t.alt)} m` : '—'],
-    metric: tr ? `主線 ${tr.main.km.toFixed(1)} km（自登山口）· 爬升 ${fmtInt(tr.main.up)} m · 下降 ${fmtInt(tr.main.down)} m · 高度 ${fmtInt(tr.main.min)}–${fmtInt(tr.main.max)} m${parts}` : '這條步道沒有公開軌跡，地圖上標示入口位置。',
+    metric: tr ? `主線 ${kmText(tr.main.km)} km（自登山口）· 爬升 ${fmtInt(tr.main.up)} m · 下降 ${fmtInt(tr.main.down)} m · 高度 ${fmtInt(tr.main.min)}–${fmtInt(tr.main.max)} m${parts}` : '這條步道沒有公開軌跡，地圖上標示入口位置。',
     desc: [t.tour && `路程：${t.tour}`, t.season && `最佳季節：${t.season}`, t.pave && `路面：${t.pave}`, t.special && `特色：${t.special}`, `位置：${t.pos}`, `管理：${t.admin}`].filter(Boolean).join('。') + '。' + mismatch,
     ctxHtml: renderPathGradeHtml && tr ? renderPathGradeHtml(trailPath(t), tr.main.up, tr.main.max) : '',
   });
@@ -570,6 +570,9 @@ function trailPath(t) {
   return P;
 }
 
+// 不到 100 m 的步道，里程多標一位小數，才不會寫成 0.0 km
+const kmText = (km) => km.toFixed(km < 0.1 ? 2 : 1);
+
 function trailProfile(t) {
   const P = t && trailPath(t);
   if (!P) { toast('這條步道沒有公開軌跡'); return; }
@@ -579,7 +582,7 @@ function trailProfile(t) {
   const st = t.track.main;
   showPathProfile(P, {
     title: t.name, floor: true, a: '登山口', b: '終點',
-    stats: `主線 <b>${st.km.toFixed(1)}</b> km · 爬升 <b>${fmtInt(st.up)}</b> m · 下降 <b>${fmtInt(st.down)}</b> m · 高度 <b>${fmtInt(st.min)}–${fmtInt(st.max)}</b> m`,
+    stats: `主線 <b>${kmText(st.km)}</b> km · 爬升 <b>${fmtInt(st.up)}</b> m · 下降 <b>${fmtInt(st.down)}</b> m · 高度 <b>${fmtInt(st.min)}–${fmtInt(st.max)}</b> m`,
     onPick: (d) => { if (ride.on && ride.mode === 'hike') rideSeek(d); },
     ride: 'hike',
   });

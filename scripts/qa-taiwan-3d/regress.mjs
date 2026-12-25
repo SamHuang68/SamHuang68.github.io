@@ -720,4 +720,41 @@ export default async function run(browser, opts) {
       ok(`26 ${w}×${h} 剖面圖的文字不相疊、不被圓點蓋住，地名與仰角數字都在`, bad.length === 0 && errors.length === 0, JSON.stringify({ bad, seen, errors: errors.slice(0, 2) }));
       await ctx.close();
     }
+
+    // 27. 游標說明與很短的步道（2.43.7）：手機上說明曾經跑出面板左邊（環景與爬坡的圖全部、分天的圖幾乎全部），橫著拖會被瀏覽器當成捲動而中斷，
+    //     手指放開就消失；很短的步道刻度重複，高低差 0 m 的步道整張圖空白
+    {
+      const { ctx, page, errors } = await open(browser, '#spot=taroko_gorge', { viewport: { width: 375, height: 812 }, mobile: true });
+      await page.waitForSelector('#card:not([hidden])');
+      const show = async (want, act, arg) => {
+        await page.evaluate(() => { document.getElementById('profileStats').textContent = ''; });
+        await page.evaluate(act, arg);
+        await waitFor(page, (want) => { const b = document.getElementById('profileChart'), v = b.querySelector(':scope > svg')?.viewBox.baseVal; return document.getElementById('profileStats').textContent.includes(want) && v?.width === b.clientWidth - 24 && v.height === b.clientHeight - 12; }, want, 60000);
+        return page.evaluate(() => {
+          const svg = document.querySelector('#profileChart > svg'), W = svg.viewBox.baseVal.width, q = window.__tw3d.profile, n = (q.skyline ? q.skyline.rays : q.samples).length, bad = [], g = svg.querySelector('#pgHover');
+          for (let k = 0; k <= 24; k++) {
+            q.showIdx(Math.round(((n - 1) * k) / 24), false);
+            const t = g.querySelector('.tip').getBBox(), r = g.querySelector('.tip-bg'), a = +r.getAttribute('x'), w = +r.getAttribute('width');
+            if (a < -9 || a + w > W + 9 || t.x < a || t.x + t.width > a + w) bad.push(`${g.querySelector('.tip').textContent} ${Math.round(a)}～${Math.round(a + w)}／${W}`);
+          }
+          q.hideCursor();
+          // 手指：點了就有說明，放開還在；滑鼠移開才收起
+          const hit = svg.querySelector('#pgHit'), c = hit.getBoundingClientRect(), fire = (type, pointerType) => hit.dispatchEvent(new PointerEvent(type, { pointerType, bubbles: type !== 'pointerleave', clientX: c.left + c.width / 2, clientY: c.top + c.height / 2 })), on = () => g.getAttribute('visibility') === 'visible';
+          fire('pointerdown', 'touch'); const tap = on(); fire('pointerleave', 'touch'); const kept = on(); fire('pointerleave', 'mouse');
+          const axis = (a) => [...svg.querySelectorAll(`text.axis[text-anchor="${a}"]`)].map((t) => t.textContent.trim());
+          return { bad, touch: tap && kept && !on() && getComputedStyle(svg).touchAction === 'pan-y', x: axis('middle'), y: axis('end'), nan: /NaN|Infinity/.test(svg.innerHTML) };
+        });
+      };
+      const sky = await show('直照', () => document.getElementById('cardSkyline').click());
+      await page.evaluate(() => document.getElementById('tab-travel').click());
+      await waitFor(page, () => window.__tw3d.travel?.plan && document.querySelector('#bikeClimbs button'), null, 60000);
+      const climb = await show('平均', () => { document.querySelector('#bikeClimbs button').click(); document.getElementById('cardProfile').click(); });
+      ok('27 手機上游標說明不超出面板；手指點與橫拖可用，放開後留著', [sky, climb].every((r) => !r.bad.length && r.touch), JSON.stringify([sky, climb].map((r) => [r.bad.slice(0, 2), r.touch])));
+      await page.evaluate(() => document.querySelector('[data-mode="hike"]').click());
+      await waitFor(page, () => document.querySelector('#hikeList button[data-id]'), null, 60000);
+      const small = [];
+      for (const name of ['奮起湖肖楠母樹林步道', '崁頂步道']) small.push([name, await show('主線', (name) => { document.querySelector(`#hikeList button[data-id="${window.__tw3d.travel.data.hike.trails.find((t) => t.name === name).id}"]`).click(); document.getElementById('cardProfile').click(); }, name)]);
+      ok('27 不到 100 m 的步道：刻度不重複，沒有高低差也畫得出來', small.every(([, r]) => !r.nan && r.x.length > 1 && r.y.length > 1 && new Set(r.x).size === r.x.length && new Set(r.y).size === r.y.length) && errors.length === 0, JSON.stringify({ small: small.map(([n, r]) => [n, r.x, r.y, r.nan]), errors: errors.slice(0, 2) }));
+      await ctx.close();
+    }
 }
