@@ -5,9 +5,9 @@
 // 地震目錄（USGS ComCat 快照＋即時補抓）與 PB2002 板塊邊界放在 quakes.json，開啟圖層時才載入。
 // 旅遊專項（自行車環島、步道、百岳、GPX、飛覽）的程式在 travel.js，資料在三份 JSON，都在第一次用到時才載入。
 import * as maplibregl from 'https://cdn.jsdelivr.net/npm/maplibre-gl@6.14.0/dist/maplibre-gl.mjs';
-import { SPOTS, TOURS } from './data.js?v=2.43.5';
-import { MARKS, ROWS, barred, climbed, gates, setStart, slowRoads, start, startName, startOptions, startPlace } from './車程.js?v=2.43.5';
-import { packLink, planIcs, planText, readLink, readPlan, shareNote, stopNote, wishText } from './行程分享.js?v=2.43.5';
+import { SPOTS, TOURS } from './data.js?v=2.43.6';
+import { MARKS, ROWS, barred, climbed, gates, setStart, slowRoads, start, startName, startOptions, startPlace } from './車程.js?v=2.43.6';
+import { packLink, planIcs, planText, readLink, readPlan, shareNote, stopNote, wishText } from './行程分享.js?v=2.43.6';
 
 // ---------------------------------------------------------------- 常數
 const TERRARIUM = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png';
@@ -198,7 +198,7 @@ const demFixes = new Map(); // 除錯用：修正過的圖磚與像素數
 // 往上竄的壞值只出現在 zoom 8–12 的縮小圖磚：基隆港、清水斷崖外海、宜蘭與雲林沿海等處冒出數百到 2,587 m 的假尖峰，zoom 13 起沒有。
 // dem-fix.json 是逐格對照 zoom 13 真值的更正表（tools/scan-dem.mjs）：高過該處真實最高點 40 m 以上的格子改成真實高程。
 // 讀不到時照原樣顯示，不擋住地形
-const demFixTable = fetch('./dem-fix.json?v=2.43.5', { signal: AbortSignal.timeout(8000) }).then((r) => { if (!r.ok) throw Error(`dem-fix.json ${r.status}`); return r.json(); }).then((d) => d.tiles, (err) => { console.warn('[dem-fix]', err); return {}; });
+const demFixTable = fetch('./dem-fix.json?v=2.43.6', { signal: AbortSignal.timeout(8000) }).then((r) => { if (!r.ok) throw Error(`dem-fix.json ${r.status}`); return r.json(); }).then((d) => d.tiles, (err) => { console.warn('[dem-fix]', err); return {}; });
 
 async function fetchTerrarium(z, x, y, signal) {
   const bmp = await createImageBitmap(await fetchDemBlob(z, x, y, signal), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
@@ -2189,7 +2189,7 @@ async function ridgeAngle(lon, lat, hObs, az) {
 // 導覽點、百岳與登山預報點兩側的稜線已用細密取樣算到 260 km，東側存在 dawn.json、西側存在 dusk.json（tools/bake-dawn.mjs）。
 // 中央山脈在 100 km 外仍高出海平線 1° 以上，澎湖與西部沿海的日出會因此晚幾分鐘；檔案讀不到、沒有這個地點或方位在範圍外時，才即時取地形（到 70 km）
 const ridgeFiles = {};
-const ridgeFile = (side) => ridgeFiles[side] ||= fetch(`./${side}.json?v=2.43.5`, { signal: AbortSignal.timeout(12000) }).then((r) => { if (!r.ok) throw Error(`${side}.json ${r.status}`); return r.json(); })
+const ridgeFile = (side) => ridgeFiles[side] ||= fetch(`./${side}.json?v=2.43.6`, { signal: AbortSignal.timeout(12000) }).then((r) => { if (!r.ok) throw Error(`${side}.json ${r.status}`); return r.json(); })
   .catch((err) => { console.warn('[ridge]', err); ridgeFiles[side] = null; return null; });
 // ocean：這個方位看出去是海平線
 async function ridgeSite(lon, lat, side = 'dawn') {
@@ -2370,13 +2370,16 @@ function drawSkyline() {
   if (W < 50) return;
   // 八個方位擠不下一行時，東北、東南、西南、西北移到下一行
   const tight = (W - L - R) / 8 < (labelWidth('南 180°') + labelWidth('東南')) / 2 + 4, B = tight ? 18 + LABEL_ROW : 18;
-  box.style.setProperty('--label-h', `${B - 18}px`);
-  const H = box.clientHeight - 12;
-  if (H < 40) return;
   let maxA = 14, minA = -6;
   for (const r of rays) { if (r.maxAng > maxA) maxA = r.maxAng; }
   for (const p of visPeaks) { if (p.ang > maxA) maxA = p.ang; }
   const hi = Math.min(42, Math.ceil(maxA + 6)), lo = Math.max(-12, Math.floor(minA - 2));
+  // 仰角每 5 度一個數字：間隔不到 11 px 會疊在一起，圖就長高到排得下（2.43.6）
+  const grow = (px) => { box.style.setProperty('--label-h', `${B - 18 + px}px`); return box.clientHeight - 12; };
+  let H = grow(0);
+  const need = Math.ceil((11 * (hi - lo)) / 5) + T + B;
+  if (H < need) H = grow(need - H);
+  if (H < 40) return;
   const x = (az) => L + ((W - L - R) * clamp(az, 0, 360)) / 360;
   const y = (ang) => T + ((H - T - B) * (hi - clamp(ang, lo, hi))) / (hi - lo);
   const yRaw = (ang) => T + ((H - T - B) * (hi - ang)) / (hi - lo);
@@ -2390,10 +2393,9 @@ function drawSkyline() {
   const crest = rays.map((r) => `${x(r.az).toFixed(1)},${y(r.far).toFixed(1)}`).concat(`${x(360).toFixed(1)},${y(rays[0].far).toFixed(1)}`).join(' L');
 
   let grid = '';
-  const every = y(0) - y(5) < 11 ? 10 : 5; // 5 度間隔太擠時，格線照畫，數字改標 10 的倍數
   for (const a of [-5, 0, 5, 10, 15, 20, 25]) {
     if (a < lo || a > hi) continue;
-    grid += `<line class="${a === 0 ? 'sea' : 'grid'}" x1="${L}" x2="${W - R}" y1="${y(a)}" y2="${y(a)}"/>${a % every ? '' : `<text class="axis" x="${L - 5}" y="${y(a) + 3}" text-anchor="end">${a > 0 ? '+' + a : a}°</text>`}`;
+    grid += `<line class="${a === 0 ? 'sea' : 'grid'}" x1="${L}" x2="${W - R}" y1="${y(a)}" y2="${y(a)}"/><text class="axis" x="${L - 5}" y="${y(a) + 3}" text-anchor="end">${a > 0 ? '+' + a : a}°</text>`;
   }
   const dirs = [[0, '北 0°'], [45, '東北'], [90, '東 90°'], [135, '東南'], [180, '南 180°'], [225, '西南'], [270, '西 270°'], [315, '西北'], [360, '北']];
   for (const [az, lb] of dirs) {
@@ -3043,7 +3045,7 @@ const travelEarlyClicks = [];
 function useTravel() {
   if (!travelImport) {
     travelTries++;
-    travelImport = import(`./travel.js?v=2.43.5${travelTries > 1 ? `&retry=${travelTries}` : ''}`).then((m) => {
+    travelImport = import(`./travel.js?v=2.43.6${travelTries > 1 ? `&retry=${travelTries}` : ''}`).then((m) => {
       m.init({ maplibregl, map, $, travel, ride, profile, beacon, cardEl, esc, pathIndex, clamp, fmtInt, isMobile, withTimeout,
         mapReady, viewPadding, relayout, distanceKm, bearingTo, compassWord, nextSunrise, computeHorizonSunrise, alpinePhysics, renderAlpineAtmoHtml, renderPathGradeHtml, renderCardNow, clearSpot, closeCard, setPlayIcon, stopTour, stopOrbit,
         stopQuakes, closeProfile, profileForSpot, showPathProfile, setSheet, toast, announceCard, announce, GRADE_STOPS, DIF_COLORS, EMPTY });
@@ -3063,7 +3065,7 @@ let WX = null, wxImport = null, wxTries = 0;
 function useWeather() {
   if (!wxImport) {
     wxTries++;
-    wxImport = import(`./即時天氣.js?v=2.43.5${wxTries > 1 ? `&retry=${wxTries}` : ''}`).then(async (m) => {
+    wxImport = import(`./即時天氣.js?v=2.43.6${wxTries > 1 ? `&retry=${wxTries}` : ''}`).then(async (m) => {
       await mapReady;
       m.init({ maplibregl, map, $, esc, fmtInt, isMobile, distanceKm, compassWord, elevationAt, demTile, sunPosition, nextSunrise, nextSunset, dawnLight, duskLight, ridgeSite, SPOTS, FEATURED, relayout: settleLayout, viewPadding, selectSpot: (id) => { stopTour(); selectSpot(byId.get(id)); }, driveTimes,
         trip: { has: (id) => savedStops.includes(id), count: () => savedStops.length, open: openMine, toggle: toggleStop, ownStart, drawn: planDrawn } });
@@ -4021,7 +4023,7 @@ $('deviceStart').onclick=async()=>{
       if (!first || point.time-first.time>20000) {first=point;return;}
       if (point.time-first.time<4000) return;
       try {
-        const api=await import('./即時交通.js?v=2.43.5');
+        const api=await import('./即時交通.js?v=2.43.6');
         if (run!==deviceRun) return;
         const base={local:{reports:[]},speeds:new Map()};
         const measured=api.withDeviceSpeed(base,first,point);
@@ -4186,7 +4188,7 @@ function updateLiveMap() {
 }
 
 async function queryTraffic(ids,sort,force,token) {
-  const api=await import('./即時交通.js?v=2.43.5');
+  const api=await import('./即時交通.js?v=2.43.6');
   const round=ids.at(-1)===ids[0];
   let live=await api.traffic(force,ids.map(id=>tripPoint(placeOf(id))));
   if (token!==requestId) return;

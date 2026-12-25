@@ -690,12 +690,12 @@ export default async function run(browser, opts) {
     }
 
     // 26. 剖面圖上的文字（2.43.5）：地名曾經彼此相疊、被受阻點與日出圓點蓋住，山名也壓到座標數字。現在找不相疊的位置，
-    //     放不下就多排一行、圖跟著長高，地名一個都不能少
+    //     放不下就多排一行、圖跟著長高，地名一個都不能少。環景圖的仰角每 5 度一個數字也不能少（2.43.6；太魯閣的稜線高，刻度最擠）
     for (const [w, h] of [[320, 640], [1440, 900]]) {
       const { ctx, page, errors } = await open(browser, '#spot=yushan', { viewport: { width: w, height: h }, mobile: w < 500 });
       await page.waitForSelector('#card:not([hidden])');
       const bad = [], seen = [];
-      for (const [spot, names] of [['yushan', ['塔塔加鞍部', '玉山東峰・秀姑巒源', '玉山主峰']], ['sunmoonlake', ['水社大山西麓', '日月潭盆地 (748m)・水社大山 (2,059m)', '日月潭']]]) {
+      for (const [spot, names] of [['yushan', ['塔塔加鞍部', '玉山東峰・秀姑巒源', '玉山主峰']], ['sunmoonlake', ['水社大山西麓', '日月潭盆地 (748m)・水社大山 (2,059m)', '日月潭']], ['taroko_gorge', []]]) {
         await page.evaluate((id) => document.querySelector(`#spotList button[data-id="${id}"]`).click(), spot);
         for (const [id, want] of [['cardProfile', '累積爬升'], ['cardSkyline', '直照']]) {
           await page.evaluate((id) => { document.getElementById('profileStats').textContent = ''; document.getElementById(id).click(); }, id);
@@ -706,17 +706,18 @@ export default async function run(browser, opts) {
             const T = [...svg.querySelectorAll('text:not(.tip)')].map((t) => { const g = t.getBBox(), y = at(t, 'y'); return [t.textContent.trim(), [g.x, g.x + g.width, y - 9, y + 1]]; });
             const hit = (a, b) => a[0] < b[1] - .5 && b[0] < a[1] - .5 && a[2] < b[3] - .5 && b[2] < a[3] - .5;
             const dots = [...svg.querySelectorAll('circle')].filter((c) => !c.closest('#pgHover')).map((c) => [at(c, 'cx') - at(c, 'r'), at(c, 'cx') + at(c, 'r'), at(c, 'cy') - at(c, 'r'), at(c, 'cy') + at(c, 'r')]);
-            return { names: T.map(([n]) => n).filter((n) => !/^[−-]?[\d,]+( km)?$|°$/.test(n)), h: Math.round(svg.getBoundingClientRect().height),
+            return { deg: T.map(([n]) => n).filter((n) => /^[+-]?\d+°$/.test(n)).join(' '), names: T.map(([n]) => n).filter((n) => !/^[−-]?[\d,]+( km)?$|°$/.test(n)), h: Math.round(svg.getBoundingClientRect().height),
               bad: T.flatMap(([n, q], i) => [...T.slice(i + 1).filter(([, z]) => hit(q, z)).map(([m]) => `${n}×${m}`), ...(dots.some((d) => hit(q, d)) ? [`●${n}`] : []), ...(q[0] < -12 || q[1] > W + 12 || q[2] < -1 ? [`→${n}`] : [])]) };
           });
           bad.push(...r.bad);
           if (id === 'cardProfile') bad.push(...names.filter((n) => !r.names.some((q) => q.includes(n))).map((n) => `少 ${n}`));
           else if (r.names.filter((n) => !/^.?[北東南西]|☀/u.test(n) || /[峰山]$/.test(n)).length < 1 || r.names.filter((n) => n.includes('☀')).length < 2) bad.push(`少山名或時刻 ${r.names}`);
+          if (id === 'cardSkyline' && r.deg.replace(/ \+25°$/, '') !== '-5° 0° +5° +10° +15° +20°') bad.push(`${spot} 仰角 ${r.deg}`);
           if (r.h < (w === 320 ? 99 : 121)) bad.push(`圖變矮 ${r.h}`);
           seen.push(`${spot} ${id} ${r.names.join('、')}`);
         }
       }
-      ok(`26 ${w}×${h} 剖面圖的文字不相疊、不被圓點蓋住，地名都在`, bad.length === 0 && errors.length === 0, JSON.stringify({ bad, seen, errors: errors.slice(0, 2) }));
+      ok(`26 ${w}×${h} 剖面圖的文字不相疊、不被圓點蓋住，地名與仰角數字都在`, bad.length === 0 && errors.length === 0, JSON.stringify({ bad, seen, errors: errors.slice(0, 2) }));
       await ctx.close();
     }
 }
