@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 240" width="720" height="240" role="img" aria-label="IC Design Knowledge Hub silicon floorplan and flow diagram">
+  <defs>
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#F6F9FC"/>
+      <stop offset="100%" stop-color="#E8F1F8"/>
+    </linearGradient>
+    <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <path d="M 24 0 L 0 0 0 24" fill="none" stroke="#D3E0EC" stroke-width="0.8"/>
+    </pattern>
+  </defs>
+  <rect width="720" height="240" fill="url(#bgGrad)"/>
+  <rect width="720" height="240" fill="url(#grid)"/>
+
+  <!-- Left SoC Die Floorplan -->
+  <g transform="translate(42, 34)">
+    <rect x="0" y="0" width="232" height="172" rx="12" fill="#FFFFFF" stroke="#0F4C81" stroke-width="2"/>
+    <rect x="14" y="14" width="96" height="68" rx="6" fill="#E8F1F8" stroke="#0F4C81" stroke-width="1.4"/>
+    <text x="24" y="38" font-family="Consolas, monospace" font-size="11" font-weight="700" fill="#0F4C81">CPU / NPU</text>
+    <text x="24" y="56" font-family="Consolas, monospace" font-size="10" fill="#475569">RTL · Pipeline</text>
+
+    <rect x="122" y="14" width="96" height="68" rx="6" fill="#E6F4EC" stroke="#165B3E" stroke-width="1.4"/>
+    <text x="132" y="38" font-family="Consolas, monospace" font-size="11" font-weight="700" fill="#165B3E">SRAM / eNVM</text>
+    <text x="132" y="56" font-family="Consolas, monospace" font-size="10" fill="#475569">Macro · PDK</text>
+
+    <rect x="14" y="94" width="124" height="64" rx="6" fill="#FDF1E8" stroke="#9A4A1C" stroke-width="1.4"/>
+    <text x="24" y="118" font-family="Consolas, monospace" font-size="11" font-weight="700" fill="#9A4A1C">AMS · PLL / ADC</text>
+    <text x="24" y="136" font-family="Consolas, monospace" font-size="10" fill="#475569">Mixed-Signal · SerDes</text>
+
+    <rect x="150" y="94" width="68" height="64" rx="6" fill="#EEF2F6" stroke="#475569" stroke-width="1.4"/>
+    <text x="160" y="118" font-family="Consolas, monospace" font-size="11" font-weight="700" fill="#1E293B">UCIe</text>
+    <text x="160" y="136" font-family="Consolas, monospace" font-size="9.5" fill="#475569">Chiplet</text>
+
+    <!-- Die Pins -->
+    <g stroke="#0F4C81" stroke-width="2" stroke-linecap="round">
+      <line x1="40" y1="-10" x2="40" y2="0"/><line x1="88" y1="-10" x2="88" y2="0"/><line x1="136" y1="-10" x2="136" y2="0"/><line x1="184" y1="-10" x2="184" y2="0"/>
+      <line x1="40" y1="172" x2="40" y2="182"/><line x1="88" y1="172" x2="88" y2="182"/><line x1="136" y1="172" x2="136" y2="182"/><line x1="184" y1="172" x2="184" y2="182"/>
+    </g>
+  </g>
+
+  <!-- Right 6-Pillar Flow Schematic -->
+  <g transform="translate(310, 38)">
+    <text x="0" y="12" font-family="Consolas, monospace" font-size="11.5" font-weight="700" fill="#0F4C81" letter-spacing="0.06em">SPEC-TO-SILICON · 6 PILLARS · 24 CHAPTERS</text>
+
+    <g transform="translate(0, 26)">
+      <rect x="0" y="0" width="114" height="56" rx="8" fill="#FFFFFF" stroke="#0F4C81" stroke-width="1.4"/>
+      <text x="12" y="22" font-family="Consolas, monospace" font-size="10.5" font-weight="700" fill="#0F4C81">P1 · ARCH</text>
+      <text x="12" y="40" font-family="Segoe UI, sans-serif" font-size="11" fill="#334155">Spec · SoC · PPA</text>
+
+      <line x1="114" y1="28" x2="132" y2="28" stroke="#64748B" stroke-width="1.5"/>
+      <rect x="132" y="0" width="114" height="56" rx="8" fill="#FFFFFF" stroke="#0F4C81" stroke-width="1.4"/>
+      <text x="144" y="22" font-family="Consolas, monospace" font-size="10.5" font-weight="700" fill="#0F4C81">P2 · RTL</text>
+      <text x="144" y="40" font-family="Segoe UI, sans-serif" font-size="11" fill="#334155">SV · CDC · UPF</text>
+
+      <line x1="246" y1="28" x2="264" y2="28" stroke="#64748B" stroke-width="1.5"/>
+      <rect x="264" y="0" width="114" height="56" rx="8" fill="#FFFFFF" stroke="#0F4C81" stroke-width="1.4"/>
+      <text x="276" y="22" font-family="Consolas, monospace" font-size="10.5" font-weight="700" fill="#0F4C81">P3 · VERIF</text>
+      <text x="276" y="40" font-family="Segoe UI, sans-serif" font-size="11" fill="#334155">UVM · DFT · ATPG</text>
+    </g>
+
+    <g transform="translate(0, 102)">
+      <rect x="0" y="0" width="114" height="56" rx="8" fill="#FFFFFF" stroke="#165B3E" stroke-width="1.4"/>
+      <text x="12" y="22" font-family="Consolas, monospace" font-size="10.5" font-weight="700" fill="#165B3E">P4 · P&amp;R</text>
+      <text x="12" y="40" font-family="Segoe UI, sans-serif" font-size="11" fill="#334155">STA · CTS · GDSII</text>
+
+      <line x1="114" y1="28" x2="132" y2="28" stroke="#64748B" stroke-width="1.5"/>
+      <rect x="132" y="0" width="114" height="56" rx="8" fill="#FDF1E8" stroke="#9A4A1C" stroke-width="1.4"/>
+      <text x="144" y="22" font-family="Consolas, monospace" font-size="10.5" font-weight="700" fill="#9A4A1C">P5 · AMS</text>
+      <text x="144" y="40" font-family="Segoe UI, sans-serif" font-size="11" fill="#334155">Analog · Memory</text>
+
+      <line x1="246" y1="28" x2="264" y2="28" stroke="#64748B" stroke-width="1.5"/>
+      <rect x="264" y="0" width="114" height="56" rx="8" fill="#FFFFFF" stroke="#165B3E" stroke-width="1.4"/>
+      <text x="276" y="22" font-family="Consolas, monospace" font-size="10.5" font-weight="700" fill="#165B3E">P6 · SILICON</text>
+      <text x="276" y="40" font-family="Segoe UI, sans-serif" font-size="11" fill="#334155">CoWoS · ATE</text>
+    </g>
+  </g>
+</svg>

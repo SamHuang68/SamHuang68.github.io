@@ -58,6 +58,16 @@
       badge: 'LIVE WEB',
     },
     {
+      id: 'node-ic-design',
+      titleZh: 'IC Design Knowledge Hub',
+      titleEn: 'IC Design Knowledge Hub',
+      searchAliases: "Node-12 積體電路設計知識中心 SoC RTL SystemVerilog UVM Formal DFT Synthesis STA P&R CTS DRC LVS Analog PLL ADC SerDes SRAM Chiplet UCIe ATE Bring-Up",
+      descZh: "6 大支柱 24 章完整積體電路設計知識中心：涵蓋 SoC 架構、RTL、UVM/DFT、合成與 STA、P&R Signoff、類比記憶體與矽後驗證。",
+      descEn: "End-to-end IC design across 6 pillars and 24 chapters: SoC architecture, RTL, UVM/DFT, synthesis, STA, P&R signoff, analog, memory and silicon bring-up.",
+      action: () => (window.location.href = 'https://samhuang68.github.io/ic-design-knowledge-hub/'),
+      badge: 'LIVE WEB',
+    },
+    {
       id: 'node-taiwan-3d',
       titleZh: '3D 台灣數位孿生導覽',
       titleEn: 'Taiwan 3D Digital Twin',
