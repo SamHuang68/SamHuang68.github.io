@@ -2015,8 +2015,13 @@ button:focus-visible, summary:focus-visible, input:focus-visible, .nav-link:focu
   .cmd-item-badge { font-size: 9px; }
 }
 
-/* 3.4.0預覽：沿用原作色彩、背景、卡片與緊湊構圖，只處理分類。 */
-.professional-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+/* 3.6.0：專業區依領域分為「半導體與矽工程知識體系（3）」與「工程系統、學習與數位孿生（3）」，對齊 3 欄平衡網格。 */
+.professional-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.professional-subgroup + .professional-subgroup { margin-top: 24px; padding-top: 20px; border-top: 1px solid rgba(15, 23, 42, 0.08); }
+.professional-subhead { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.subhead-title { margin: 0; font-size: 15px; font-weight: 700; letter-spacing: 0.01em; color: var(--text-heading, #0f172a); }
+.subhead-count { font-family: var(--font-mono); font-size: 11.5px; font-weight: 600; color: var(--text-muted, #475569); }
+@media (max-width: 1024px) { .professional-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .project-group + .project-group { margin-top: 24px; }
 .project-group .matrix-heading { margin-bottom: 10px; }
 .project-group .matrix-title { font-size: 19px; }
@@ -2067,6 +2072,7 @@ button:focus-visible, summary:focus-visible, input:focus-visible, .nav-link:focu
 .art-04 img { object-position:50% 53%; }
 .art-09 img { object-position:62% 100%; }
 .art-02 img { object-position:50% 52%; }
+.art-12 img { object-position:50% 48%; }
 .art-10 { background:#000; }
 .art-10.is-unavailable { background:#e9eff3; }
 .art-10 .art-logo.is-unavailable { visibility:hidden; }
