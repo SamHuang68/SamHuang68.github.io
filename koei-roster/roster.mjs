@@ -1,5 +1,5 @@
 /**
- * 人物能力數值 Portal 控制器（個人主頁獨立子站版）
+ * 人物能力數值 Portal 控制器（內容優先滿版表格＋可隱藏功能列）
  * 支援繁體中文（zh）／日本語（ja）雙語即時切換、多關鍵字 AND 搜尋、全欄位排序與 CSV 匯出。
  */
 import {
@@ -8,10 +8,19 @@ import {
   translateColumn,
   translateGameTitle,
   translateSeries,
-} from './roster-i18n.mjs?v=1.6.5';
+} from './roster-i18n.mjs?v=1.7.0';
 
 const PORTRAIT_REPO_URL = 'https://github.com/SamHuang68/koei-portrait-archive';
 const LANG_STORAGE_KEY = 'kaodata:roster-lang';
+const BAR_HIDDEN_KEY = 'kaodata:roster-bar-hidden';
+
+function loadBool(key) {
+  try {
+    return localStorage.getItem(key) === '1';
+  } catch {
+    return false;
+  }
+}
 
 function loadInitialLang() {
   try {
@@ -23,6 +32,8 @@ function loadInitialLang() {
 
 const state = {
   lang: loadInitialLang(),
+  barHidden: loadBool(BAR_HIDDEN_KEY),
+  drawerOpen: false,
   catalog: [],
   seriesFilter: 'all',
   activeSlug: '',
@@ -63,75 +74,16 @@ function updateUrlSlug(slug) {
   history.replaceState(null, '', url.pathname + url.search);
 }
 
-function syncChromeLanguage() {
+function currentThemeLabel() {
   const s = t();
-  document.documentElement.lang = state.lang === 'ja' ? 'ja' : 'zh-Hant';
-  document.title = s.pageTitle;
-  const setText = (id, value) => {
-    const el = document.getElementById(id);
-    if (el) el.textContent = value;
-  };
-  setText('nav-brand', s.navBrand);
-  setText('nav-home', s.navHome);
-  setText('nav-roster', s.navRoster);
-  setText('nav-portrait', s.heroPortraitPortal);
-  setText('lang-toggle', s.langBtn);
-  setText('footer-title', s.footerTitle);
-  setText('footer-source', s.footerSource);
-  setText('footer-notice', s.footerNotice);
-  syncThemeLabel();
-}
-
-function syncThemeLabel() {
-  const btn = document.getElementById('theme-toggle');
-  if (!btn) return;
-  const s = t();
-  const cur = document.documentElement.dataset.theme;
-  btn.textContent = cur === 'dark' ? s.themeLight : s.themeDark;
-}
-
-function initHeaderControls(root) {
-  const themeBtn = document.getElementById('theme-toggle');
-  if (themeBtn) {
-    themeBtn.addEventListener('click', () => {
-      const cur = document.documentElement.dataset.theme;
-      const next = cur === 'dark' ? 'light' : 'dark';
-      document.documentElement.dataset.theme = next;
-      try { localStorage.setItem('kaodata:theme', next); } catch { /* ignore */ }
-      syncThemeLabel();
-    });
-  }
-
-  const langBtn = document.getElementById('lang-toggle');
-  if (langBtn) {
-    langBtn.addEventListener('click', () => {
-      state.lang = state.lang === 'zh' ? 'ja' : 'zh';
-      try { localStorage.setItem(LANG_STORAGE_KEY, state.lang); } catch { /* ignore */ }
-      syncChromeLanguage();
-      if (state.catalog.length > 0) {
-        renderShell(root);
-        if (state.activeData) {
-          renderBoardShell(state.activeData);
-          const input = document.getElementById('rs-search-input');
-          if (input) input.value = state.searchQuery;
-          const pageSel = document.getElementById('rs-page-size');
-          if (pageSel) pageSel.value = state.pageSize === 0 ? 'all' : String(state.pageSize);
-          syncSortControls();
-          renderTableAndPagination();
-        }
-      }
-    });
-  }
-
-  syncChromeLanguage();
+  return document.documentElement.dataset.theme === 'dark' ? s.themeLight : s.themeDark;
 }
 
 export async function initializeRosterPortal() {
   const root = document.getElementById('roster-app');
   if (!root) return;
 
-  initHeaderControls(root);
-  root.innerHTML = `<div class="rs-archive"><div class="rs-status">${escapeHtml(t().loadingCatalog)}</div></div>`;
+  root.innerHTML = `<div class="rs-shell"><div class="rs-status">${escapeHtml(t().loadingCatalog)}</div></div>`;
 
   try {
     const res = await fetch('./data/roster/index.json');
@@ -150,99 +102,201 @@ export async function initializeRosterPortal() {
     await loadAndRenderGame(state.activeSlug);
   } catch (err) {
     console.error('載入人物能力總表失敗:', err);
-    root.innerHTML = `<div class="rs-archive"><div class="rs-status">無法載入能力總表目錄：${escapeHtml(err.message)}</div></div>`;
+    root.innerHTML = `<div class="rs-shell"><div class="rs-status">無法載入能力總表目錄：${escapeHtml(err.message)}</div></div>`;
   }
+}
+
+function buildQuickSelectOptions() {
+  const grouped = new Map();
+  for (const item of state.catalog) {
+    if (!grouped.has(item.series)) grouped.set(item.series, []);
+    grouped.get(item.series).push(item);
+  }
+  return [...grouped.entries()]
+    .map(([series, items]) => {
+      const groupLabel = translateSeries(series, state.lang);
+      const opts = items
+        .map((item) => {
+          const title = translateGameTitle(item, state.lang);
+          const selected = item.slug === state.activeSlug ? 'selected' : '';
+          return `<option value="${escapeHtml(item.slug)}" ${selected}>${escapeHtml(title)} (${item.count})</option>`;
+        })
+        .join('');
+      return `<optgroup label="${escapeHtml(groupLabel)}">${opts}</optgroup>`;
+    })
+    .join('');
 }
 
 function renderShell(root) {
   const s = t();
-  const totalGames = state.catalog.length;
-  const totalRows = state.catalog.reduce((sum, item) => sum + (item.count || 0), 0);
-  const seriesList = ['all', ...new Set(state.catalog.map((item) => item.series))];
-
-  const seriesTabsHtml = seriesList
-    .map((series) => {
-      const label = series === 'all' ? s.seriesAll : translateSeries(series, state.lang);
-      const count = series === 'all'
-        ? totalGames
-        : state.catalog.filter((item) => item.series === series).length;
-      const activeClass = state.seriesFilter === series ? 'active' : '';
-      return `<button type="button" class="rs-btn ${activeClass}" data-series="${escapeHtml(series)}">${escapeHtml(label)} (${count})</button>`;
-    })
-    .join('');
+  document.documentElement.lang = state.lang === 'ja' ? 'ja' : 'zh-Hant';
+  document.title = s.pageTitle;
 
   root.innerHTML = `
-    <div class="rs-archive">
-      <section class="rs-hero" aria-labelledby="rs-title">
-        <div>
-          <p class="rs-hero-eyebrow">${escapeHtml(s.eyebrow)}</p>
-          <h1 id="rs-title">${escapeHtml(s.heroTitle)}</h1>
-          <p>${s.heroDesc(totalGames)}</p>
-          <div class="rs-hero-actions">
-            <a href="../" class="rs-btn">${escapeHtml(s.heroBackHome)}</a>
-            <a href="${PORTRAIT_REPO_URL}" target="_blank" rel="noopener noreferrer" class="rs-btn">${escapeHtml(s.heroPortraitPortal)}</a>
-          </div>
-        </div>
-        <div class="rs-hero-stats">
-          <div class="rs-stat-card">
-            <span class="num">${totalGames}</span>
-            <span class="lbl">${escapeHtml(s.statGames)}</span>
-          </div>
-          <div class="rs-stat-card">
-            <span class="num">${totalRows.toLocaleString()}</span>
-            <span class="lbl">${escapeHtml(s.statRows)}</span>
-          </div>
-        </div>
-      </section>
+    <div class="rs-shell">
+      <button type="button" id="rs-show-bar" class="rs-floating-show" ${state.barHidden ? '' : 'hidden'}>${escapeHtml(s.showBar)}</button>
 
-      <section class="rs-selector-box" aria-label="系列與作品切換">
-        <div class="rs-series-tabs" id="rs-series-tabs">${seriesTabsHtml}</div>
+      <header class="rs-topbar" id="rs-topbar" ${state.barHidden ? 'hidden' : ''}>
+        <select id="rs-quick-game" class="rs-brand-select" aria-label="選擇作品">
+          ${buildQuickSelectOptions()}
+        </select>
+
+        <div class="rs-search-wrap">
+          <span class="rs-search-icon" aria-hidden="true">🔍</span>
+          <input type="search" id="rs-search-input" class="rs-search-input" value="${escapeHtml(state.searchQuery)}" placeholder="${escapeHtml(s.searchPlaceholder)}" aria-label="${escapeHtml(s.searchPlaceholder)}">
+        </div>
+
+        <div class="rs-top-actions">
+          <button type="button" id="rs-toggle-drawer" class="rs-btn ${state.drawerOpen ? 'active' : ''}" aria-expanded="${state.drawerOpen ? 'true' : 'false'}">${escapeHtml(s.toolsBtn)}</button>
+          <button type="button" id="lang-toggle" class="rs-btn">${escapeHtml(s.langBtn)}</button>
+          <button type="button" id="theme-toggle" class="rs-btn">${escapeHtml(currentThemeLabel())}</button>
+          <button type="button" id="rs-hide-bar" class="rs-btn" title="${escapeHtml(s.hideBar)}">${escapeHtml(s.hideBar)}</button>
+        </div>
+      </header>
+
+      <section class="rs-drawer" id="rs-drawer" ${!state.barHidden && state.drawerOpen ? '' : 'hidden'}>
+        <div class="rs-drawer-row">
+          <select id="rs-sort-col" class="rs-select" aria-label="排序欄位"></select>
+          <button type="button" id="rs-sort-dir" class="rs-btn">${escapeHtml(state.sortDir === 'desc' ? s.sortDesc : s.sortAsc)}</button>
+          <select id="rs-page-size" class="rs-select" aria-label="每頁顯示筆數">
+            <option value="25">${escapeHtml(s.pageSizeUnit(25))}</option>
+            <option value="50" selected>${escapeHtml(s.pageSizeUnit(50))}</option>
+            <option value="100">${escapeHtml(s.pageSizeUnit(100))}</option>
+            <option value="all">${escapeHtml(s.pageSizeAll)}</option>
+          </select>
+          <button type="button" id="rs-export-csv" class="rs-btn">${escapeHtml(s.exportCsv)}</button>
+          <a id="rs-source-link" href="#" target="_blank" rel="noopener noreferrer" class="rs-btn">${escapeHtml(s.sourceLink)}</a>
+          <a href="../" class="rs-btn">${escapeHtml(s.navHome)}</a>
+          <a href="${PORTRAIT_REPO_URL}" target="_blank" rel="noopener noreferrer" class="rs-btn">${escapeHtml(s.heroPortraitPortal)}</a>
+          <button type="button" id="rs-close-drawer" class="rs-btn" style="margin-left:auto;">${escapeHtml(s.closeDrawer)}</button>
+        </div>
+        <div class="rs-series-tabs" id="rs-series-tabs"></div>
         <div class="rs-game-pills" id="rs-game-pills"></div>
       </section>
 
-      <section id="rs-board">
-        <div class="rs-status">${escapeHtml(s.selectGame)}</div>
-      </section>
+      <div class="rs-table-wrap" id="rs-table-wrap">
+        <table class="rs-table" id="rs-table">
+          <thead id="rs-thead"></thead>
+          <tbody id="rs-tbody"></tbody>
+        </table>
+      </div>
+
+      <footer class="rs-footerbar" id="rs-footerbar">
+        <span class="rs-footer-meta" id="rs-footer-meta">${escapeHtml(s.loadingGame)}</span>
+        <div class="rs-page-btns" id="rs-page-btns"></div>
+      </footer>
     </div>
   `;
 
-  renderGamePills();
+  renderDrawerCatalog();
 }
 
-function renderGamePills() {
-  const container = document.getElementById('rs-game-pills');
-  if (!container) return;
+function renderDrawerCatalog() {
+  const s = t();
+  const seriesTabs = document.getElementById('rs-series-tabs');
+  const pills = document.getElementById('rs-game-pills');
+  if (!seriesTabs || !pills) return;
+
+  const seriesList = ['all', ...new Set(state.catalog.map((item) => item.series))];
+  seriesTabs.innerHTML = seriesList
+    .map((series) => {
+      const label = series === 'all' ? s.seriesAll : translateSeries(series, state.lang);
+      const count = series === 'all'
+        ? state.catalog.length
+        : state.catalog.filter((item) => item.series === series).length;
+      const active = state.seriesFilter === series ? 'active' : '';
+      return `<button type="button" class="rs-btn ${active}" data-series="${escapeHtml(series)}">${escapeHtml(label)} (${count})</button>`;
+    })
+    .join('');
+
   const visible = state.seriesFilter === 'all'
     ? state.catalog
     : state.catalog.filter((item) => item.series === state.seriesFilter);
 
-  container.innerHTML = visible
+  pills.innerHTML = visible
     .map((item) => {
       const active = item.slug === state.activeSlug ? 'active' : '';
       const title = translateGameTitle(item, state.lang);
-      return `
-        <button type="button" class="rs-game-pill ${active}" data-slug="${escapeHtml(item.slug)}">
-          <span>${escapeHtml(title)}</span>
-          <span class="cnt">(${item.count})</span>
-        </button>
-      `;
+      return `<button type="button" class="rs-game-pill ${active}" data-slug="${escapeHtml(item.slug)}"><span>${escapeHtml(title)}</span><span class="cnt">(${item.count})</span></button>`;
     })
     .join('');
 }
 
+function syncBarVisibility() {
+  const topbar = document.getElementById('rs-topbar');
+  const showBtn = document.getElementById('rs-show-bar');
+  const drawer = document.getElementById('rs-drawer');
+  const toggleBtn = document.getElementById('rs-toggle-drawer');
+  if (topbar) topbar.hidden = state.barHidden;
+  if (showBtn) showBtn.hidden = !state.barHidden;
+  if (drawer) drawer.hidden = state.barHidden || !state.drawerOpen;
+  if (toggleBtn) {
+    toggleBtn.classList.toggle('active', state.drawerOpen);
+    toggleBtn.setAttribute('aria-expanded', state.drawerOpen ? 'true' : 'false');
+  }
+}
+
 function bindEvents(root) {
   root.addEventListener('click', (e) => {
+    if (e.target.closest('#rs-hide-bar')) {
+      state.barHidden = true;
+      try { localStorage.setItem(BAR_HIDDEN_KEY, '1'); } catch { /* ignore */ }
+      syncBarVisibility();
+      return;
+    }
+
+    if (e.target.closest('#rs-show-bar')) {
+      state.barHidden = false;
+      try { localStorage.setItem(BAR_HIDDEN_KEY, '0'); } catch { /* ignore */ }
+      syncBarVisibility();
+      return;
+    }
+
+    if (e.target.closest('#rs-toggle-drawer')) {
+      state.drawerOpen = !state.drawerOpen;
+      syncBarVisibility();
+      return;
+    }
+
+    if (e.target.closest('#rs-close-drawer')) {
+      state.drawerOpen = false;
+      syncBarVisibility();
+      return;
+    }
+
+    if (e.target.closest('#theme-toggle')) {
+      const cur = document.documentElement.dataset.theme;
+      const next = cur === 'dark' ? 'light' : 'dark';
+      document.documentElement.dataset.theme = next;
+      try { localStorage.setItem('kaodata:theme', next); } catch { /* ignore */ }
+      const btn = document.getElementById('theme-toggle');
+      if (btn) btn.textContent = currentThemeLabel();
+      return;
+    }
+
+    if (e.target.closest('#lang-toggle')) {
+      state.lang = state.lang === 'zh' ? 'ja' : 'zh';
+      try { localStorage.setItem(LANG_STORAGE_KEY, state.lang); } catch { /* ignore */ }
+      renderShell(root);
+      if (state.activeData) {
+        syncDrawerControls(state.activeData);
+        renderTableAndPagination();
+      }
+      return;
+    }
+
     const seriesBtn = e.target.closest('[data-series]');
     if (seriesBtn) {
       state.seriesFilter = seriesBtn.dataset.series;
-      root.querySelectorAll('[data-series]').forEach((b) => b.classList.toggle('active', b === seriesBtn));
-      renderGamePills();
+      renderDrawerCatalog();
       return;
     }
 
     const gameBtn = e.target.closest('[data-slug]');
     if (gameBtn) {
       const slug = gameBtn.dataset.slug;
+      state.drawerOpen = false;
+      syncBarVisibility();
       if (slug && slug !== state.activeSlug) {
         loadAndRenderGame(slug);
       }
@@ -265,8 +319,7 @@ function bindEvents(root) {
       return;
     }
 
-    const dirBtn = e.target.closest('#rs-sort-dir');
-    if (dirBtn) {
+    if (e.target.closest('#rs-sort-dir')) {
       state.sortDir = state.sortDir === 'desc' ? 'asc' : 'desc';
       state.page = 1;
       syncSortControls();
@@ -274,21 +327,18 @@ function bindEvents(root) {
       return;
     }
 
-    const exportBtn = e.target.closest('#rs-export-csv');
-    if (exportBtn) {
+    if (e.target.closest('#rs-export-csv')) {
       exportFilteredCsv();
       return;
     }
 
-    const prevBtn = e.target.closest('#rs-prev-page');
-    if (prevBtn && state.page > 1) {
+    if (e.target.closest('#rs-prev-page') && state.page > 1) {
       state.page -= 1;
       renderTableAndPagination();
       return;
     }
 
-    const nextBtn = e.target.closest('#rs-next-page');
-    if (nextBtn) {
+    if (e.target.closest('#rs-next-page')) {
       state.page += 1;
       renderTableAndPagination();
     }
@@ -307,7 +357,12 @@ function bindEvents(root) {
   });
 
   root.addEventListener('change', (e) => {
-    if (e.target.id === 'rs-sort-col') {
+    if (e.target.id === 'rs-quick-game') {
+      const slug = e.target.value;
+      if (slug && slug !== state.activeSlug) {
+        loadAndRenderGame(slug);
+      }
+    } else if (e.target.id === 'rs-sort-col') {
       state.sortCol = e.target.value;
       state.page = 1;
       renderTableAndPagination();
@@ -333,14 +388,20 @@ async function loadAndRenderGame(slug, pushHistory = true) {
   state.sortCol = '';
   state.sortDir = 'desc';
   state.page = 1;
-  renderGamePills();
+
+  const quick = document.getElementById('rs-quick-game');
+  if (quick) quick.value = slug;
+  const search = document.getElementById('rs-search-input');
+  if (search) search.value = '';
+  renderDrawerCatalog();
+
   if (pushHistory) {
     updateUrlSlug(slug);
   }
 
-  const board = document.getElementById('rs-board');
-  if (board) {
-    board.innerHTML = `<div class="rs-status">${escapeHtml(t().loadingGame)}</div>`;
+  const tbody = document.getElementById('rs-tbody');
+  if (tbody) {
+    tbody.innerHTML = `<tr><td class="rs-status">${escapeHtml(t().loadingGame)}</td></tr>`;
   }
 
   try {
@@ -352,70 +413,39 @@ async function loadAndRenderGame(slug, pushHistory = true) {
       state.gameCache.set(slug, data);
     }
     state.activeData = data;
-    renderBoardShell(data);
+    syncDrawerControls(data);
     renderTableAndPagination();
+    const wrap = document.getElementById('rs-table-wrap');
+    if (wrap) wrap.scrollTop = 0;
   } catch (err) {
     console.error(`載入 ${slug} 失敗:`, err);
-    if (board) {
-      board.innerHTML = `<div class="rs-status">無法載入作品資料（${escapeHtml(slug)}）：${escapeHtml(err.message)}</div>`;
+    if (tbody) {
+      tbody.innerHTML = `<tr><td class="rs-status">無法載入作品資料（${escapeHtml(slug)}）：${escapeHtml(err.message)}</td></tr>`;
     }
   }
 }
 
-function renderBoardShell(data) {
-  const board = document.getElementById('rs-board');
-  if (!board) return;
+function syncDrawerControls(data) {
   const s = t();
+  const sortSelect = document.getElementById('rs-sort-col');
+  if (sortSelect) {
+    sortSelect.innerHTML = [
+      `<option value="">${escapeHtml(s.sortDefault)}</option>`,
+      ...data.columns.map((c) => {
+        const label = translateColumn(c, state.lang);
+        return `<option value="${escapeHtml(c)}">${escapeHtml(s.sortByCol(label))}</option>`;
+      }),
+    ].join('');
+    sortSelect.value = state.sortCol;
+  }
 
-  const sortOptions = [
-    `<option value="">${escapeHtml(s.sortDefault)}</option>`,
-    ...data.columns.map((c) => {
-      const label = translateColumn(c, state.lang);
-      return `<option value="${escapeHtml(c)}">${escapeHtml(s.sortByCol(label))}</option>`;
-    }),
-  ].join('');
+  const pageSel = document.getElementById('rs-page-size');
+  if (pageSel) pageSel.value = state.pageSize === 0 ? 'all' : String(state.pageSize);
 
-  const displayTitle = translateGameTitle(data, state.lang);
-  const displaySeries = translateSeries(data.series, state.lang);
+  const srcLink = document.getElementById('rs-source-link');
+  if (srcLink) srcLink.href = data.source_url;
 
-  board.innerHTML = `
-    <div class="rs-toolbar">
-      <div class="rs-game-header">
-        <div class="rs-game-title-group">
-          <h2>${escapeHtml(displayTitle)}</h2>
-          <span class="rs-game-meta">${escapeHtml(s.metaFmt(displaySeries, data.count, data.columns.length))}</span>
-        </div>
-        <div class="rs-game-links">
-          <a href="${escapeHtml(data.source_url)}" target="_blank" rel="noopener noreferrer" class="rs-btn">${escapeHtml(s.sourceLink)}</a>
-          <button type="button" id="rs-export-csv" class="rs-btn">${escapeHtml(s.exportCsv)}</button>
-        </div>
-      </div>
-
-      <div class="rs-filter-row">
-        <div class="rs-search-wrap">
-          <span class="rs-search-icon" aria-hidden="true">🔍</span>
-          <input type="search" id="rs-search-input" class="rs-search-input" placeholder="${escapeHtml(s.searchPlaceholder)}" aria-label="${escapeHtml(s.searchPlaceholder)}">
-        </div>
-        <select id="rs-sort-col" class="rs-select" aria-label="排序欄位">${sortOptions}</select>
-        <button type="button" id="rs-sort-dir" class="rs-btn" title="切換升降冪">${escapeHtml(s.sortDesc)}</button>
-        <select id="rs-page-size" class="rs-select" aria-label="每頁顯示筆數">
-          <option value="25">${escapeHtml(s.pageSizeUnit(25))}</option>
-          <option value="50" selected>${escapeHtml(s.pageSizeUnit(50))}</option>
-          <option value="100">${escapeHtml(s.pageSizeUnit(100))}</option>
-          <option value="all">${escapeHtml(s.pageSizeAll)}</option>
-        </select>
-      </div>
-    </div>
-
-    <div class="rs-table-wrap">
-      <table class="rs-table" id="rs-table">
-        <thead id="rs-thead"></thead>
-        <tbody id="rs-tbody"></tbody>
-      </table>
-    </div>
-
-    <div class="rs-pagination" id="rs-pagination"></div>
-  `;
+  syncSortControls();
 }
 
 function syncSortControls() {
@@ -476,8 +506,9 @@ function renderTableAndPagination() {
   const data = state.activeData;
   const thead = document.getElementById('rs-thead');
   const tbody = document.getElementById('rs-tbody');
-  const pag = document.getElementById('rs-pagination');
-  if (!data || !thead || !tbody || !pag) return;
+  const metaEl = document.getElementById('rs-footer-meta');
+  const btnsEl = document.getElementById('rs-page-btns');
+  if (!data || !thead || !tbody || !metaEl || !btnsEl) return;
 
   const s = t();
   const numSet = new Set(data.numeric_columns || []);
@@ -485,11 +516,12 @@ function renderTableAndPagination() {
   const nameColIdx = data.columns.findIndex((c) => c === '姓名' || c === '武將' || c === '人物' || c === '司令官');
 
   thead.innerHTML = `<tr>${data.columns
-    .map((col) => {
+    .map((col, idx) => {
       const isNum = numSet.has(col);
+      const stickyCls = idx === 0 ? ' is-sticky-1' : idx === 1 ? ' is-sticky-2' : '';
       const arrow = state.sortCol === col ? (state.sortDir === 'desc' ? ' ▼' : ' ▲') : '';
       const label = translateColumn(col, state.lang);
-      return `<th class="${isNum ? 'is-num' : ''}" data-col="${escapeHtml(col)}">${escapeHtml(label)}${arrow}</th>`;
+      return `<th class="${(isNum ? 'is-num' : '') + stickyCls}" data-col="${escapeHtml(col)}">${escapeHtml(label)}${arrow}</th>`;
     })
     .join('')}</tr>`;
 
@@ -503,7 +535,7 @@ function renderTableAndPagination() {
   const visibleRows = allRows.slice(start, start + pageSize);
 
   if (visibleRows.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="${data.columns.length}" style="text-align:center; padding: 36px; color: var(--muted);">${escapeHtml(s.emptyResult)}</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="${data.columns.length}" class="rs-status">${escapeHtml(s.emptyResult)}</td></tr>`;
   } else {
     tbody.innerHTML = visibleRows
       .map((row) => {
@@ -513,6 +545,8 @@ function renderTableAndPagination() {
             const isNum = numSet.has(col);
             const isName = idx === nameColIdx;
             let cls = isNum ? 'is-num' : isName ? 'is-name' : '';
+            if (idx === 0) cls += ' is-sticky-1';
+            if (idx === 1) cls += ' is-sticky-2';
             if (statSet.has(col)) {
               const numVal = parseFloat(val);
               if (!Number.isNaN(numVal) && numVal >= 90) {
@@ -527,15 +561,24 @@ function renderTableAndPagination() {
       .join('');
   }
 
+  // 動態計算第 1 欄寬度，確保第 2 欄凍結位置精確不重疊
+  const firstTh = thead.querySelector('th.is-sticky-1');
+  if (firstTh) {
+    const w = firstTh.getBoundingClientRect().width;
+    if (w > 0) {
+      document.documentElement.style.setProperty('--sticky-col-1-w', `${Math.round(w)}px`);
+    }
+  }
+
   const showingFrom = total === 0 ? 0 : start + 1;
   const showingTo = Math.min(total, start + visibleRows.length);
-  pag.innerHTML = `
-    <span>${escapeHtml(s.paginationInfo(showingFrom, showingTo, total, data.count))}</span>
-    <div class="rs-page-btns">
-      <button type="button" id="rs-prev-page" class="rs-btn" ${state.page <= 1 ? 'disabled' : ''}>${escapeHtml(s.prevPage)}</button>
-      <span>${escapeHtml(s.pageCounter(state.page, totalPages))}</span>
-      <button type="button" id="rs-next-page" class="rs-btn" ${state.page >= totalPages ? 'disabled' : ''}>${escapeHtml(s.nextPage)}</button>
-    </div>
+  const displayTitle = translateGameTitle(data, state.lang);
+  metaEl.textContent = `${displayTitle} ｜ ${s.paginationInfo(showingFrom, showingTo, total, data.count)} ｜ ${s.privateNote}`;
+
+  btnsEl.innerHTML = `
+    <button type="button" id="rs-prev-page" class="rs-btn" ${state.page <= 1 ? 'disabled' : ''}>${escapeHtml(s.prevPage)}</button>
+    <span>${escapeHtml(s.pageCounter(state.page, totalPages))}</span>
+    <button type="button" id="rs-next-page" class="rs-btn" ${state.page >= totalPages ? 'disabled' : ''}>${escapeHtml(s.nextPage)}</button>
   `;
 }
 
