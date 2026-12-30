@@ -1,5 +1,5 @@
 /**
- * 人物能力數值 Portal 控制器（內容優先滿版表格＋可隱藏功能列）
+ * 人物能力數值 Portal 控制器（內容優先滿版表格＋可隱藏功能列＋預建索引效能優化）
  * 支援繁體中文（zh）／日本語（ja）雙語即時切換、多關鍵字 AND 搜尋、全欄位排序與 CSV 匯出。
  */
 import {
@@ -8,11 +8,22 @@ import {
   translateColumn,
   translateGameTitle,
   translateSeries,
-} from './roster-i18n.mjs?v=1.7.0';
+} from './roster-i18n.mjs?v=1.7.1';
 
 const PORTRAIT_REPO_URL = 'https://github.com/SamHuang68/koei-portrait-archive';
 const LANG_STORAGE_KEY = 'kaodata:roster-lang';
 const BAR_HIDDEN_KEY = 'kaodata:roster-bar-hidden';
+
+const COLLATORS = {
+  zh: new Intl.Collator('zh-Hant'),
+  ja: new Intl.Collator('ja'),
+};
+
+const WRAP_COLS = new Set([
+  '說明', '個性', '戦法', '戰法', '特技', '備註', '重臣特性', '技能',
+  '道具', '外語', '兵法', '陣形', '政策', '固有戦法', '合戦特技',
+  '内政特技', '戦闘特技', 'PK能力',
+]);
 
 function loadBool(key) {
   try {
@@ -34,16 +45,21 @@ const state = {
   lang: loadInitialLang(),
   barHidden: loadBool(BAR_HIDDEN_KEY),
   drawerOpen: false,
+  eliteOnly: false,
   catalog: [],
   seriesFilter: 'all',
   activeSlug: '',
   activeData: null,
   gameCache: new Map(),
+  searchRaw: '',
   searchQuery: '',
   sortCol: '',
   sortDir: 'desc',
   pageSize: 50,
   page: 1,
+  selectedRowIdx: -1,
+  cachedKey: '',
+  cachedIndices: [],
 };
 
 function t() {
@@ -77,6 +93,56 @@ function updateUrlSlug(slug) {
 function currentThemeLabel() {
   const s = t();
   return document.documentElement.dataset.theme === 'dark' ? s.themeLight : s.themeDark;
+}
+
+/** 載入作品 JSON 後一次性預建搜尋索引、Float64 數值欄與 ≥90 菁英標記 */
+function prepareGameData(data) {
+  if (data._prepared) return data;
+  const cols = data.columns || [];
+  const rows = data.rows || [];
+  const numSet = new Set(data.numeric_columns || []);
+  const statIndices = (data.stat_columns || [])
+    .map((c) => cols.indexOf(c))
+    .filter((i) => i !== -1);
+
+  const searchIndex = new Array(rows.length);
+  const eliteFlags = new Uint8Array(rows.length);
+  const zhRows = new Array(rows.length);
+  const numArrays = {};
+  for (const col of numSet) {
+    numArrays[col] = new Float64Array(rows.length);
+  }
+
+  for (let r = 0; r < rows.length; r++) {
+    const row = rows[r];
+    const localized = new Array(cols.length);
+    let hasElite = false;
+
+    for (let c = 0; c < cols.length; c++) {
+      const raw = row[c] ?? '';
+      const zhVal = localizeCell(cols[c], raw, 'zh');
+      localized[c] = zhVal;
+      if (numSet.has(cols[c])) {
+        const num = raw === '' || raw === '—' || raw === '-' ? Number.NaN : parseFloat(raw);
+        numArrays[cols[c]][r] = num;
+      }
+    }
+
+    for (let i = 0; i < statIndices.length; i++) {
+      const val = parseFloat(row[statIndices[i]]);
+      if (!Number.isNaN(val) && val >= 90) {
+        hasElite = true;
+        break;
+      }
+    }
+
+    zhRows[r] = localized;
+    eliteFlags[r] = hasElite ? 1 : 0;
+    searchIndex[r] = (row.join(' ') + ' ' + localized.join(' ')).toLowerCase();
+  }
+
+  data._prepared = { searchIndex, eliteFlags, zhRows, numArrays };
+  return data;
 }
 
 export async function initializeRosterPortal() {
@@ -134,8 +200,6 @@ function renderShell(root) {
 
   root.innerHTML = `
     <div class="rs-shell">
-      <button type="button" id="rs-show-bar" class="rs-floating-show" ${state.barHidden ? '' : 'hidden'}>${escapeHtml(s.showBar)}</button>
-
       <header class="rs-topbar" id="rs-topbar" ${state.barHidden ? 'hidden' : ''}>
         <select id="rs-quick-game" class="rs-brand-select" aria-label="選擇作品">
           ${buildQuickSelectOptions()}
@@ -143,7 +207,7 @@ function renderShell(root) {
 
         <div class="rs-search-wrap">
           <span class="rs-search-icon" aria-hidden="true">🔍</span>
-          <input type="search" id="rs-search-input" class="rs-search-input" value="${escapeHtml(state.searchQuery)}" placeholder="${escapeHtml(s.searchPlaceholder)}" aria-label="${escapeHtml(s.searchPlaceholder)}">
+          <input type="search" id="rs-search-input" class="rs-search-input" value="${escapeHtml(state.searchRaw)}" placeholder="${escapeHtml(s.searchPlaceholder)}" aria-label="${escapeHtml(s.searchPlaceholder)}">
         </div>
 
         <div class="rs-top-actions">
@@ -158,12 +222,14 @@ function renderShell(root) {
         <div class="rs-drawer-row">
           <select id="rs-sort-col" class="rs-select" aria-label="排序欄位"></select>
           <button type="button" id="rs-sort-dir" class="rs-btn">${escapeHtml(state.sortDir === 'desc' ? s.sortDesc : s.sortAsc)}</button>
+          <button type="button" id="rs-elite-toggle" class="rs-btn ${state.eliteOnly ? 'active' : ''}" aria-pressed="${state.eliteOnly ? 'true' : 'false'}">${escapeHtml(s.eliteBtn)}</button>
           <select id="rs-page-size" class="rs-select" aria-label="每頁顯示筆數">
             <option value="25">${escapeHtml(s.pageSizeUnit(25))}</option>
             <option value="50" selected>${escapeHtml(s.pageSizeUnit(50))}</option>
             <option value="100">${escapeHtml(s.pageSizeUnit(100))}</option>
             <option value="all">${escapeHtml(s.pageSizeAll)}</option>
           </select>
+          <button type="button" id="rs-reset-filters" class="rs-btn">${escapeHtml(s.resetBtn)}</button>
           <button type="button" id="rs-export-csv" class="rs-btn">${escapeHtml(s.exportCsv)}</button>
           <a id="rs-source-link" href="#" target="_blank" rel="noopener noreferrer" class="rs-btn">${escapeHtml(s.sourceLink)}</a>
           <a href="../" class="rs-btn">${escapeHtml(s.navHome)}</a>
@@ -183,7 +249,10 @@ function renderShell(root) {
 
       <footer class="rs-footerbar" id="rs-footerbar">
         <span class="rs-footer-meta" id="rs-footer-meta">${escapeHtml(s.loadingGame)}</span>
-        <div class="rs-page-btns" id="rs-page-btns"></div>
+        <div class="rs-page-btns">
+          <div id="rs-page-btns" style="display:flex; align-items:center; gap:6px;"></div>
+          <button type="button" id="rs-show-bar" class="rs-btn rs-show-bar-btn" ${state.barHidden ? '' : 'hidden'}>${escapeHtml(s.showBar)}</button>
+        </div>
       </footer>
     </div>
   `;
@@ -236,12 +305,27 @@ function syncBarVisibility() {
   }
 }
 
+function handleSortHeaderActivate(th) {
+  const col = th.dataset.col;
+  if (state.sortCol === col) {
+    state.sortDir = state.sortDir === 'desc' ? 'asc' : 'desc';
+  } else {
+    state.sortCol = col;
+    const numSet = new Set(state.activeData?.numeric_columns || []);
+    state.sortDir = numSet.has(col) ? 'desc' : 'asc';
+  }
+  state.page = 1;
+  syncSortControls();
+  renderTableAndPagination(true);
+}
+
 function bindEvents(root) {
   root.addEventListener('click', (e) => {
     if (e.target.closest('#rs-hide-bar')) {
       state.barHidden = true;
       try { localStorage.setItem(BAR_HIDDEN_KEY, '1'); } catch { /* ignore */ }
       syncBarVisibility();
+      document.getElementById('rs-show-bar')?.focus();
       return;
     }
 
@@ -249,6 +333,7 @@ function bindEvents(root) {
       state.barHidden = false;
       try { localStorage.setItem(BAR_HIDDEN_KEY, '0'); } catch { /* ignore */ }
       syncBarVisibility();
+      document.getElementById('rs-quick-game')?.focus();
       return;
     }
 
@@ -261,6 +346,7 @@ function bindEvents(root) {
     if (e.target.closest('#rs-close-drawer')) {
       state.drawerOpen = false;
       syncBarVisibility();
+      document.getElementById('rs-toggle-drawer')?.focus();
       return;
     }
 
@@ -277,11 +363,44 @@ function bindEvents(root) {
     if (e.target.closest('#lang-toggle')) {
       state.lang = state.lang === 'zh' ? 'ja' : 'zh';
       try { localStorage.setItem(LANG_STORAGE_KEY, state.lang); } catch { /* ignore */ }
+      state.cachedKey = '';
       renderShell(root);
       if (state.activeData) {
         syncDrawerControls(state.activeData);
-        renderTableAndPagination();
+        renderTableAndPagination(false);
       }
+      return;
+    }
+
+    if (e.target.closest('#rs-elite-toggle')) {
+      state.eliteOnly = !state.eliteOnly;
+      const btn = document.getElementById('rs-elite-toggle');
+      if (btn) {
+        btn.classList.toggle('active', state.eliteOnly);
+        btn.setAttribute('aria-pressed', state.eliteOnly ? 'true' : 'false');
+      }
+      state.page = 1;
+      renderTableAndPagination(true);
+      return;
+    }
+
+    if (e.target.closest('#rs-reset-filters')) {
+      state.searchRaw = '';
+      state.searchQuery = '';
+      state.eliteOnly = false;
+      state.sortCol = '';
+      state.sortDir = 'desc';
+      state.page = 1;
+      state.selectedRowIdx = -1;
+      const input = document.getElementById('rs-search-input');
+      if (input) input.value = '';
+      const eliteBtn = document.getElementById('rs-elite-toggle');
+      if (eliteBtn) {
+        eliteBtn.classList.remove('active');
+        eliteBtn.setAttribute('aria-pressed', 'false');
+      }
+      syncSortControls();
+      renderTableAndPagination(true);
       return;
     }
 
@@ -305,17 +424,7 @@ function bindEvents(root) {
 
     const th = e.target.closest('th[data-col]');
     if (th) {
-      const col = th.dataset.col;
-      if (state.sortCol === col) {
-        state.sortDir = state.sortDir === 'desc' ? 'asc' : 'desc';
-      } else {
-        state.sortCol = col;
-        const numSet = new Set(state.activeData?.numeric_columns || []);
-        state.sortDir = numSet.has(col) ? 'desc' : 'asc';
-      }
-      state.page = 1;
-      syncSortControls();
-      renderTableAndPagination();
+      handleSortHeaderActivate(th);
       return;
     }
 
@@ -323,7 +432,7 @@ function bindEvents(root) {
       state.sortDir = state.sortDir === 'desc' ? 'asc' : 'desc';
       state.page = 1;
       syncSortControls();
-      renderTableAndPagination();
+      renderTableAndPagination(true);
       return;
     }
 
@@ -334,24 +443,62 @@ function bindEvents(root) {
 
     if (e.target.closest('#rs-prev-page') && state.page > 1) {
       state.page -= 1;
-      renderTableAndPagination();
+      renderTableAndPagination(true);
       return;
     }
 
     if (e.target.closest('#rs-next-page')) {
       state.page += 1;
-      renderTableAndPagination();
+      renderTableAndPagination(true);
+      return;
+    }
+
+    if (!e.target.closest('a')) {
+      const tr = e.target.closest('#rs-tbody tr[data-row-idx]');
+      if (tr) {
+        const idx = Number(tr.dataset.rowIdx);
+        state.selectedRowIdx = state.selectedRowIdx === idx ? -1 : idx;
+        root.querySelectorAll('#rs-tbody tr.is-selected').forEach((el) => el.classList.remove('is-selected'));
+        if (state.selectedRowIdx === idx) tr.classList.add('is-selected');
+      }
+    }
+  });
+
+  root.addEventListener('keydown', (e) => {
+    const th = e.target.closest('th[data-col]');
+    if (th && (e.key === 'Enter' || e.key === ' ')) {
+      e.preventDefault();
+      handleSortHeaderActivate(th);
+    }
+  });
+
+  document.addEventListener('keydown', (e) => {
+    const tag = document.activeElement?.tagName;
+    const isTyping = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+    if (e.key === '/' && !isTyping && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault();
+      if (state.barHidden) {
+        state.barHidden = false;
+        try { localStorage.setItem(BAR_HIDDEN_KEY, '0'); } catch { /* ignore */ }
+        syncBarVisibility();
+      }
+      document.getElementById('rs-search-input')?.focus();
+    } else if (e.key === 'Escape' && state.drawerOpen) {
+      state.drawerOpen = false;
+      syncBarVisibility();
+      document.getElementById('rs-toggle-drawer')?.focus();
     }
   });
 
   let searchTimer = null;
   root.addEventListener('input', (e) => {
     if (e.target.id === 'rs-search-input') {
+      state.searchRaw = e.target.value;
       clearTimeout(searchTimer);
       searchTimer = setTimeout(() => {
-        state.searchQuery = e.target.value.trim().toLowerCase();
+        state.searchQuery = state.searchRaw.trim().toLowerCase();
         state.page = 1;
-        renderTableAndPagination();
+        renderTableAndPagination(true);
       }, 150);
     }
   });
@@ -364,13 +511,16 @@ function bindEvents(root) {
       }
     } else if (e.target.id === 'rs-sort-col') {
       state.sortCol = e.target.value;
+      const numSet = new Set(state.activeData?.numeric_columns || []);
+      state.sortDir = state.sortCol ? (numSet.has(state.sortCol) ? 'desc' : 'asc') : 'desc';
       state.page = 1;
-      renderTableAndPagination();
+      syncSortControls();
+      renderTableAndPagination(true);
     } else if (e.target.id === 'rs-page-size') {
       const val = e.target.value;
       state.pageSize = val === 'all' ? 0 : parseInt(val, 10) || 50;
       state.page = 1;
-      renderTableAndPagination();
+      renderTableAndPagination(true);
     }
   });
 
@@ -384,15 +534,24 @@ function bindEvents(root) {
 
 async function loadAndRenderGame(slug, pushHistory = true) {
   state.activeSlug = slug;
+  state.searchRaw = '';
   state.searchQuery = '';
+  state.eliteOnly = false;
   state.sortCol = '';
   state.sortDir = 'desc';
   state.page = 1;
+  state.selectedRowIdx = -1;
+  state.cachedKey = '';
 
   const quick = document.getElementById('rs-quick-game');
   if (quick) quick.value = slug;
   const search = document.getElementById('rs-search-input');
   if (search) search.value = '';
+  const eliteBtn = document.getElementById('rs-elite-toggle');
+  if (eliteBtn) {
+    eliteBtn.classList.remove('active');
+    eliteBtn.setAttribute('aria-pressed', 'false');
+  }
   renderDrawerCatalog();
 
   if (pushHistory) {
@@ -409,15 +568,15 @@ async function loadAndRenderGame(slug, pushHistory = true) {
     if (!data) {
       const res = await fetch(`./data/roster/games/${encodeURIComponent(slug)}.json`);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      data = await res.json();
+      data = prepareGameData(await res.json());
       state.gameCache.set(slug, data);
     }
+    if (state.activeSlug !== slug) return;
     state.activeData = data;
     syncDrawerControls(data);
-    renderTableAndPagination();
-    const wrap = document.getElementById('rs-table-wrap');
-    if (wrap) wrap.scrollTop = 0;
+    renderTableAndPagination(true);
   } catch (err) {
+    if (state.activeSlug !== slug) return;
     console.error(`載入 ${slug} 失敗:`, err);
     if (tbody) {
       tbody.innerHTML = `<tr><td class="rs-status">無法載入作品資料（${escapeHtml(slug)}）：${escapeHtml(err.message)}</td></tr>`;
@@ -456,53 +615,64 @@ function syncSortControls() {
   if (dirBtn) dirBtn.textContent = state.sortDir === 'desc' ? s.sortDesc : s.sortAsc;
 }
 
-function getFilteredAndSortedRows() {
+/** 運用預建索引與結果快取高速篩選與排序（僅存列索引） */
+function getFilteredAndSortedIndices() {
   const data = state.activeData;
   if (!data) return [];
-  let rows = data.rows;
+  const cacheKey = `${data.slug}|${state.lang}|${state.searchQuery}|${state.eliteOnly}|${state.sortCol}|${state.sortDir}`;
+  if (state.cachedKey === cacheKey) return state.cachedIndices;
 
-  if (state.searchQuery) {
-    const terms = state.searchQuery.split(/\s+/).filter(Boolean);
+  const { searchIndex, eliteFlags, zhRows, numArrays } = data._prepared;
+  const total = data.rows.length;
+  const terms = state.searchQuery ? state.searchQuery.split(/\s+/).filter(Boolean) : [];
+
+  const indices = [];
+  for (let i = 0; i < total; i++) {
+    if (state.eliteOnly && !eliteFlags[i]) continue;
     if (terms.length > 0) {
-      rows = rows.filter((row) => {
-        const rawText = row.join(' ').toLowerCase();
-        const localizedText = row
-          .map((cell, idx) => localizeCell(data.columns[idx], cell, state.lang))
-          .join(' ')
-          .toLowerCase();
-        const combined = rawText + ' ' + localizedText;
-        return terms.every((term) => combined.includes(term));
-      });
+      const hay = searchIndex[i];
+      let ok = true;
+      for (let j = 0; j < terms.length; j++) {
+        if (!hay.includes(terms[j])) {
+          ok = false;
+          break;
+        }
+      }
+      if (!ok) continue;
     }
+    indices.push(i);
   }
 
   if (state.sortCol) {
     const colIdx = data.columns.indexOf(state.sortCol);
     if (colIdx !== -1) {
-      const isNum = (data.numeric_columns || []).includes(state.sortCol);
+      const numArr = numArrays[state.sortCol];
       const mult = state.sortDir === 'desc' ? -1 : 1;
-      const locale = state.lang === 'ja' ? 'ja' : 'zh-Hant';
-      rows = [...rows].sort((a, b) => {
-        const va = localizeCell(state.sortCol, a[colIdx] ?? '', state.lang);
-        const vb = localizeCell(state.sortCol, b[colIdx] ?? '', state.lang);
-        if (isNum) {
-          const na = parseFloat(va);
-          const nb = parseFloat(vb);
+      if (numArr) {
+        indices.sort((ia, ib) => {
+          const na = numArr[ia];
+          const nb = numArr[ib];
           const validA = !Number.isNaN(na);
           const validB = !Number.isNaN(nb);
           if (validA && validB) return (na - nb) * mult;
           if (validA) return -1;
           if (validB) return 1;
-        }
-        return String(va).localeCompare(String(vb), locale) * mult;
-      });
+          return 0;
+        });
+      } else {
+        const collator = COLLATORS[state.lang] || COLLATORS.zh;
+        const sourceRows = state.lang === 'ja' ? data.rows : zhRows;
+        indices.sort((ia, ib) => collator.compare(sourceRows[ia][colIdx] ?? '', sourceRows[ib][colIdx] ?? '') * mult);
+      }
     }
   }
 
-  return rows;
+  state.cachedKey = cacheKey;
+  state.cachedIndices = indices;
+  return indices;
 }
 
-function renderTableAndPagination() {
+function renderTableAndPagination(scrollTop = false) {
   const data = state.activeData;
   const thead = document.getElementById('rs-thead');
   const tbody = document.getElementById('rs-tbody');
@@ -518,50 +688,57 @@ function renderTableAndPagination() {
   thead.innerHTML = `<tr>${data.columns
     .map((col, idx) => {
       const isNum = numSet.has(col);
+      const isName = idx === nameColIdx;
       const stickyCls = idx === 0 ? ' is-sticky-1' : idx === 1 ? ' is-sticky-2' : '';
-      const arrow = state.sortCol === col ? (state.sortDir === 'desc' ? ' ▼' : ' ▲') : '';
+      const nameCls = isName ? ' is-name' : '';
+      const activeSort = state.sortCol === col;
+      const ariaSort = activeSort ? (state.sortDir === 'desc' ? 'descending' : 'ascending') : 'none';
+      const arrow = activeSort ? (state.sortDir === 'desc' ? ' ▼' : ' ▲') : '';
       const label = translateColumn(col, state.lang);
-      return `<th class="${(isNum ? 'is-num' : '') + stickyCls}" data-col="${escapeHtml(col)}">${escapeHtml(label)}${arrow}</th>`;
+      return `<th class="${(isNum ? 'is-num' : '') + stickyCls + nameCls}" data-col="${escapeHtml(col)}" tabindex="0" aria-sort="${ariaSort}">${escapeHtml(label)}${arrow}</th>`;
     })
     .join('')}</tr>`;
 
-  const allRows = getFilteredAndSortedRows();
-  const total = allRows.length;
+  const allIndices = getFilteredAndSortedIndices();
+  const total = allIndices.length;
   const pageSize = state.pageSize > 0 ? state.pageSize : Math.max(1, total);
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   if (state.page > totalPages) state.page = totalPages;
 
   const start = (state.page - 1) * pageSize;
-  const visibleRows = allRows.slice(start, start + pageSize);
+  const pageIndices = allIndices.slice(start, start + pageSize);
+  const displayRows = state.lang === 'ja' ? data.rows : data._prepared.zhRows;
 
-  if (visibleRows.length === 0) {
+  if (pageIndices.length === 0) {
     tbody.innerHTML = `<tr><td colspan="${data.columns.length}" class="rs-status">${escapeHtml(s.emptyResult)}</td></tr>`;
   } else {
-    tbody.innerHTML = visibleRows
-      .map((row) => {
+    tbody.innerHTML = pageIndices
+      .map((rowIdx) => {
+        const row = displayRows[rowIdx];
+        const selectedCls = state.selectedRowIdx === rowIdx ? ' class="is-selected"' : '';
         const tds = data.columns
           .map((col, idx) => {
-            const val = localizeCell(col, row[idx] ?? '', state.lang);
+            const val = row[idx] ?? '';
             const isNum = numSet.has(col);
             const isName = idx === nameColIdx;
             let cls = isNum ? 'is-num' : isName ? 'is-name' : '';
+            if (WRAP_COLS.has(col)) cls += ' is-wrap';
             if (idx === 0) cls += ' is-sticky-1';
             if (idx === 1) cls += ' is-sticky-2';
             if (statSet.has(col)) {
-              const numVal = parseFloat(val);
-              if (!Number.isNaN(numVal) && numVal >= 90) {
+              const numVal = data._prepared.numArrays[col]?.[rowIdx];
+              if (numVal !== undefined && !Number.isNaN(numVal) && numVal >= 90) {
                 cls += ' rs-high-stat';
               }
             }
             return `<td class="${cls.trim()}">${escapeHtml(val === '' ? '—' : val)}</td>`;
           })
           .join('');
-        return `<tr>${tds}</tr>`;
+        return `<tr data-row-idx="${rowIdx}"${selectedCls}>${tds}</tr>`;
       })
       .join('');
   }
 
-  // 動態計算第 1 欄寬度，確保第 2 欄凍結位置精確不重疊
   const firstTh = thead.querySelector('th.is-sticky-1');
   if (firstTh) {
     const w = firstTh.getBoundingClientRect().width;
@@ -570,8 +747,13 @@ function renderTableAndPagination() {
     }
   }
 
+  if (scrollTop) {
+    const wrap = document.getElementById('rs-table-wrap');
+    if (wrap) wrap.scrollTop = 0;
+  }
+
   const showingFrom = total === 0 ? 0 : start + 1;
-  const showingTo = Math.min(total, start + visibleRows.length);
+  const showingTo = Math.min(total, start + pageIndices.length);
   const displayTitle = translateGameTitle(data, state.lang);
   metaEl.textContent = `${displayTitle} ｜ ${s.paginationInfo(showingFrom, showingTo, total, data.count)} ｜ ${s.privateNote}`;
 
@@ -585,14 +767,13 @@ function renderTableAndPagination() {
 function exportFilteredCsv() {
   const data = state.activeData;
   if (!data) return;
-  const rows = getFilteredAndSortedRows();
+  const indices = getFilteredAndSortedIndices();
+  const displayRows = state.lang === 'ja' ? data.rows : data._prepared.zhRows;
   const csvEscape = (cell) => `"${String(cell ?? '').replace(/"/g, '""')}"`;
   const headers = data.columns.map((c) => translateColumn(c, state.lang));
   const lines = [
     headers.map(csvEscape).join(','),
-    ...rows.map((r) =>
-      r.map((cell, idx) => csvEscape(localizeCell(data.columns[idx], cell, state.lang))).join(',')
-    ),
+    ...indices.map((i) => displayRows[i].map(csvEscape).join(',')),
   ];
   const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
   const link = document.createElement('a');
