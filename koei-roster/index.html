@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <script>try{var t=localStorage.getItem("kaodata:theme");if(t==="light"||t==="dark")document.documentElement.dataset.theme=t}catch(e){}</script>
+    <meta charset="utf-8" />
+    <meta name="robots" content="noindex, nofollow, noarchive" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="光榮（KOEI）42 部經典策略遊戲人物能力總表：支援逐作品切換、多關鍵字 AND 檢索、全欄位升降冪排序與 CSV 匯出。" />
+    <title>人物能力數值 Portal — 私人保存典藏（免登入）</title>
+    <link rel="stylesheet" href="./roster.css?v=1.6.4" />
+    <script type="module" src="./roster.mjs?v=1.6.4"></script>
+  </head>
+  <body>
+    <header class="site-nav">
+      <a href="../" class="site-brand">
+        <span>📊 人物能力數值 Portal</span>
+      </a>
+      <nav aria-label="全站導航">
+        <ul class="site-menu">
+          <li><a href="../">← 回個人主頁</a></li>
+          <li><a href="./" class="active">能力數值總表 (42部)</a></li>
+          <li><a href="https://github.com/SamHuang68/koei-portrait-archive" target="_blank" rel="noopener noreferrer">🖼️ 頭像典藏 Portal（私人庫）</a></li>
+        </ul>
+      </nav>
+      <button type="button" id="theme-toggle" class="rs-btn">🌙 深色主題</button>
+    </header>
+
+    <main id="roster-app"></main>
+
+    <footer class="site-footer">
+      <p>
+        <strong>人物能力數值 Portal（私人保存典藏・免登入）</strong><br>
+        資料來源：光栄遊戲百科事典（koei.wiki）各作品人物資料總表，互動檢索架構參考火間虫入道武將總覽。<br>
+        商標及著作權利屬 KOEI TECMO GAMES CO., LTD. 所有，本頁面僅供個人研析與歷史回顧使用。
+      </p>
+    </footer>
+  </body>
+</html>
